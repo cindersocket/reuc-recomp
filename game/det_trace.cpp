@@ -19,7 +19,7 @@ uint64_t hash_chunk(const uint8_t* data, size_t size) {
 }
 }  // namespace
 
-DetTrace::DetTrace(const std::filesystem::path& out, const uint8_t* mem, uint32_t frames) : mem_(mem), frames_(frames) {
+DetTrace::DetTrace(const std::filesystem::path& out, uc::GuestBase mem, uint32_t frames) : mem_(mem), frames_(frames) {
     dump_path_ = out;
     file_ = fopen_path(out, "wb");
     if (!file_) fatal("cannot create the determinism trace %s", out.string().c_str());

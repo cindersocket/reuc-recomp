@@ -16,9 +16,9 @@ struct PS {
     float p0, p1;
     PS(double a, double b) : p0(float(a)), p1(float(b)) {}
 };
-using DoublePair = double __attribute__((ext_vector_type(2)));
-using FloatPair = float __attribute__((ext_vector_type(2)));
-using BytePair = uint8_t __attribute__((ext_vector_type(8)));
+using DoublePair = PPC_VECTOR(double, 2);
+using FloatPair = PPC_VECTOR(float, 2);
+using BytePair = PPC_VECTOR(uint8_t, 8);
 
 double rs(double v) { return ppc::rnd_s(v); }
 // psq_l/psq_st with GQR0: the SDK math code only ever uses float pairs; any other format would change what the code means.
@@ -49,7 +49,7 @@ SDK_INLINE void st(Ctx& c, uint32_t ea, PS v) {
 }
 SDK_INLINE void st1(Ctx& c, uint32_t ea, PS v) { const float x = float(v.p0); uint32_t bits; std::memcpy(&bits, &x, 4); ppc::wr32_ram(c, ea, bits); }
 
-SDK_INLINE DoublePair pair(PS v) { return {v.p0,v.p1}; }
+SDK_INLINE DoublePair pair(PS v) { return DoublePair{v.p0,v.p1}; }
 // FMA and scalar multiplication retain the PPC double intermediate.
 SDK_INLINE PS rounded(DoublePair v) {
     const auto result=__builtin_convertvector(v,FloatPair);
@@ -60,10 +60,10 @@ PS sub(PS a, PS b) { const FloatPair v=FloatPair{a.p0,a.p1}-FloatPair{b.p0,b.p1}
 PS mul(PS a, PS b) { const FloatPair v=FloatPair{a.p0,a.p1}*FloatPair{b.p0,b.p1}; return {v[0],v[1]}; }
 PS muls0(PS a, double s) { return rounded(pair(a)*DoublePair{s,s}); }                       // ps_muls0: s = ps0 of the scalar operand
 // ps_madd*/ps_msub (t, a, b, cc): a * cc + b, a * cc - b, with the multiplier half picked by the variant.
-PS madd(PS a, PS cc, PS b) { return rounded(__builtin_elementwise_fma(pair(a),pair(cc),pair(b))); }
-PS msub(PS a, PS cc, PS b) { return rounded(__builtin_elementwise_fma(pair(a),pair(cc),-pair(b))); }
-PS madds0(PS a, PS cc, PS b) { return rounded(__builtin_elementwise_fma(pair(a),DoublePair{cc.p0,cc.p0},pair(b))); }
-PS madds1(PS a, PS cc, PS b) { return rounded(__builtin_elementwise_fma(pair(a),DoublePair{cc.p1,cc.p1},pair(b))); }
+PS madd(PS a, PS cc, PS b) { return rounded(ppc::ps_fused(pair(a),pair(cc),pair(b))); }
+PS msub(PS a, PS cc, PS b) { return rounded(ppc::ps_fused(pair(a),pair(cc),-pair(b))); }
+PS madds0(PS a, PS cc, PS b) { return rounded(ppc::ps_fused(pair(a),DoublePair{cc.p0,cc.p0},pair(b))); }
+PS madds1(PS a, PS cc, PS b) { return rounded(ppc::ps_fused(pair(a),DoublePair{cc.p1,cc.p1},pair(b))); }
 PS sum0(PS a, PS b, PS cc) { return {rs(a.p0 + b.p1), rs(cc.p1)}; }
 PS sum1(PS a, PS b, PS cc) { return {rs(cc.p0), rs(a.p0 + b.p1)}; }
 PS merge01(PS a, PS b) { return {a.p0, b.p1}; }
@@ -380,7 +380,7 @@ SDK_INLINE V3 vcross(const V3& a, const V3& b) {   // PSVECCrossProduct on local
     const PS first = msub(wide(a.xy), {b.z,b.z}, wide(bz_az));
     const PS second = msub(wide(a.xy), {b.xy[1],b.xy[0]}, wide(bx_a));
     const PS yz = neg(merge01(first, second));
-    return {{float(first.p1),float(yz.p0)},float(yz.p1)};
+    return {FloatPair{float(first.p1),float(yz.p0)},float(yz.p1)};
 }
 SDK_INLINE double vdot(const V3& a, const V3& b) {   // the "PSQUATDotProduct" the SDK data labels it: x*x' + y*y' + z*z' with the paired-single rounding
     const FloatPair hi = FloatPair{a.xy[1],a.z} * FloatPair{b.xy[1],b.z};

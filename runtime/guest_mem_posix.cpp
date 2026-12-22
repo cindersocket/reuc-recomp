@@ -83,5 +83,5 @@ void guest_mem_init() {
     for (int file : files) close(file);   // the mappings keep the memory alive
     if (!g_base) give_up("4 GiB range", error);
 }
-uint8_t* guest_mem_base() { return g_base; }
+GuestBase guest_mem_base() { return g_base; }
 }  // namespace uc

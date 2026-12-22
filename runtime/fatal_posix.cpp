@@ -47,7 +47,11 @@ static void on_signal(int signal_number, siginfo_t* info, void* context) {
     crash_report_write(reason, nullptr);
     std::fprintf(stderr, "%s\n", reason);
     if (address_fault && guest_mem_base()) {
+        #ifdef UC_COMPACT_MEMORY
+        const uint64_t offset = guest_offset(guest_mem_base(), info->si_addr);
+#else
         const uint64_t offset = reinterpret_cast<uint64_t>(info->si_addr) - reinterpret_cast<uint64_t>(guest_mem_base());
+#endif
         if (offset < 0x40000000u) std::fprintf(stderr, " = guest %08X", 0x80000000u | uint32_t(offset));
     }
     std::fprintf(stderr, "\nlast guest functions on this thread:\n");

@@ -54,7 +54,7 @@ struct AutoQteState { uint32_t seen=0,shown=0,beat=0; };
 std::atomic<bool> auto_qte_on{false};
 AutoQteState auto_qte_state;
 uint32_t prompt_bit(uc::Action action) { return uint32_t(1)<<unsigned(action); }
-gx::Memory memory(const ppc::Ctx& c) { return {{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}}; }
+gx::Memory memory(const ppc::Ctx& c) { return {{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}}; }
 bool current_requests() {
     if(input && input->using_host_input() && input->generation()==generation)return true;
     requests.clear(); native_holds=0; return false;
@@ -245,7 +245,7 @@ void game_input_shutdown() { input_hle_set_map(nullptr); active_pad={};other_pad
 void hle_GameActionMask(ppc::Ctx& c) {
     PadScope selected(c.r[3]==0x8044A870 ? 1u : 0u);
     auto index=int32_t(c.r[4]); if(index<0 || index>=20)index=0;
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(c.r[3],0x68);
     if(input && input->using_host_input() && c.r[3]==0x8044A808+player*0x68 &&
         ((index==4 && c.lr==0x80068510) || (index==5 && c.lr==0x8006854C))) {

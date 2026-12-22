@@ -180,6 +180,7 @@ int main() {
         memory.restore(*before);
         CHECK(uc::RollbackMemory::difference(*before,*memory.capture(true)).empty());
     }
+#ifndef UC_COMPACT_MEMORY   // that layout has no unmapped page behind a RAM block to fault on
     for(uint32_t out:{0xFFFFFFE0u,0x817FFFF0u,0x93FFFFF0u}) {
         Ctx initial{}; initial.mem=f.c.mem;
         initial.r[1]=0x80014000; initial.r[2]=0x80017000; initial.r[31]=out;
@@ -189,7 +190,9 @@ int main() {
         CHECK(!call_guarded(reference_euler,want)); CHECK(!call_guarded(hle_MatrixEulerFinish,got));
         CHECK(same(want,got));
     }
+#endif
     // Preserve existing native fallback fault state as well as valid PPC behavior above.
+#ifndef UC_COMPACT_MEMORY   // that layout has no unmapped page behind a RAM block to fault on
     for(uint32_t out:{0xFFFFFFE0u,0x817FFFF0u,0x93FFFFF0u}) {
         Ctx initial{}; initial.mem=f.c.mem;
         initial.r[1]=0x80014060; initial.r[2]=0x80017000;
@@ -200,5 +203,6 @@ int main() {
         CHECK(call_guarded(hle_SinCosFIdx,got)==expected);
         CHECK(same(want,got));
     }
+#endif
     std::puts("Game math: SinCos 4000 + Euler 4000 exact cases, rollback and native fault parity passed");
 }

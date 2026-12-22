@@ -1,0 +1,12 @@
+# Cross build for the PS Vita and Vita TV with VitaSDK (GCC). The SDK comes from UC_VITASDK, else VITASDK, else ~/vitasdk. See scripts/vita/build.sh.
+if(NOT DEFINED UC_VITASDK)
+  if(DEFINED ENV{VITASDK})
+    set(UC_VITASDK "$ENV{VITASDK}")
+  else()
+    set(UC_VITASDK "$ENV{HOME}/vitasdk")
+  endif()
+endif()
+set(UC_VITASDK "${UC_VITASDK}" CACHE PATH "VitaSDK")
+set(ENV{VITASDK} "${UC_VITASDK}")
+include("${UC_VITASDK}/share/vita.toolchain.cmake")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES UC_VITASDK)

@@ -12,7 +12,7 @@ namespace {
 uc::SaveFs* files; // configured before guest threads; all operations run under the scheduler baton
 constexpr char kHome[]="/title/00010000/52425545/data";
 gx::Memory memory(const ppc::Ctx& c) {
-    return {{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    return {{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
 }
 void check(ppc::Ctx& c,uint32_t address,size_t count) {
     if (count && !address) throw std::invalid_argument("null native file buffer");

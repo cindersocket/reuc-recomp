@@ -253,9 +253,9 @@ struct VideoSession {
     ~VideoSession() { SDL_Quit(); }
 };
 struct NativeInputSink : uc::TestInputSink {
-    uc::NativeInput& input; uc::NativeInput* second; SDL_Window* window; const uint8_t* guest;const uc::NetGame* network;
+    uc::NativeInput& input; uc::NativeInput* second; SDL_Window* window; uc::GuestBase guest;const uc::NetGame* network;
     unsigned player=0;   // the player the test server is applying an input for (select_player)
-    NativeInputSink(uc::NativeInput& i, uc::NativeInput* s, SDL_Window* w, const uint8_t* g,const uc::NetGame* n) : input(i), second(s), window(w), guest(g),network(n) {}
+    NativeInputSink(uc::NativeInput& i, uc::NativeInput* s, SDL_Window* w, uc::GuestBase g,const uc::NetGame* n) : input(i), second(s), window(w), guest(g),network(n) {}
     void select_player(unsigned p) override { player=p; }
     std::string peek(uint32_t address, uint32_t size) override {
         // MEM1 24 MB at 0x80000000, MEM2 64 MB at 0x90000000 (guest_mem layout).
@@ -433,7 +433,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     const uint32_t address = thread->ctx.r[reg];
                     if (address < 0x80000000u || address > 0x817FFFC0u) continue;
                     std::snprintf(line, sizeof line, "memory at r%u (%08X):", reg, address); state += line;
-                    for (unsigned i = 0; i < 64; ++i) { std::snprintf(line, sizeof line, "%s%02X", i % 16 == 0 ? "\n  " : " ", thread->ctx.mem[(address & 0x3FFFFFFFu) + i]); state += line; }
+                    for (unsigned i = 0; i < 64; ++i) { std::snprintf(line, sizeof line, "%s%02X", i % 16 == 0 ? "\n  " : " ", *(thread->ctx.mem + ((address & 0x3FFFFFFFu) + i))); state += line; }
                     state += "\n";
                 }
             }

@@ -8,7 +8,7 @@ namespace uc {
 static Sched* g_sched;
 static uint32_t g_dummy_ctx;
 static ppc::Ctx g_memctx;   // only used to write guest memory from the scheduler hook
-void os_hle_init(Sched& s, uint8_t* guest_mem, uint32_t dummy_context_addr) {
+void os_hle_init(Sched& s, GuestBase guest_mem, uint32_t dummy_context_addr) {
     g_sched = &s;
     g_dummy_ctx = dummy_context_addr;
     g_memctx.mem = guest_mem;

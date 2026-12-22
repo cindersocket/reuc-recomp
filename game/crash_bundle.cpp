@@ -17,8 +17,8 @@ void write_text(const std::filesystem::path& path, const std::string& text) { wr
 }
 void write_crash_bundle(const std::filesystem::path& dir, const std::string& threads, const std::string& gx) {
     std::filesystem::create_directories(dir);
-    const uint8_t* mem = guest_mem_base();
-    write_file(dir / "mem1.bin", mem, 24u << 20);
+    const GuestBase mem = guest_mem_base();
+    write_file(dir / "mem1.bin", mem + 0, 24u << 20);
     write_file(dir / "mem2.bin", mem + 0x10000000, 64u << 20);
     write_text(dir / "threads.txt", threads);
     write_text(dir / "gx.txt", gx);

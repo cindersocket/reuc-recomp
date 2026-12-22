@@ -15,6 +15,9 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#ifdef __vita__
+#include <psp2/kernel/threadmgr.h>
+#endif
 #include <time.h>
 #include <cerrno>
 #include <cstring>
@@ -31,13 +34,16 @@ void* tramp(void* p) {
 #endif
     std::unique_ptr<Tramp> tp(static_cast<Tramp*>(p));
     uc::crash_guard_thread();
+#ifdef __vita__   // the guest runs one thread at a time: all of them on core 0, so the other two user cores stay free for the port's own threads
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);
+#endif
     uc::mark_guest_thread();
     tp->s->thread_main(tp->t);
     return 0;
 }
 }  // namespace
 
-Sched::Sched(uint8_t* mem, size_t host_stack) : mem_(mem), host_stack_(host_stack) { irq_ctx_.mem = mem; }
+Sched::Sched(GuestBase mem, size_t host_stack) : mem_(mem), host_stack_(host_stack) { irq_ctx_.mem = mem; }
 
 PendingHle::PendingHle(Sched& scheduler,ppc::Ctx& c,void (*retry)(ppc::Ctx&),uint32_t entry)
     : thread_(scheduler.current()) {
@@ -230,7 +236,7 @@ void Sched::join_hosts() {
         DWORD result = WaitForSingleObject(static_cast<HANDLE>(handle), 5000);
         if (result != WAIT_OBJECT_0) fatal("guest host thread failed to stop: wait result %lu", result);
         if (!CloseHandle(static_cast<HANDLE>(handle))) fatal("cannot close joined guest thread: Windows error %lu", GetLastError());
-#elif defined(__APPLE__) || defined(__ANDROID__)
+#elif defined(__APPLE__) || defined(__ANDROID__) || defined(__vita__)
         const int result = pthread_join(reinterpret_cast<pthread_t>(handle), nullptr);
         if (result) fatal("guest host thread failed to stop: %s", std::strerror(result));
 #else
@@ -417,12 +423,14 @@ void Sched::drain_async() {
 
 void Sched::post_external(Event fn,EventKind kind,std::optional<uint64_t> generation) {
     if (generation && *generation!=generation_.load()) return;
-    if (det_ && is_guest_thread()) { post_at(0,std::move(fn),kind); return; }
+    const bool guest = is_guest_thread();
+    // A frame that was finished before the guest asked for it: in ordered mode it waits for the idle point like one that finishes later, or a fast host would answer sooner.
+    if (det_ && guest && !(ordered_async_ && kind==EventKind::Gx)) { post_at(0,std::move(fn),kind); return; }
     {
         std::lock_guard<std::mutex> lk(ext_m_);
         if (shutdown_) return;
         if (generation && *generation!=generation_.load()) return;
-        if (det_ && async_pending_ > 0) --async_pending_;   // the announced result of another thread has arrived
+        if (det_ && !guest && async_pending_ > 0) --async_pending_;   // the announced result of another thread has arrived
         ext_q_.push_back({std::move(fn),kind});
     }
     ext_cv_.notify_all();
@@ -521,6 +529,10 @@ void Sched::fail(const std::string& msg) {
 
 void Sched::idle_wait() {
     std::unique_lock<std::mutex> lk(ext_m_);
+    if (det_ && ordered_async_ && !shutdown_) {
+        if (async_pending_ > 0 && !ext_cv_.wait_for(lk, std::chrono::milliseconds(deadlock_ms_), [&] { return async_pending_ <= 0 || shutdown_; })) { lk.unlock(); fail("deterministic mode: an announced asynchronous result never arrived\n" + dump_threads()); }
+        std::stable_sort(ext_q_.begin(), ext_q_.end(), [](const EventRecord& a, const EventRecord& b) { return a.kind < b.kind; });
+    }
     if (!ext_q_.empty() || shutdown_) return;
     if (det_) {
         if (async_pending_ > 0) {   // a DVD read or a GPU frame is on its way: its arrival, not the host speed, decides what happens next
@@ -575,6 +587,8 @@ void Sched::reschedule(Thread* self) {
 
 #ifdef _WIN32
 uint64_t Sched::thread_cycles() { ULONG64 cycles = 0; QueryThreadCycleTime(GetCurrentThread(), &cycles); return cycles; }
+#elif defined(__vita__)   // no per-thread CPU clock
+uint64_t Sched::thread_cycles() { return steady_ns(); }
 #else
 // shortcut: thread CPU time in nanoseconds stands in for cycles (the only consumers are the frame log's per-thread shares); use the perf counter if cycles are ever needed
 uint64_t Sched::thread_cycles() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec); }
@@ -637,7 +651,7 @@ void Sched::start_host(Thread* t) {
         cpu_set_t set; CPU_ZERO(&set); CPU_SET(pin_cpu_, &set);
         sched_setaffinity(pthread_gettid_np(thread), sizeof set, &set);
     }
-#elif !defined(__APPLE__)   // macOS has no CPU pinning on Apple Silicon (the scheduler places threads by QoS): --pin-cpu does nothing there
+#elif !defined(__APPLE__) && !defined(__vita__)   // macOS has no CPU pinning on Apple Silicon (the scheduler places threads by QoS): --pin-cpu does nothing there
     if (pin_cpu_ >= 0) {
         cpu_set_t set; CPU_ZERO(&set); CPU_SET(pin_cpu_, &set);
         pthread_setaffinity_np(thread, sizeof set, &set);

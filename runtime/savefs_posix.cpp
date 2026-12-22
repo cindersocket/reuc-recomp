@@ -19,6 +19,11 @@
 // swaps the save directory's parts mid-operation is not stopped (the save folder belongs to the user running the game); upgrade to openat() chains if that matters.
 namespace fs=std::filesystem;
 namespace {
+#ifdef __vita__   // the memory card's file system has no links, and stat reports no link count
+bool aliased(const struct stat&) { return false; }
+#else
+bool aliased(const struct stat& info) { return info.st_nlink!=1; }
+#endif
 int error(int value) {
     static const bool trace=std::getenv("UC_SAVE_TRACE")!=nullptr;   // diagnostics: the system's reason behind an ISFS error (runtime/hle/save.cpp traces the calls)
     if (trace) std::fprintf(stderr,"[save] host error %d: %s\n",value,std::strerror(value));
@@ -54,7 +59,7 @@ bool internal(std::string name) {
     for (auto& ch:name) if (ch>='A' && ch<='Z') ch=char(ch+'a'-'A');
     return name==".backups" || name==".deleted";
 }
-int file_info(const struct stat& info) { return !S_ISREG(info.st_mode) || info.st_nlink!=1 ? -102 : 0; }
+int file_info(const struct stat& info) { return !S_ISREG(info.st_mode) || aliased(info) ? -102 : 0; }
 int file_info(int file) {
     struct stat info;
     if (fstat(file,&info)) return error(errno);
@@ -69,6 +74,9 @@ int write_all(int file,const uint8_t* data,size_t size) {
     return 0;
 }
 int sync_directory(const fs::path& directory) {
+#ifdef __vita__   // directories cannot be opened as files
+    (void)directory; return 0;
+#endif
     const int handle=::open(directory.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     if (handle<0) return error(errno);
     const int result=fsync(handle) ? error(errno) : 0;
@@ -79,12 +87,16 @@ int move(const fs::path& source,const fs::path& target,bool replace) {
     struct stat info;
     if (lstat(source.c_str(),&info)) return error(errno);
     if (S_ISLNK(info.st_mode)) return -102;
-    if (!S_ISDIR(info.st_mode) && info.st_nlink!=1) return -102;
+    if (!S_ISDIR(info.st_mode) && aliased(info)) return -102;
     const auto parent=target.parent_path();
     if (lstat(parent.c_str(),&info)) return error(errno);
     if (!S_ISDIR(info.st_mode)) return -102;
 #if defined(__APPLE__)   // macOS: renamex_np's RENAME_EXCL is the no-replace rename
     const int result=replace ? ::rename(source.c_str(),target.c_str()) : renamex_np(source.c_str(),target.c_str(),RENAME_EXCL);
+#elif defined(__vita__)   // no no-replace rename; only this process writes the saves
+    struct stat existing;
+    if (!replace && lstat(target.c_str(),&existing)==0) return error(EEXIST);
+    const int result=::rename(source.c_str(),target.c_str());
 #else
     int result=replace ? ::rename(source.c_str(),target.c_str()) : renameat2(AT_FDCWD,source.c_str(),AT_FDCWD,target.c_str(),RENAME_NOREPLACE);
     if (result && !replace && (errno==EINVAL || errno==ENOSYS || errno==EOPNOTSUPP)) {
@@ -109,6 +121,13 @@ SaveFs::~SaveFs() {
 }
 int SaveFs::pin(const fs::path& directory,Pins& pins) {
     if (std::any_of(pins.begin(),pins.end(),[&](const Pin& pinned) { return pinned.path==directory; })) return 0;
+#ifdef __vita__   // directories cannot be opened as files, and there are no links to guard against
+    struct stat found;
+    if (stat(directory.c_str(),&found)) return error(errno);
+    if (!S_ISDIR(found.st_mode)) return -102;
+    pins.push_back({directory,nullptr});
+    return 0;
+#endif
     const int handle=::open(directory.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);   // a real directory, not a link
     if (handle<0) {
         struct stat info;   // O_DIRECTORY|O_NOFOLLOW on a link or a file says ENOTDIR: something is there but it is not a real directory

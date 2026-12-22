@@ -1,0 +1,182 @@
+// uc_replay: the whole game without a window, sound or renderer, driven by a recorded input demo as fast as the CPU can run it. It answers "how long does a game
+// frame take on this machine" and "does the translated game work here" before a platform has a renderer: the PS Vita's first program (vita/), also built on macOS
+// so that the same code is tested there. Guest work is that of `uc --deterministic --demo-play`; finished frames go to a thread that drops them.
+//   uc_replay <data folder> <demo> <save folder> [stop retrace]
+#include "replay.h"
+#include "ax_audio.h"
+#include "clock.h"
+#include "dispatch.h"
+#include "dol.h"
+#include "dvdfs.h"
+#include "fatal.h"
+#include "game_input.h"
+#include "game_language.h"
+#include "game_pacing.h"
+#include "gx_packets.h"
+#include "guest_mem.h"
+#include "hle/gx.h"
+#include "hle/os.h"
+#include "hle/save.h"
+#include "intro.h"
+#include "lowmem.h"
+#include "mmio.h"
+#include "native_input.h"
+#include "prompt_hooks.h"
+#include "savefs.h"
+#include "sched.h"
+#include "test_state.h"
+#include "vi.h"
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <thread>
+
+extern const uc::FnEntry uc_functions[];
+extern const size_t uc_function_count;
+extern const uint32_t uc_text_begin, uc_text_end;
+
+namespace {
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+double ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
+
+std::vector<uint8_t> slurp(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) uc::fatal("cannot open %s", path.string().c_str());
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+struct FifoSink : uc::MmioDevice {
+    uint32_t read(uint32_t, int) override { return 0; }
+    void write(uint32_t, int size, uint32_t value) override { uc::gx_fifo_write(size, value); }
+};
+FifoSink g_fifo;
+std::vector<std::unique_ptr<uc::RegFile>> g_regs;
+void map_regs(uint32_t base, uint32_t size, const char* name, uint32_t mirror = 0) {
+    g_regs.push_back(std::make_unique<uc::RegFile>(size));
+    uc::mmio_bus().map(base, size, g_regs.back().get(), name);
+    if (mirror) uc::mmio_bus().map(mirror, size, g_regs.back().get(), std::string(name) + " (mirror)");
+}
+void map_hardware() {   // the register blocks of game/uc_main.cpp
+    map_regs(0xCC000000, 0x80, "CP"); map_regs(0xCC001000, 0x100, "PE"); map_regs(0xCC002000, 0x100, "VI"); map_regs(0xCC003000, 0x100, "PI");
+    map_regs(0xCC004000, 0x100, "MI"); map_regs(0xCC005000, 0x200, "DSP"); map_regs(0xCC006000, 0x40, "DI", 0xCD006000); map_regs(0xCC006400, 0x100, "SI", 0xCD006400);
+    map_regs(0xCC006800, 0x80, "EXI", 0xCD006800); map_regs(0xCC006C00, 0x20, "AI", 0xCD006C00); map_regs(0xCD000000, 0x100, "IPC"); map_regs(0xCD800000, 0x1000, "HW");
+    uc::mmio_bus().map(0xCC008000, 0x100, &g_fifo, "GX FIFO");
+    uc::mmio_set_gx_fifo(&g_fifo);
+}
+}
+
+namespace uc {
+int replay_run(const ReplayOptions& options, const std::function<void(const ReplayMark&)>& on_mark) {
+    intro_init(true);
+    const auto pacing = pacing_for_limit(30, 0, false, false);   // the original 30 Hz update
+    game_pacing_init(pacing.unlock_60, pacing.game_hz);
+    const auto dol_bytes = slurp(options.data / "sys" / "main.dol");
+    const auto dol = parse_dol(dol_bytes);
+    if (!dol.ok) fatal("main.dol: %s", dol.error.c_str());
+    guest_mem_init();
+    ppc::Ctx boot{};
+    boot.mem = guest_mem_base();
+    for (const auto& s : dol.image.sections) std::memcpy(boot.mem + (s.address & 0x3FFFFFFFu), dol_bytes.data() + s.file_offset, s.size);
+    uint8_t header[32] = {};
+    const auto boot_bin = slurp(options.data / "sys" / "boot.bin");
+    std::memcpy(header, boot_bin.data(), std::min<size_t>(32, boot_bin.size()));
+    LowMemInfo info;
+    info.arena_lo = arena_lo_after_bss(dol.image.bss_address, dol.image.bss_size);
+    init_lowmem(boot, header, info);
+    map_hardware();
+    dispatch_init(uc_functions, uc_function_count, uc_text_begin, uc_text_end);
+    DvdFs dvd;
+    if (!dvd.open_root(options.data / "files")) fatal("no game files under %s", (options.data / "files").string().c_str());
+    game_language_init(GameLanguage{}.guest_index);
+    std::fprintf(stderr, "[replay] boot: %u functions\n", unsigned(uc_function_count));
+
+    Sched sched(boot.mem, options.guest_stack);
+    set_deterministic_clock(true);
+    sched.set_deterministic(true);
+    sched.set_deadlock_timeout_ms(60000);   // a memory card can take its time
+    sched.set_ordered_async(true);   // the same game on a slow console as on a fast computer
+    NativeInput input;
+    input.demo_play(options.demo);
+    SaveFs saves(options.saves);
+    save_hle_init(saves);
+    DvdSession session(dvd);
+    dvd_log(false, true);   // which files the run opens: what has to be on the memory card
+    test_state_enable(true);
+    test_state_set_god(true);
+    test_state_set_skip_tutorials(true);
+    os_hle_init(sched, boot.mem, 0x817F0000);
+    sched.irq_ctx().r[1] = 0x817EFF00;
+
+    std::atomic<bool> stop{false}, done{false};
+    const auto started = Clock::now();
+    auto last = started;
+    ReplayMark previous{};
+    vi_hle_init(sched, kViPeriodNtsc, [&] {   // runs on the guest's core, between two guest instructions
+        const uint64_t retraces = vi_stats().retraces;
+        if (retraces % 60 == 0) {
+            const auto now = Clock::now();
+            const auto pace = game_pacing_stats();
+            const auto gx = gx_stats();
+            ReplayMark total{retraces, pace.calls, gx.draws, ms(now - started), 0, 0};
+            for (int id = 1; id < 32; ++id) { const double run = double(sched.thread_run_ns(id)) / 1e6; total.guest_ms += run; if (id == 1) total.main_ms = run; }
+            const ReplayMark step{retraces, total.frames - previous.frames, total.draws - previous.draws, ms(now - last), total.guest_ms - previous.guest_ms, total.main_ms - previous.main_ms};
+            on_mark(step);
+            previous = total; last = now;
+        }
+        if (options.stop_retrace && retraces >= options.stop_retrace) stop = true;
+    });
+    Thread* main_thread = sched.create(0x805F88D8, 16, [entry = dol.image.entry](ppc::Ctx& c) { c.r[1] = 0x817D0000; call_indirect(c, entry); }, &boot);
+    input.focus(true);
+    input_hle_init(&input, nullptr);
+    game_input_init(&input, false, nullptr);
+    prompt_hooks_init(default_bindings(), false);
+    audio_hle_init(sched, [](std::span<const int16_t>) {}, false);
+    gx::Packets packets;
+    gx_hle_init(sched, boot.mem, &packets, false);
+    gx_set_texture_budget(options.texture_budget);
+    sched.set_shutdown_hook([&] { packets.cancel(); });
+
+    std::thread sink([&] {   // stands in for the renderer: takes each frame, frees it, reports it finished
+        while (!done) {
+            if (!packets.wait_ready(std::chrono::milliseconds(20))) continue;
+            while (auto packet = packets.try_take()) {
+                const uint64_t serial = packet->serial;
+                packet.reset();
+                packets.complete(serial);
+                gx_completed(serial);
+            }
+        }
+    });
+    std::thread coordinator([&] { sched.run(main_thread); stop = true; });
+    uint64_t seen = 0;
+    auto progress = Clock::now();
+    int result = 0;
+    while (!stop) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const uint64_t now = vi_stats().retraces;
+        if (now != seen) { seen = now; progress = Clock::now(); }
+        else if (Clock::now() - progress > std::chrono::seconds(options.stall_seconds)) {
+            std::fprintf(stderr, "[replay] no progress for %d s at retrace %llu\n%s\n", options.stall_seconds, (unsigned long long)now, sched.switch_report().c_str());
+            result = 4; break;
+        }
+    }
+    sched.shutdown(); packets.cancel(); coordinator.join();
+    done = true; sink.join();
+    gx_hle_shutdown(); audio_hle_shutdown(); game_input_shutdown(); input_hle_init(nullptr); save_hle_shutdown();
+    return result;
+}
+}
+
+#ifndef __vita__
+int main(int argc, char** argv) {
+    if (argc < 4) { std::fprintf(stderr, "usage: uc_replay <data folder> <demo> <save folder, written to> [stop retrace]\n"); return 2; }
+    uc::install_crash_handlers();
+    uc::ReplayOptions options;
+    options.data = argv[1]; options.demo = argv[2]; options.saves = argv[3];
+    if (argc > 4) options.stop_retrace = std::strtoull(argv[4], nullptr, 10);
+    return uc::replay_run(options, [](const uc::ReplayMark& m) { std::printf("%s\n", uc::replay_line(m).c_str()); std::fflush(stdout); });
+}
+#endif

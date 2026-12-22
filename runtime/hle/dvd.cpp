@@ -186,7 +186,7 @@ void hle_DVDReadAsyncPrio(ppc::Ctx& c) {
     ppc::wr32(c, fi + layout::kCbState, 1);                 // DVD_STATE_BUSY
     const auto version = open_version(fi, e);
     Sched& s = os_sched();
-    uint8_t* mem = c.mem;
+    const GuestBase mem = c.mem;
     const uint64_t generation=s.async_begin();
     enqueue([=, &s] {
         auto data = std::make_shared<std::vector<uint8_t>>();

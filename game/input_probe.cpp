@@ -31,7 +31,7 @@ namespace uc {
 InputProbeSnapshot input_probe_snapshot(const ppc::Ctx& c) {
     InputProbeSnapshot result;
     if(!c.mem)return result;
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     if(auto bytes=read(memory,0x80596460+0x148,8); !bytes.empty()) {
         result.game_mode_valid=true; result.pause_state=word(bytes,0); result.game_mode=word(bytes,4);
     }

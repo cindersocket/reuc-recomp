@@ -50,5 +50,5 @@ void guest_mem_init() {
     }
     if (!g_base) { std::fprintf(stderr, "fatal: cannot map guest memory\n"); std::exit(4); }
 }
-uint8_t* guest_mem_base() { return g_base; }
+GuestBase guest_mem_base() { return g_base; }
 }  // namespace uc

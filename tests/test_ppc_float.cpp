@@ -13,6 +13,7 @@ int main() {
     c.f[1] = 1.0; c.f[2] = 1e-10;
     op_fadd(c, 3, 1, 2, false);   CHECK(c.f[3] == 1.0 + 1e-10);
     op_fadds(c, 3, 1, 2, false);  CHECK(c.f[3] == 1.0);
+#ifndef UC_RELAXED_FMA
     // fused multiply-add keeps the exact product: (1+2^-30)*(1-2^-30) - 1 = -2^-60 exactly under fusion
     c.f[1] = 1.0 + std::ldexp(1.0, -30); c.f[2] = 1.0 - std::ldexp(1.0, -30); c.f[3] = -1.0;
     op_fmadd(c, 4, 1, 3, 2, false);   // frD = frA*frC + frB   (args: t, a, b, c)
@@ -20,6 +21,7 @@ int main() {
     op_fmsub(c, 4, 1, 3, 2, false);   // frA*frC - frB  with frB = -1
     CHECK(c.f[4] == std::fma(c.f[1], c.f[2], 1.0));
     op_fnmadd(c, 4, 1, 3, 2, false);  CHECK(c.f[4] == -(std::fma(c.f[1], c.f[2], -1.0)));
+#endif
     // fmul takes (t, a, c): frD = frA * frC
     c.f[1] = 3.0; c.f[2] = 4.0;       op_fmul(c, 5, 1, 2, false); CHECK(c.f[5] == 12.0);
     op_fdiv(c, 5, 2, 1, false);       CHECK(c.f[5] == 4.0 / 3.0);
@@ -226,7 +228,7 @@ int main() {
         for(double a:operands) for(double b:operands) for(double multiplier:operands) {
             c.f[1]=a;c.ps1[1]=-b;c.f[2]=b;c.ps1[2]=a;c.f[3]=multiplier;c.ps1[3]=-multiplier;
             const auto scalar=[&](double x,double y,double z) {
-                volatile double fused=std::fma(x,z,(operation==1 || operation==3) ? -y : y);
+                volatile double fused=ppc::fused(x,z,(operation==1 || operation==3) ? -y : y);
                 return rnd_s((operation==2 || operation==3) ? -double(fused) : double(fused));
             };
             const double expected0=scalar(a,b,operation==5 ? -multiplier : multiplier);

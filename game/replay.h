@@ -1,0 +1,31 @@
+#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <string>
+
+namespace uc {
+struct ReplayOptions {
+    std::filesystem::path data, demo, saves;   // data: the disc's DATA folder (sys/main.dol, sys/boot.bin, files/)
+    uint64_t stop_retrace = 0;                 // 0: until the game ends
+    size_t guest_stack = 1u << 20;             // host stack of each guest thread
+    size_t texture_budget = 32u << 20;
+    int stall_seconds = 60;
+};
+struct ReplayMark {   // one game second (60 retraces)
+    uint64_t retrace = 0, frames = 0, draws = 0;
+    double wall_ms = 0;    // real time it took
+    double guest_ms = 0;   // of that, some guest thread was running
+    double main_ms = 0;    // of that, the game's main thread
+};
+inline std::string replay_line(const ReplayMark& m) {
+    char text[160];
+    const double frames = m.frames ? double(m.frames) : 1;
+    std::snprintf(text, sizeof text, "retrace %llu frames %llu draws/frame %.0f ms/frame: wall %.2f guest %.2f main %.2f", (unsigned long long)m.retrace,
+                  (unsigned long long)m.frames, double(m.draws) / frames, m.wall_ms / frames, m.guest_ms / frames, m.main_ms / frames);
+    return text;
+}
+// Runs the game from boot; `on_mark` is called on the guest's thread once per game second. 0: the stop retrace or the end was reached; 4: the game stopped advancing.
+int replay_run(const ReplayOptions& options, const std::function<void(const ReplayMark&)>& on_mark);
+}

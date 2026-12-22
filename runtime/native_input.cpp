@@ -33,7 +33,7 @@ uc::InputMap input_map;
 uint64_t motion_time() { return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 void check(ppc::Ctx& c,uint32_t address,size_t size) {
     if (!address) throw gx::Error(gx::ErrorCode::array_bounds,address,size,0);
-    gx::Memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}}.read(address,size);
+    gx::Memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}}.read(address,size);
 }
 }
 namespace uc {

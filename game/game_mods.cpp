@@ -210,7 +210,7 @@ void GameMods::step(void* self, uint32_t nominal, ppc::Ctx* ctx) {
     if (auto* host = static_cast<GameMods*>(self)->host_.get()) host->step(nominal);
 }
 
-void GameMods::start(uint8_t* guest_memory, mods::UiApi* ui) {
+void GameMods::start(GuestBase guest_memory, mods::UiApi* ui) {
     if (host_ || !registry_ || registry_->entries().empty()) return;   // with mods in the folder the host exists even if none is on: they can be switched on live
     memory_ = std::make_unique<mods::GuestMemory>(guest_memory);
     ticker_ = mods::register_game_api(api_, *memory_, mods::runtime_symbols());

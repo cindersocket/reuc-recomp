@@ -88,7 +88,7 @@ void state_dump_step(const ppc::Ctx& c, float timestep) {
     char name[32]; std::snprintf(name, sizeof name, "%.2f", d.times[d.next]);
     std::FILE* out = std::fopen((d.prefix + "_" + name + ".bin").c_str(), "wb");
     if (out) {
-        std::fwrite(c.mem, 1, kMem1, out);
+        std::fwrite(c.mem + 0, 1, kMem1, out);
         std::fwrite(c.mem + 0x10000000, 1, kMem2, out);
         std::fclose(out);
     }

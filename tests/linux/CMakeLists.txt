@@ -18,12 +18,13 @@ target_include_directories(test_gx_packets PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.
 
 add_library(uc_clock_only STATIC ${CMAKE_SOURCE_DIR}/runtime/clock.cpp)   # until the whole runtime links for Linux
 target_compile_options(uc_clock_only PUBLIC "-iquote${CMAKE_SOURCE_DIR}/runtime")
-add_library(uc_guest_mem_only STATIC ${CMAKE_SOURCE_DIR}/runtime/guest_mem_posix.cpp)   # until the whole runtime links for Linux
+set(uc_test_guest_mem $<IF:$<BOOL:${UC_COMPACT_MEMORY}>,guest_mem_compact.cpp,guest_mem_posix.cpp>)
+add_library(uc_guest_mem_only STATIC ${CMAKE_SOURCE_DIR}/runtime/${uc_test_guest_mem})   # until the whole runtime links for Linux
 uc_linux_test(test_guest_mem_alias uc_guest_mem_only)
 target_include_directories(test_guest_mem_alias PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 
 set(R ${CMAKE_SOURCE_DIR}/runtime)
-add_library(uc_crash_only STATIC ${R}/fatal_posix.cpp ${R}/crash_report_posix.cpp ${R}/dispatch.cpp ${R}/trace.cpp ${R}/guest_mem_posix.cpp ${R}/clock.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../mmio_stub.cpp)   # until the whole runtime links for Linux
+add_library(uc_crash_only STATIC ${R}/fatal_posix.cpp ${R}/crash_report_posix.cpp ${R}/dispatch.cpp ${R}/trace.cpp ${R}/${uc_test_guest_mem} ${R}/clock.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../mmio_stub.cpp)   # until the whole runtime links for Linux
 target_compile_options(uc_crash_only PUBLIC "-iquote${R}")
 target_link_libraries(uc_crash_only PUBLIC ${CMAKE_DL_LIBS})   # dladdr, glibc 2.31 keeps it in libdl
 uc_linux_test(test_crash_report_posix uc_crash_only)

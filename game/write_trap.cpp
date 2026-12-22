@@ -70,7 +70,7 @@ LONG CALLBACK handler(PEXCEPTION_POINTERS info) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 // The views of one RAM block are separate mappings: only the cached 0x80000000/0x90000000 view the translated code uses can be protected.
-const std::byte* host_address(const ppc::Ctx& c, uint32_t guest) { return reinterpret_cast<const std::byte*>(c.mem) + guest; }
+const std::byte* host_address(const ppc::Ctx& c, uint32_t guest) { return reinterpret_cast<const std::byte*>(c.mem + 0) + guest; }
 }
 void write_trap_step(const ppc::Ctx& c) {
     auto& t = trap();

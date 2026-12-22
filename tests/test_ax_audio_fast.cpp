@@ -15,12 +15,12 @@ constexpr uint32_t kBlock = 0x1000, kPb = 0x80000000u + kBlock, kData = 0x2000, 
 struct Outcome { std::array<int32_t,192> mix; std::vector<uint8_t> image; std::string error; };
 
 template <class Mix> Outcome run(Fix& f, const std::vector<uint8_t>& start, const std::array<int32_t,192>& mix0, Mix&& mix_voice) {
-    std::memcpy(f.c.mem, start.data(), kImage);
+    std::memcpy(f.c.mem + 0, start.data(), kImage);
     Outcome out{mix0, {}, {}};
     try { mix_voice(f.c, kPb, std::span<int32_t,192>(out.mix)); }
     catch (const std::invalid_argument& e) { out.error = std::string("invalid_argument: ") + e.what(); }
     catch (const std::exception& e) { out.error = std::string("other: ") + e.what(); }
-    out.image.assign(f.c.mem, f.c.mem + kImage);
+    out.image.assign(f.c.mem + 0, f.c.mem + kImage);
     return out;
 }
 }

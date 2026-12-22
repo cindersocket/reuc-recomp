@@ -111,7 +111,11 @@ struct MeshCacheEntry { uintptr_t key; std::shared_ptr<const CachedMesh> mesh; }
 std::list<MeshCacheEntry> mesh_cache;
 std::unordered_map<uintptr_t,std::list<MeshCacheEntry>::iterator> mesh_index;
 size_t mesh_cache_bytes=0;
+#ifdef __vita__
+constexpr size_t mesh_cache_budget=32u<<20;
+#else
 constexpr size_t mesh_cache_budget=256u<<20;
+#endif
 std::atomic<uint64_t> geometry_hits{0},geometry_misses{0};
 // Guest baton is the sole writer; atomic load/store lets host readers sample without a locked RMW.
 inline void add_guest_stat(std::atomic<uint64_t>& counter,uint64_t amount) {
@@ -924,7 +928,7 @@ bool gx_prompt_attach(GxPromptCheckpoint checkpoint,const PromptDescription& des
 void gx_enable_async_textures() { texture_cache.set_async(true); }
 void gx_set_texture_budget(size_t bytes) { texture_cache.set_budget(bytes); }
 void gx_hle_shutdown() { gx_worker.stop(); gx_async_mode=false; gx_async_draws=0; }   // before the packets go away: a sealing worker waits on them
-void gx_hle_init(Sched& sched, uint8_t* base, gx::Packets* queue, bool profile) {
+void gx_hle_init(Sched& sched, GuestBase base, gx::Packets* queue, bool profile) {
     gx_hle_shutdown();
     replaying=false;
     prompt_batch=0;carried_prompts.clear();
@@ -935,7 +939,7 @@ void gx_hle_init(Sched& sched, uint8_t* base, gx::Packets* queue, bool profile) 
     channel_profile_count=0;
     texgen_profile_count=0;
     scheduler = &sched; packets = queue;
-    memory = {{reinterpret_cast<const std::byte*>(base), 24u << 20}, {reinterpret_cast<const std::byte*>(base + 0x10000000), 64u << 20}, {reinterpret_cast<const std::byte*>(base + 0x20000000), 0x4000}};
+    memory = {{reinterpret_cast<const std::byte*>(base + 0), 24u << 20}, {reinterpret_cast<const std::byte*>(base + 0x10000000), 64u << 20}, {reinterpret_cast<const std::byte*>(base + 0x20000000), 0x4000}};
     dirty_state(); dirty_material();
     state = {}; transforms={}; live_transforms=gx::Transforms{}; import_transforms=gx::Transforms{}; mesh_transforms_block=gx::Transforms{}; live_state=gx::State{}; import_state=gx::State{}; mesh_state=gx::State{}; import_uniforms=gx::DrawUniform{}; mesh_uniforms_block=gx::DrawUniform{}; draws.clear(); finishes.clear(); resources.clear(); recording.reset(); capture = std::make_unique<gx::Vertices>(memory);
     copy_state={}; copies=0;
