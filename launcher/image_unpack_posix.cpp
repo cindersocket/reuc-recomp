@@ -9,6 +9,15 @@
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+// pipe2 is new in macOS 27 (a null weak symbol before it).
+static int pipe_cloexec(int (&ends)[2]) {
+    if(::pipe(ends))return -1;
+    for(int end:ends)::fcntl(end,F_SETFD,FD_CLOEXEC);
+    return 0;
+}
+#define pipe2(ends,flags) pipe_cloexec(ends)
+#endif
 extern char** environ;
 namespace fs=std::filesystem;
 namespace uc::launcher {
@@ -48,7 +57,7 @@ bool ImageUnpack::stopped() {
 }
 int ImageUnpack::wit(const std::vector<std::string>& arguments,std::string& output,bool track_progress) {
     int fds[2];
-    if(::pipe2(fds,O_CLOEXEC)!=0)return -1;
+    if(pipe2(fds,O_CLOEXEC)!=0)return -1;
     posix_spawn_file_actions_t actions;posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_addopen(&actions,0,"/dev/null",O_RDONLY,0);
     posix_spawn_file_actions_adddup2(&actions,fds[1],1);
