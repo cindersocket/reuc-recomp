@@ -19,6 +19,15 @@
 #include <sys/utsname.h>
 #include <thread>
 #include <unistd.h>
+#ifdef __APPLE__
+// pipe2 is new in macOS 27 (a null weak symbol before it).
+static int pipe_cloexec(int (&ends)[2]) {
+    if(::pipe(ends))return -1;
+    for(int end:ends)::fcntl(end,F_SETFD,FD_CLOEXEC);
+    return 0;
+}
+#define pipe2(ends,flags) pipe_cloexec(ends)
+#endif
 
 // Linux counterpart of diagnostic_log_win.cpp: stdout and stderr go through pipes into <session>/runtime.log and are passed on to the inherited outputs.
 namespace uc {
