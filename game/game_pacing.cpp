@@ -115,6 +115,7 @@ float game_step_scale() { return step_scale; }
 GamePacingStats game_pacing_stats() { return {calls.load(),retraces.load(),timestep_ns.load(),threshold_two.load(),adjusted.load(),wait_ns.load()}; }
 }
 void hle_GameFrameWait(ppc::Ctx& c) {
+    const uc::KeepPreserved keep(c);
     uc::cpu_sampler_start_once();
     const auto object=c.r[3],stack=c.r[1];
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
@@ -326,6 +327,7 @@ void hle_HomeMenuStep(ppc::Ctx& c) {
     }
 }
 void hle_WeaponTrailStep(ppc::Ctx& c) {
+    const uc::KeepPreserved keep(c);
     const auto object=c.r[3],lr=c.lr;
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,1188);
@@ -359,6 +361,7 @@ void hle_WeaponTrailStep(ppc::Ctx& c) {
     c.lr=lr;
 }
 void hle_TimelineStep(ppc::Ctx& c) {
+    const uc::KeepPreserved keep(c);
     const auto stack=c.r[1];
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(stack-8688,8696); memory.read(c.r[3]+42312,4);
@@ -449,6 +452,7 @@ void hle_RumbleStep(ppc::Ctx& c) {
 }
 // Preserve the camera's nominal-frame history delay while interpolating its output at the render/update rate.
 void hle_CameraHistoryStep(ppc::Ctx& c) {
+    const uc::KeepPreserved keep(c);
     const auto object=c.r[3],stack=c.r[1],input=c.r[4];
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,412); memory.read(input,12); memory.read(stack-64,72);
@@ -496,6 +500,7 @@ void hle_ModelHistoryIdentity(ppc::Ctx& c) {
 }
 // Nearby actors receive staggered nominal-frame delays at 801A15B4; keep their regular update running every frame.
 void hle_DeferredActorStep(ppc::Ctx& c) {
+    const uc::KeepPreserved keep(c);
     const auto actor=c.r[3],stack=c.r[1];
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(actor,8492); memory.read(stack-16,24);

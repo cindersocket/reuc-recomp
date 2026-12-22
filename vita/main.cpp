@@ -3,6 +3,7 @@
 //   stop 12000    the retrace to stop at (60 per game second)
 #include "font5x7.h"
 #include "platform_vita.h"
+#include "profile.h"
 #include "fatal.h"
 #include "replay.h"
 #include <algorithm>
@@ -22,7 +23,11 @@
 
 // Main memory: 88 MB of guest RAM, the thread stacks' bookkeeping, meshes, textures and the disc's file table. The program's own code (about 40 MB) and the threads'
 // stacks come out of the rest of the app's budget.
+#ifdef UC_VITA_MEMORY
+int _newlib_heap_size_user = 144 * 1024 * 1024;   // guest RAM is part of the program (runtime/guest_mem_compact.cpp)
+#else
 int _newlib_heap_size_user = 232 * 1024 * 1024;
+#endif
 unsigned int sceUserMainThreadStackSize = 1024 * 1024;
 
 namespace {
@@ -84,15 +89,18 @@ int main() {
 
     uc::ReplayOptions options;
     options.data = root / "DATA"; options.demo = root / "bench.demo"; options.saves = root / "saves";
+    bool profile = false;
     uint64_t expect_retrace = 0; double expect_draws = 0;
     setenv("UC_SAVE_TRACE", "1", 1);   // the reason behind every save error goes to the log
     std::ifstream config(root / "bench.txt");
     for (std::string line; std::getline(config, line);) {
         std::istringstream words(line); std::string name; words >> name;
         if (name == "stop") words >> options.stop_retrace;
+        else if (name == "profile") profile = true;
         else if (name == "expect") words >> expect_retrace >> expect_draws;
     }
     char text[160];
+    if (profile) { uc::vita_profile_start((root / "samples.bin").c_str()); options.on_retrace = uc::vita_profile_retrace; options.on_main_start = uc::vita_profile_main_thread; }
     const char* model = sceKernelGetModel() == SCE_KERNEL_MODEL_VITATV ? "Vita TV" : "Vita";
     std::snprintf(text, sizeof text, "Umbrella Chronicles speed test   %s   CPU %d MHz", model, scePowerGetArmClockFrequency());
     print_at(0, text); std::fprintf(stderr, "%s\n", text);
@@ -108,6 +116,7 @@ int main() {
         const std::string line = uc::replay_line(m);
         const auto heap = mallinfo();
         std::fprintf(stderr, "%s heap_mb %.1f\n", line.c_str(), heap.uordblks / 1048576.0);
+        if (profile) std::fprintf(stderr, "%s\n", uc::vita_profile_line().c_str());
         if (expect_retrace && m.retrace == expect_retrace) {
             const double draws = m.frames ? double(m.draws) / m.frames : 0;
             if (draws < expect_draws * 0.95 || draws > expect_draws * 1.05)
@@ -123,6 +132,7 @@ int main() {
         std::snprintf(text, sizeof text, "last 30: %7.1f ms a frame   needed for 30 fps: 33.3", median({wall.end() - last, wall.end()}));
         print_at(6, text);
     });
+    uc::vita_profile_stop();
     const size_t last = std::min<size_t>(wall.size(), 30);
     std::snprintf(text, sizeof text, "RESULT %d: median of the last %u game seconds: wall %.2f ms a frame, all guest threads %.2f, main thread %.2f", result, unsigned(last),
                   median({wall.end() - last, wall.end()}), median({guest.end() - last, guest.end()}), median({game.end() - last, game.end()}));

@@ -1,5 +1,6 @@
 #include "analyzer/analyzer.h"
 #include "translator/emit.h"
+#include "translator/emit_vita.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -32,7 +33,7 @@ int main(int argc, char** argv) {
     std::string dol_path, out_dir, cache_key;
     std::vector<std::string> cfg_paths;   // --cfg may be given several times; the files are merged in order
     size_t shard = 150;
-    bool verbose = false, cr_opt = true;
+    bool verbose = false, cr_opt = true, vita = false;
     for (int i = 1; i < argc; ++i) {
         auto arg = [&](const char* name) { return !std::strcmp(argv[i], name) && i + 1 < argc; };
         if (arg("--dol")) dol_path = argv[++i];
@@ -40,11 +41,12 @@ int main(int argc, char** argv) {
         else if (arg("--cfg")) cfg_paths.push_back(argv[++i]);
         else if (arg("--shard")) shard = std::strtoull(argv[++i], nullptr, 10);
         else if (arg("--cache-key")) cache_key = argv[++i];
+        else if (arg("--target") && (!std::strcmp(argv[i + 1], "vita") || !std::strcmp(argv[i + 1], "default"))) vita = !std::strcmp(argv[++i], "vita");
         else if (!std::strcmp(argv[i], "--verbose")) verbose = true;
         else if (!std::strcmp(argv[i], "--no-cr-opt")) cr_opt = false;
-        else { std::fprintf(stderr, "usage: translator --dol <file> --out <dir> [--cfg <file>]... [--shard N]\n"); return 2; }
+        else { std::fprintf(stderr, "usage: translator --dol <file> --out <dir> [--cfg <file>]... [--shard N] [--target vita]\n"); return 2; }
     }
-    if (dol_path.empty() || out_dir.empty() || shard == 0) { std::fprintf(stderr, "usage: translator --dol <file> --out <dir> [--cfg <file>]... [--shard N]\n"); return 2; }
+    if (dol_path.empty() || out_dir.empty() || shard == 0) { std::fprintf(stderr, "usage: translator --dol <file> --out <dir> [--cfg <file>]... [--shard N] [--target vita]\n"); return 2; }
     if (!cache_key.empty() && (cache_key.size() != 256 || !std::all_of(cache_key.begin(), cache_key.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))) {
         std::fprintf(stderr, "invalid --cache-key: expected four SHA-256 digests\n"); return 2;
     }
@@ -62,10 +64,16 @@ int main(int argc, char** argv) {
         if (!uc::load_config(cp, p.cfg, err)) { std::fprintf(stderr, "config error in %s: %s\n", cp.c_str(), err.c_str()); return 1; }
     p.img = uc::Image{file, &dol.image};
     p.an = uc::analyze(p.img, p.cfg);
-    uc::add_resume_entries(p);
+    if (!vita) uc::add_resume_entries(p);   // they serve the rollback of network play, which the Vita mode does not have
 
     uc::EmitStats st;
-    uc::Output out = uc::emit_program(p, shard, st);
+    uc::VitaStats vs;
+    uc::Output out = vita ? uc::emit_program_vita(p, shard, st, vs) : uc::emit_program(p, shard, st);
+    if (!vs.errors.empty()) {
+        for (size_t i = 0; i < vs.errors.size() && (verbose || i < 40); ++i) std::fprintf(stderr, "vita check: %s\n", vs.errors[i].c_str());
+        std::fprintf(stderr, "vita check: %zu errors, nothing written\n", vs.errors.size());
+        return 1;
+    }
     std::filesystem::create_directories(out_dir);
     // Fingerprint is a directory hint; byte comparison prevents collision reuse.
     uint64_t fingerprint = 14695981039346656037ull;
@@ -105,6 +113,7 @@ int main(int argc, char** argv) {
         if (std::filesystem::path(name).extension() == ".cpp")
             manifest << "  \"${CMAKE_CURRENT_LIST_DIR}/" << relative << "/" << name << "\"\n";
     manifest << ")\n";
+    if (vita) manifest << "set(UC_GENERATED_VITA ON)\n";   // runtime/dispatch.cpp has to match (UC_VITA_CODE)
     manifest.close();
     if (!manifest) { std::fprintf(stderr, "cannot write game_sources.cmake\n"); return 1; }
     auto published = std::filesystem::path(out_dir) / "game_sources.cmake";
@@ -122,6 +131,8 @@ int main(int argc, char** argv) {
     std::printf("secondary-entries %zu  fallthrough-tails %zu  OE-traps %zu  unsupported %zu  jump-tables %zu  files %zu\n",
                 st.secondary_entries, st.fallthrough_tail, st.oe_traps, st.unsupported, p.an.jump_tables.size(), out.files.size());
     std::printf("cr-dead-compares %zu  cr-fused-branches %zu  cr-dropped-records %zu  store-groups %zu  grouped-stores %zu\n", st.cr_dead_compares, st.cr_fused_branches, st.cr_dropped_records, st.store_groups, st.grouped_stores);
+    if (vita) std::printf("vita: entry-loads %zu  call-stores %zu  call-loads %zu  exit-stores %zu  dropped-saves %zu  dropped-restores %zu  hardware-functions %zu  odd-indirect-results %zu  kept-registers %zu  restore-points %zu  reads-after-clobber %zu\n",
+                          vs.entry_loads, vs.call_stores, vs.call_loads, vs.exit_stores, vs.dropped_saves, vs.dropped_restores, vs.hardware_functions, vs.odd_indirect_results, vs.kept_registers, vs.restore_points, vs.reads_undefined);
     if (verbose) for (uint32_t a : p.an.unresolved_bctr) std::printf("unresolved-switch-bctr %08X\n", a);
     return 0;
 }

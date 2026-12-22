@@ -53,9 +53,38 @@ std::vector<uint32_t> function_addresses() {
     return result;
 }
 bool has_function(uint32_t a) { return !(a & 3) && a - g_begin < g_bytes && g_dense[(a - g_begin) >> 2] != nullptr; }
+#ifdef UC_VITA_CODE
 void call_indirect(ppc::Ctx& c, uint32_t a) {
+    const KeepPreserved keep(c);
+    call_translated(c, a);
+}
+void call_translated(ppc::Ctx& c, uint32_t a) {
+#else
+void call_indirect(ppc::Ctx& c, uint32_t a) {
+#endif
     if (has_function(a)) { g_dense[(a - g_begin) >> 2](c); return; }
     ppc::trap(a, "indirect call or jump to an address that is not a known function entry (add `entry <hex>` to project/uc.cfg)");
 }
 void hle_sc(ppc::Ctx&, uint32_t pc) { ppc::trap(pc, "sc (system call) is not implemented"); }
 }  // namespace uc
+#ifdef UC_VITA_AUDIT
+#include <cstdio>
+#include <set>
+namespace ppcv {
+void audit_rounding(int fpr) {
+    static std::set<std::pair<uint32_t, int>> seen;
+    const uint32_t function = uc::guest_function_for_host(__builtin_return_address(0));
+    if (seen.insert({function, fpr}).second) std::fprintf(stderr, "[vita-audit] rounding %08X f%d\n", function, fpr);
+}
+void audit_region(uint32_t base, uint32_t ea) {
+    static std::set<uint32_t> seen;
+    const uint32_t function = uc::guest_function_for_host(__builtin_return_address(0));
+    if (seen.insert(function).second) std::fprintf(stderr, "[vita-audit] region %08X base %08X address %08X\n", function, base, ea);
+}
+void audit_hardware(uint32_t ea) {
+    static std::set<uint32_t> seen;   // the guest baton is held here
+    const uint32_t function = uc::guest_function_for_host(__builtin_return_address(0));
+    if (seen.insert(function).second) std::fprintf(stderr, "[vita-audit] hardware %08X   # accesses %08X\n", function, ea);
+}
+}
+#endif

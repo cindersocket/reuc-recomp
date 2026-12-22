@@ -1,0 +1,154 @@
+# V1: CPU cost on the Vita, and a translator mode for it
+
+Status 2026-12-22: measurements and design notes. A prototype of the translator mode was measured; the mode itself is not built. Goal: the game running natively on the PS Vita and Vita TV (no streaming).
+
+## Measured (Vita TV, 500 MHz, headless replay of a fight, retraces 1200-1440)
+
+| Per game frame | |
+|---|---|
+| Budget at 30 fps, one core | 16.7 M cycles |
+| Main thread | 148 M cycles, 102 M instructions (0.69 per cycle) |
+| of that, the game's own code | 95.6 M cycles, 65.9 M instructions |
+| of that, graphics emulation, malloc, memcmp, locks | about 50 M cycles |
+| Wii instructions executed in the game's code | 9.06 M |
+| Overhead in the game's code | 7.3 ARM instructions, 10.6 cycles per Wii instruction |
+
+- The Wii count is exact: a scratch translation without the maths, leaf and register-save replacements, with a counter per straight-line run, replayed on the Mac. Its frame and draw counts equal the console's at all 24 marks. It covers all guest threads, not only the main thread.
+- The ARM numbers are samples (7,696 in this window): a function at 1% is known to about +-11%. ARM instructions per function assume the average instructions per cycle.
+- Cache stalls are about 18% of the main thread's cycles, TLB stalls under 0.2%. The problem is the number of instructions.
+- The work is flat: 47 functions make 50% of the Wii instructions, 176 make 80%. The top 50 by ARM time average 7.7 ARM instructions per Wii instruction.
+- What the Wii instructions are: load 24%, store 17% (66% of accesses through a pointer, 31% stack, 3% small data), branch 17%, integer 27%, float 8%.
+- 280 K calls a frame, 41 K of them indirect: one call per 32 Wii instructions. Straight-line runs average 4.9 instructions.
+- PSMTXConcat: 51 Wii instructions, 4,297 calls a frame, about 700 ARM cycles a call.
+- Not in these numbers: a renderer, sound output, and a run at the standard 444 MHz.
+
+## Frame rate of the original
+
+The game's limiter (801581E0) waits for at least 2 retraces in gameplay (30 fps) and 1 in front-end screens (60 fps), and hands the retraces that passed, up to 5, to the game as its time step (source: the notes of darkuni's recomp). So a slow frame lowers the frame rate, not the game's speed, down to about 12 fps. Whether a real Wii holds 30 fps in this fight is not known.
+
+## Other projects
+
+| Project | What it is | Use for us |
+|---|---|---|
+| github.com/Grarak/mh3-wii (GPL-3) | Monster Hunter Tri, Wii to Vita, by static recompilation; read at 919c8f7 | The model to follow. `docs/optimizations` explains each step with Vita measurements |
+| WiiCompiled (GPL-3), inside mh3-wii as `toolchain/translator` | PowerPC to C++ translator, C#/.NET 8, about 62,000 lines with tests | Its analyses are what ours lacks |
+| github.com/darkuni/resident-evil-umbrella-chronicles-recomp (MIT) | A second recomp of this same game | Names for 3,258 functions and notes on the frame limiter and input. Not a better base: see below |
+| github.com/doldecomp/ogws (CC0) | Wii Sports decompilation with NW4R g3d and maths sources | Readable source for the library this game draws with. NW4R versions may differ |
+| github.com/Yannis100/vita-port-skill (MIT) | Notes on many Vita ports | Overview |
+
+No decompilation of this game was found.
+
+mh3-wii's own figures (its measurements, not checked here; a Vita development kit at 444 MHz): 57.4 logical fps in one boss fight without a compiler profile, 65.1 with one. It got there with about 2,800 functions replaced by native code, native drawing instead of GX emulation, and work split over all four cores. The translator alone did not do it.
+
+Its shaders are compiled ahead of time with Sony's `psp2cgc`. We do not do that: ours are compiled on the console with the user's own `libshacccg.suprx`.
+
+darkuni's translator uses the same design as ours (registers in a context structure, one C++ statement per instruction, an address test on each access) without our condition-register, store-group and native-maths work, and with exact `fma`, which this CPU must do in software. Expected to be slower here; not measured.
+
+## Names for hot functions
+
+From darkuni's `config/symbols.txt` (automatic matches: check before relying on one):
+
+| Address | Name |
+|---|---|
+| 80235294 | memcpy |
+| 802646E0 | PSMTXConcat |
+| 802647AC | PSMTXConcatArray |
+| 803949B8 | nw4r::math::MTX34RotXYZFIdx |
+| 803947A4 | nw4r::math::MTX34ToMTX33 |
+| 80369E68 | nw4r::g3d CalcAnimationFVS (ResAnmChr) |
+| 80365C28, 80365C7C | nw4r::g3d::ResMdl::GetResNode |
+| 80386170 | nw4r::g3d::ScnMdl G3DPROC_CALC_MAT |
+| 803755D8, 80376904 | nw4r::g3d G3DState LoadResTexObj, LoadResTexSrt |
+
+The J3D names in `project/identified_sdk.txt` are false matches: the game links NW4R G3D, LYT and EF (June and July 2007).
+
+## Design: `--target vita`
+
+Rules:
+1. Opt in. `translator --target vita` writes to its own folder (`generated-vita/`) with an extra `project/vita.cfg`. Without the option the output stays byte for byte what it is now; a test compares the two.
+2. The Vita emitter is a separate file (`common/translator/emit_vita.cpp`) with its own header (`runtime/ppc_vita.h`). Decoder, function analysis and cfg parsing are shared.
+3. Only `vita/CMakeLists.txt` uses it, plus a Mac build of the same code for tests.
+4. Every step must replay the recorded fight with the same frame and draw counts, and is timed on the console.
+5. A Vita build never plays online with an exact build.
+
+Steps, by expected gain:
+
+| Step | Now | Vita mode | Needs |
+|---|---|---|---|
+| Registers | each access goes to the context in memory | C++ locals, written back at calls, returns and safe points | liveness per function |
+| Registers across calls | everything written back | r14-r31 and f14-f31 stay in locals; the callee's own saves of them are dropped | whole-program analysis of what each function changes, and the context rule below (mh3-wii proves preservation function by function instead) |
+| Address | table lookup for each access | one or two instructions into a fixed window | kubridge, or a layout that fits the 32-bit address space |
+| Hardware test | on every pointer access | only in functions listed as touching hardware | a list from a traced run; anything else must fail loudly |
+| Write watch, rollback marks | on stores | no rollback; texture and mesh changes tracked another way | texture and mesh caches must keep noticing changes |
+| Condition flags | dead ones already dropped inside our whole-program analysis | also dead at returns under the PowerPC calling convention | audit of hand-written assembly |
+| Floats | 64-bit, converted on each step | singles stay 32-bit, paired singles as two 32-bit lanes | proof that a value is single; tolerance tests |
+| Compiler | GCC -O2, no profile | profile-guided, link-time optimization | clang, a profile from the console |
+
+Known obstacles in our code:
+- 98 secondary entries: a guest call can enter in the middle of a function, so locals must be loaded there. (The normal output has 76,897, nearly all of them points where a parked call resumes; the Vita mode does not emit those.)
+- Mod hooks, audits and probes read the context at function entry.
+- 490 indirect tail jumps need the whole context.
+
+## Five-function test (Vita TV, 500 MHz, 2026-12-22)
+
+24 real calls of each function were recorded in the fight on the Mac (registers and all memory touched), then replayed on the console with each version. Every version gave the right memory contents in all 120 calls (float differences up to 1e-6). Cycles per Wii instruction, two runs, nearly all within 1% of each other:
+
+| Function | Wii instructions a call | Now | Vita mode prototype, GCC | Prototype, clang 21 | WiiCompiled, clang 21 | Hand-written |
+|---|---|---|---|---|---|---|
+| 802646E0 matrix multiply | 51 | 15.0 | 7.1 | 8.3 | 13.0 | 1.8 |
+| 80235294 memcpy | 78 | 8.9 | 1.4 | 1.3 | 1.9 | 1.1 |
+| 800A4434 game code | 928 | 13.6 | 3.7 | 3.5 | 8.2 | |
+| 800581A8 game code | 391 | 11.1 | 4.3 | 3.6 | 3.9 | |
+| 8037AB90 drawing | 16,652 | 12.2 | 4.3 | 4.5 | 6.4 | |
+
+"Now" for the first two is the native replacement already in the port.
+
+Prototype: today's generated lines, unchanged, on a different header: registers are a local structure that the compiler splits into real registers, floats are 32-bit, memory is one 64 MB block reached with a mask and an add, calls pass only the registers the callee reads.
+
+Limits of the test:
+- Caches are warm, unlike in the game, where stalls are about 18% of the time.
+- The prototype has no safe points, write watch, hardware test, mod hooks or mid-function entry. Some of these must come back.
+- It trusts the PowerPC calling convention everywhere; only these five functions and what they call were checked.
+- WiiCompiled ran with a minimal runtime made for this test and without its author's per-game settings, profile and link-time optimization.
+
+Estimate: general code gets 2.8 to 3.9 times faster, so the game code goes from 191 ms to roughly 60-90 ms a frame on one core. The rest has to come from native replacements (matrix maths first), graphics work on other cores, and a profile-guided build.
+
+## Decision proposed: extend our translator
+
+The prototype beat WiiCompiled's output in four functions of five and tied in the fifth, with about 100 lines of header and a small generator, and keeps our runtime and tests. Its call analysis is still the reference for keeping registers across calls.
+
+## As built
+
+`common/translator/emit_vita.cpp` emits it, `vita_check.cpp` checks it, `runtime/ppc_vita.h` runs it, `project/vita.cfg` holds the facts that cannot be derived. Build: `translator --target vita ... --cfg project/vita.cfg --out generated-vita`, then `-DUC_VITA_CODE=ON -DUC_GENERATED_DIR=<repo>/generated-vita` (CMake refuses a mismatch).
+
+- **Context rule.** Each function works on local copies; the context is only the medium between functions. A function leaves every preserved register (r14-r31, f14-f31 with both halves, cr2-cr4) in the context bit for bit as it found it, unless it is known to change it for its caller. One that stores its own value there for a callee saves the old one on entry and puts it back at every exit.
+- **Which registers move.** For each call: what the callee can read is stored before it, what it can change and is needed later is loaded after it. The change sets are found over the whole program; they must be complete before any caller looks at them, or the result depends on the order of the functions.
+- **Assumption.** After a call the caller reads only r3, r4, f1 and the preserved registers. Exceptions are in `project/vita.cfg`: natives that continue their caller's work (`writes`), and routines that leave through another register set (`noreturn`).
+- **Check.** The translator follows the emitted moves separately from the analysis that chose them and writes nothing if one is wrong. It does not cover what natives really read and write, values passed through function pointers, LR and the special registers, or float precision.
+- **Floats.** A register is a 32-bit float only where no value wider than single precision can reach it, followed across calls.
+- **Locals start at zero.** Reading one that was never loaded is undefined behaviour: clang once deleted a loop's first comparison because of it. Cost: at most 0.24% code size.
+- **Memory.** On the Vita guest RAM has a fixed place, and a 256-entry table is indexed by the top byte of the base register. A base just outside its block needs an entry too (a loop that starts 4 bytes before the locked cache).
+- **Audit.** `UC_VITA_AUDIT` reports at run time: hardware access in a function not marked for it, a double rounded to single, a base register that belongs to other memory than the address.
+
+Tests: the default output is byte-identical to before; `tools/vitacheck_gen` with `tests/test_ppc_vita.cpp` runs random programs through both emitters (not in CMake yet); the recorded fight has the same draw count at all 24 checkpoints, and the same calls in the same order on every guest thread, as the normal build.
+
+## Result on the console (Vita TV, 500 MHz, 2026-12-22, one run each)
+
+Mean of the seven checkpoints of the fight (retrace 1080 to 1440):
+
+| | Normal translation | Vita mode |
+|---|---|---|
+| Frame | 334 ms | 233 ms |
+| Main thread | 316 ms | 219 ms |
+| Instruction cache misses, 60 retraces (30 frames) | 113 M | 42 M |
+| Program code | 41.9 MB | 11.7 MB |
+
+Main thread by part (samples in the fight times the main thread's time, so approximate):
+
+| | Normal | Vita mode |
+|---|---|---|
+| Translated game code | 130 ms | 58 ms |
+| Native replacements of game functions | 62 ms | 53 ms |
+| Graphics front end, C library, system calls | 123 ms | 107 ms |
+
+The translated code is where the estimate above put it. It is now about a quarter of the main thread: even at no cost the fight would run at about 6 fps, so the next gains have to come from the other two rows.

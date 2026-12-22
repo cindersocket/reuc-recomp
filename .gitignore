@@ -8,6 +8,7 @@ dist/
 /dmenu_mods/
 dist-raw/
 generated/
+/generated-vita/
 *.spv
 .superpowers/
 third_party/signatures/

@@ -12,6 +12,8 @@ struct ReplayOptions {
     size_t guest_stack = 1u << 20;             // host stack of each guest thread
     size_t texture_budget = 32u << 20;
     int stall_seconds = 60;
+    std::function<void()> on_retrace;          // on the guest's thread, for a profiler
+    std::function<void()> on_main_start;       // on the game's main thread, before its first instruction
 };
 struct ReplayMark {   // one game second (60 retraces)
     uint64_t retrace = 0, frames = 0, draws = 0;

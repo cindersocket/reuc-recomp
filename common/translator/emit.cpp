@@ -1,19 +1,21 @@
 #include "translator/emit.h"
+#include "translator/emit_shared.h"
 #include "ppc/insn.h"
 #include "ppc/isa.h"
 #include <algorithm>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
 
 namespace uc {
 
-static std::string hex8(uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "%08X", v); return b; }
-static std::string num(long long v) { return std::to_string(v); }
-static std::string fn_name(uint32_t a) { return "fn_" + hex8(a); }
-static std::string sec_name(uint32_t owner, uint32_t t) { return "fn_" + hex8(owner) + "_" + hex8(t); }
+std::string hex8(uint32_t v) { char b[16]; std::snprintf(b, sizeof b, "%08X", v); return b; }
+std::string num(long long v) { return std::to_string(v); }
+std::string fn_name(uint32_t a) { return "fn_" + hex8(a); }
+std::string sec_name(uint32_t owner, uint32_t t) { return "fn_" + hex8(owner) + "_" + hex8(t); }
 
 void add_resume_entries(Program& p) {
     for (const auto& f:p.an.functions) {
@@ -29,14 +31,14 @@ void add_resume_entries(Program& p) {
     }
 }
 
-static std::string callee(const Program& p, uint32_t target) {
+std::string callee(const Program& p, uint32_t target) {
     auto it = p.cfg.hle.find(target);
     return it != p.cfg.hle.end() ? "uc::invoke_hle<hle_" + it->second + ">" : fn_name(target);
 }
 
-static std::string trap_str(uint32_t pc, const std::string& what) { return "ppc::trap(0x" + hex8(pc) + ", \"" + what + "\");"; }
+std::string trap_str(uint32_t pc, const std::string& what) { return "ppc::trap(0x" + hex8(pc) + ", \"" + what + "\");"; }
 
-static std::string op_args(const ppc::OpInfo& op, uint32_t w) {
+std::string op_args(const ppc::OpInfo& op, uint32_t w) {
     using ppc::Kind;
     std::ostringstream o;
     auto n = [](auto v) { return std::to_string(static_cast<long long>(v)); };
@@ -75,8 +77,7 @@ static std::string op_args(const ppc::OpInfo& op, uint32_t w) {
 }
 
 // ---- control flow ----
-struct Target { enum Class { Internal, Entry, Secondary, Outside } kind; uint32_t owner; };
-static Target classify(const Program& p, const Function& f, uint32_t t) {
+Target classify(const Program& p, const Function& f, uint32_t t) {
     if (t >= f.entry && t < f.end) return {Target::Internal, 0};
     if (p.an.is_entry(t)) return {Target::Entry, 0};
     if (const Function* g = p.an.find_containing(t)) {
@@ -184,7 +185,7 @@ std::string emit_insn(const Program& p, const Function& f, uint32_t pc, uint32_t
     return "ppc::op_" + name + "(c" + (a.empty() ? "" : ", " + a) + ");";
 }
 
-static bool is_terminator_word(uint32_t w) { return w == 0x4E800020u || w == 0x4E800420u || ((w >> 26) == 18 && !(w & 1)); }
+bool is_terminator_word(uint32_t w) { return w == 0x4E800020u || w == 0x4E800420u || ((w >> 26) == 18 && !(w & 1)); }
 
 // ---- condition-register liveness ----
 // A CR field write is dead when no path reads the field before another write replaces it. Backward dataflow over each function's
@@ -229,26 +230,13 @@ CrEffect cr_effect(const ppc::OpInfo& op, uint32_t w) {
     return e;
 }
 
-struct Callee {
-    enum Kind : uint8_t { None, Direct, Hle, Indirect } kind = None;
-    uint32_t entry = 0;   // address whose entry liveness the call reads
-    uint32_t fn = 0;      // function whose return the call joins
-};
+}  // namespace
 Callee resolve_callee(const Program& p, const Function& f, uint32_t target) {
     if (p.cfg.hle.count(target)) return {Callee::Hle, target, target};
     const Target tk = classify(p, f, target);
     return {Callee::Direct, target, tk.kind == Target::Secondary ? tk.owner : target};
 }
 
-struct CrNode {
-    uint8_t use = 0, def = 0;
-    bool fall = true;                  // execution can continue at the next instruction (also after a call returns)
-    enum Taken : uint8_t { NoJump, Internal, Return, Tail, IndirectTail } taken = NoJump;
-    int target = -1;                   // Internal: instruction index
-    Callee call;                       // a call made by the instruction
-    Callee tail;                       // Tail: the function it jumps to
-    std::vector<int> table;            // jump table targets
-};
 
 std::vector<CrNode> cr_nodes(const Program& p, const Function& f) {
     using ppc::Kind;
@@ -325,6 +313,7 @@ std::vector<CrNode> cr_nodes(const Program& p, const Function& f) {
     return nodes;
 }
 
+namespace {
 struct CrFn {
     const Function* f = nullptr;
     std::vector<CrNode> nodes;
@@ -433,7 +422,40 @@ static bool passes_store_group(const ppc::OpInfo* op, uint32_t w, uint32_t base)
     return n[0] == 'f' || n.compare(0, 3, "ps_") == 0;   // floating-point arithmetic and paired-single operations write no general register
 }
 
-std::string emit_function(const Program& p, const Function& f, EmitStats& st, const CrLive* live) {
+StoreGroups store_groups(const Program& p, const Function& f, const std::set<uint32_t>& labels, EmitStats& st) {
+    StoreGroups groups;
+    for (uint32_t pc = f.entry; pc < f.end; pc += 4) {
+        uint32_t w = 0;
+        p.img.word(pc, w);
+        if (!groups.members.count(pc)) {
+            const PlainStore first = plain_store(ppc::decode(w), w);
+            if (first.ok) {
+                std::vector<uint32_t> members{pc};
+                int32_t lo = first.offset, hi = first.offset + int32_t(first.size);
+                for (uint32_t at = pc + 4; at < f.end && !labels.count(at) && at - pc <= 4 * 32; at += 4) {
+                    uint32_t word = 0;
+                    if (!p.img.word(at, word)) break;
+                    const ppc::OpInfo* o2 = ppc::decode(word);
+                    if (!o2 || o2->kind == ppc::Kind::UNSUP) break;
+                    const PlainStore s = plain_store(o2, word);
+                    if (s.ok && s.base == first.base) {
+                        const int32_t nlo = std::min(lo, s.offset), nhi = std::max(hi, s.offset + int32_t(s.size));
+                        if (nhi - nlo > 4096) break;   // two pages at most: both ends are touched, so the two marks are exactly the pages the stores touch
+                        lo = nlo; hi = nhi; members.push_back(at);
+                    } else if (!passes_store_group(o2, word, first.base)) break;
+                }
+                if (members.size() >= 2) {
+                    for (uint32_t m : members) groups.members.insert(m);
+                    groups.note[pc] = num(first.base) + ", " + num(lo) + ", " + num(hi - lo) + "u";
+                    ++st.store_groups; st.grouped_stores += members.size();
+                }
+            }
+        }
+    }
+    return groups;
+}
+
+std::set<uint32_t> function_labels(const Program& p, const Function& f) {
     std::set<uint32_t> labels{f.entry};
     for (uint32_t pc = f.entry; pc < f.end; pc += 4) {
         uint32_t w = 0;
@@ -448,9 +470,14 @@ std::string emit_function(const Program& p, const Function& f, EmitStats& st, co
         }
     }
     for (const auto& jt : p.an.jump_tables) if (jt.bctr_addr >= f.entry && jt.bctr_addr < f.end) for (uint32_t t : jt.targets) labels.insert(t);
+    if (const auto it = p.an.secondary.find(f.entry); it != p.an.secondary.end()) labels.insert(it->second.begin(), it->second.end());
+    return labels;
+}
+
+std::string emit_function(const Program& p, const Function& f, EmitStats& st, const CrLive* live) {
+    const std::set<uint32_t> labels = function_labels(p, f);
     auto sit = p.an.secondary.find(f.entry);
     bool has_sec = sit != p.an.secondary.end();
-    if (has_sec) for (uint32_t t : sit->second) labels.insert(t);
 
     std::ostringstream o;
     // noopt: cold functions with huge control flow (a state machine of the Bluetooth stack) take clang's register allocator tens of seconds; without optimisation they compile in a moment.
@@ -483,38 +510,13 @@ std::string emit_function(const Program& p, const Function& f, EmitStats& st, co
         }
         return 0;
     };
-    std::set<uint32_t> group_members;                  // stores that use the _nb form
-    std::map<uint32_t, std::string> group_note;        // first store of a group -> the statement that marks its pages
+    const StoreGroups groups = store_groups(p, f, labels, st);
     bool fuse_next = false;   // the previous compare was folded into this instruction's branch
     std::deque<std::pair<std::string, bool>> queued;   // code (and whether the branch after it tests `fused`) for the next instructions, which an earlier fcmp already folded
     for (uint32_t pc = f.entry; pc < f.end; pc += 4) {
         uint32_t w = 0;
         p.img.word(pc, w);
         if (labels.count(pc)) o << "L_" << hex8(pc) << ":;\n";
-        if (!group_members.count(pc)) {
-            const PlainStore first = plain_store(ppc::decode(w), w);
-            if (first.ok) {
-                std::vector<uint32_t> members{pc};
-                int32_t lo = first.offset, hi = first.offset + int32_t(first.size);
-                for (uint32_t at = pc + 4; at < f.end && !labels.count(at) && at - pc <= 4 * 32; at += 4) {
-                    uint32_t word = 0;
-                    if (!p.img.word(at, word)) break;
-                    const ppc::OpInfo* o2 = ppc::decode(word);
-                    if (!o2 || o2->kind == ppc::Kind::UNSUP) break;
-                    const PlainStore s = plain_store(o2, word);
-                    if (s.ok && s.base == first.base) {
-                        const int32_t nlo = std::min(lo, s.offset), nhi = std::max(hi, s.offset + int32_t(s.size));
-                        if (nhi - nlo > 4096) break;   // two pages at most: both ends are touched, so the two marks are exactly the pages the stores touch
-                        lo = nlo; hi = nhi; members.push_back(at);
-                    } else if (!passes_store_group(o2, word, first.base)) break;
-                }
-                if (members.size() >= 2) {
-                    for (uint32_t m : members) group_members.insert(m);
-                    group_note[pc] = "ppc::note_stores(c, " + num(first.base) + ", " + num(lo) + ", " + num(hi - lo) + "u); ";
-                    ++st.store_groups; st.grouped_stores += members.size();
-                }
-            }
-        }
         CrHints hints;
         if (fuse_next) { hints.fused = &fused; fuse_next = false; }
         else if (const auto pf = pending_fuse.find(pc); pf != pending_fuse.end()) hints.fused = &pf->second;
@@ -632,10 +634,10 @@ std::string emit_function(const Program& p, const Function& f, EmitStats& st, co
         }
         if (code.empty()) code = emit_insn(p, f, pc, w, st, &hints);
         else ++st.instructions;
-        if (group_members.count(pc)) {   // the plain store without its write barrier, the marks of the group before its first store
+        if (groups.members.count(pc)) {   // the plain store without its write barrier, the marks of the group before its first store
             const std::string name = ppc::decode(w)->name, plain = "ppc::op_" + name + "(";
             if (code.compare(0, plain.size(), plain) == 0) code = "ppc::op_" + name + "_nb(" + code.substr(plain.size());
-            if (const auto note = group_note.find(pc); note != group_note.end()) code = note->second + code;
+            if (const auto note = groups.note.find(pc); note != groups.note.end()) code = "ppc::note_stores(c, " + note->second + "); " + code;
         }
         o << "  /*" << hex8(pc) << "*/ { " << code << " }\n";
     }
@@ -664,12 +666,12 @@ std::string emit_function(const Program& p, const Function& f, EmitStats& st, co
     return text;
 }
 
-Output emit_program(const Program& p, size_t shard, EmitStats& st) {
+Output emit_files(const Program& p, size_t shard, const std::string& extra_include, const std::function<std::string(const Function&)>& emit) {
     Output out;
     std::set<std::string> hle_names;
     for (auto& [a, n] : p.cfg.hle) hle_names.insert(n);
 
-    std::string decl = "#pragma once\n#include \"ppc_rt.h\"\n#include \"dispatch.h\"\n";
+    std::string decl = "#pragma once\n#include \"ppc_rt.h\"\n#include \"dispatch.h\"\n" + extra_include;
     for (const auto& f : p.an.functions) {
         if (p.cfg.hle.count(f.entry)) continue;
         decl += "void " + fn_name(f.entry) + "(ppc::Ctx&);\n";
@@ -687,17 +689,16 @@ Output emit_program(const Program& p, size_t shard, EmitStats& st) {
         out.files.push_back({nm, "#include \"game_decl.h\"\n" + cur});
         cur.clear(); in_cur = 0;
     };
-    const CrLive live = p.cr_opt ? analyze_cr(p) : CrLive{};
     // A function whose compile time is tens of seconds gets a file of its own, and those files come first: the build starts the files in this order, so they run next to the others
     // from the first second instead of after them.
     for (const auto& f : p.an.functions) {
         if (p.cfg.hle.count(f.entry) || !p.cfg.isolate.count(f.entry)) continue;
-        cur += emit_function(p, f, st, p.cr_opt ? &live : nullptr);
+        cur += emit(f);
         flush();
     }
     for (const auto& f : p.an.functions) {
         if (p.cfg.hle.count(f.entry) || p.cfg.isolate.count(f.entry)) continue;
-        cur += emit_function(p, f, st, p.cr_opt ? &live : nullptr);
+        cur += emit(f);
         if (++in_cur >= shard) flush();
     }
     flush();
@@ -717,6 +718,11 @@ Output emit_program(const Program& p, size_t shard, EmitStats& st) {
     table += "extern const uint32_t uc_text_begin = 0x" + hex8(tb) + "u;\nextern const uint32_t uc_text_end = 0x" + hex8(te) + "u;\n";
     out.files.push_back({"game_table.cpp", table});
     return out;
+}
+
+Output emit_program(const Program& p, size_t shard, EmitStats& st) {
+    const CrLive live = p.cr_opt ? analyze_cr(p) : CrLive{};
+    return emit_files(p, shard, "", [&](const Function& f) { return emit_function(p, f, st, p.cr_opt ? &live : nullptr); });
 }
 
 }  // namespace uc

@@ -116,6 +116,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
     ReplayMark previous{};
     vi_hle_init(sched, kViPeriodNtsc, [&] {   // runs on the guest's core, between two guest instructions
         const uint64_t retraces = vi_stats().retraces;
+        if (options.on_retrace) options.on_retrace();
         if (retraces % 60 == 0) {
             const auto now = Clock::now();
             const auto pace = game_pacing_stats();
@@ -128,7 +129,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
         }
         if (options.stop_retrace && retraces >= options.stop_retrace) stop = true;
     });
-    Thread* main_thread = sched.create(0x805F88D8, 16, [entry = dol.image.entry](ppc::Ctx& c) { c.r[1] = 0x817D0000; call_indirect(c, entry); }, &boot);
+    Thread* main_thread = sched.create(0x805F88D8, 16, [entry = dol.image.entry, &options](ppc::Ctx& c) { if (options.on_main_start) options.on_main_start(); c.r[1] = 0x817D0000; call_indirect(c, entry); }, &boot);
     input.focus(true);
     input_hle_init(&input, nullptr);
     game_input_init(&input, false, nullptr);
