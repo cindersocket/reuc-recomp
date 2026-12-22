@@ -15,6 +15,8 @@ uc_linux_test(test_gx_vertices uc_gx)
 target_include_directories(test_gx_vertices PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 uc_linux_test(test_gx_packets uc_gx)
 target_include_directories(test_gx_packets PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
+uc_linux_test(test_packet_digest uc_gx)
+target_include_directories(test_packet_digest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 
 add_library(uc_clock_only STATIC ${CMAKE_SOURCE_DIR}/runtime/clock.cpp)   # until the whole runtime links for Linux
 target_compile_options(uc_clock_only PUBLIC "-iquote${CMAKE_SOURCE_DIR}/runtime")

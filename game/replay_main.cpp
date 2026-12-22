@@ -1,7 +1,7 @@
 // uc_replay: the whole game without a window, sound or renderer, driven by a recorded input demo as fast as the CPU can run it. It answers "how long does a game
 // frame take on this machine" and "does the translated game work here" before a platform has a renderer: the PS Vita's first program (vita/), also built on macOS
 // so that the same code is tested there. Guest work is that of `uc --deterministic --demo-play`; finished frames go to a thread that drops them.
-//   uc_replay <data folder> <demo> <save folder> [stop retrace]
+//   uc_replay <data folder> <demo> <save folder> [stop retrace] [--digest <file>] [--packets <file> <first frame> <end frame>]
 #include "replay.h"
 #include "ax_audio.h"
 #include "clock.h"
@@ -12,7 +12,7 @@
 #include "game_input.h"
 #include "game_language.h"
 #include "game_pacing.h"
-#include "gx_packets.h"
+#include "gx_packet_digest.h"
 #include "guest_mem.h"
 #include "hle/gx.h"
 #include "hle/os.h"
@@ -32,6 +32,8 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <mutex>
 #include <thread>
 
 extern const uc::FnEntry uc_functions[];
@@ -65,6 +67,17 @@ void map_hardware() {   // the register blocks of game/uc_main.cpp
     map_regs(0xCC006800, 0x80, "EXI", 0xCD006800); map_regs(0xCC006C00, 0x20, "AI", 0xCD006C00); map_regs(0xCD000000, 0x100, "IPC"); map_regs(0xCD800000, 0x1000, "HW");
     uc::mmio_bus().map(0xCC008000, 0x100, &g_fifo, "GX FIFO");
     uc::mmio_set_gx_fifo(&g_fifo);
+}
+// The whole guest memory (MEM1, MEM2) at one retrace. Equal lines: the two runs are the same game so far, not only the same picture.
+std::string memory_line(uc::GuestBase memory, uint64_t retrace) {
+    const auto hash = [&](uint32_t at, uint32_t size) {
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint32_t i = 0; i < size; i += 8) { uint64_t v; std::memcpy(&v, memory + (at + i), 8); h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; }
+        return h;
+    };
+    char text[96];
+    std::snprintf(text, sizeof text, "memory %llu mem1 %016llx mem2 %016llx", (unsigned long long)retrace, (unsigned long long)hash(0, 0x01800000), (unsigned long long)hash(0x10000000, 0x04000000));
+    return text;
 }
 }
 
@@ -111,6 +124,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
     sched.irq_ctx().r[1] = 0x817EFF00;
 
     std::atomic<bool> stop{false}, done{false};
+    std::mutex digest_mutex;   // the guest and the sink both write lines
     const auto started = Clock::now();
     auto last = started;
     ReplayMark previous{};
@@ -125,6 +139,10 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
             for (int id = 1; id < 32; ++id) { const double run = double(sched.thread_run_ns(id)) / 1e6; total.guest_ms += run; if (id == 1) total.main_ms = run; }
             const ReplayMark step{retraces, total.frames - previous.frames, total.draws - previous.draws, ms(now - last), total.guest_ms - previous.guest_ms, total.main_ms - previous.main_ms};
             on_mark(step);
+            if (options.digest) {
+                const std::string line = memory_line(guest_mem_base(), retraces);
+                std::lock_guard lock(digest_mutex); std::fprintf(options.digest, "%s\n", line.c_str());
+            }
             previous = total; last = now;
         }
         if (options.stop_retrace && retraces >= options.stop_retrace) stop = true;
@@ -140,11 +158,17 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
     gx_set_texture_budget(options.texture_budget);
     sched.set_shutdown_hook([&] { packets.cancel(); });
 
+    gx::PacketRecorder recorder;   // the sink's
+    if (options.packets) { std::fwrite(gx::kPacketRecording, 1, sizeof gx::kPacketRecording, options.packets); recorder.record_to(options.packets, options.packets_from, options.packets_to); }
     std::thread sink([&] {   // stands in for the renderer: takes each frame, frees it, reports it finished
         while (!done) {
             if (!packets.wait_ready(std::chrono::milliseconds(20))) continue;
             while (auto packet = packets.try_take()) {
                 const uint64_t serial = packet->serial;
+                if (options.digest || options.packets) if (const auto frame = recorder.add(*packet); frame && options.digest) {
+                    const std::string line = gx::digest_line(*frame);
+                    std::lock_guard lock(digest_mutex); std::fprintf(options.digest, "%s\n", line.c_str());
+                }
                 packet.reset();
                 packets.complete(serial);
                 gx_completed(serial);
@@ -173,11 +197,22 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
 
 #ifndef __vita__
 int main(int argc, char** argv) {
-    if (argc < 4) { std::fprintf(stderr, "usage: uc_replay <data folder> <demo> <save folder, written to> [stop retrace]\n"); return 2; }
+    if (argc < 4) { std::fprintf(stderr, "usage: uc_replay <data folder> <demo> <save folder, written to> [stop retrace] [--digest <file>] [--packets <file> <first frame> <end frame>]\n"); return 2; }
     uc::install_crash_handlers();
     uc::ReplayOptions options;
     options.data = argv[1]; options.demo = argv[2]; options.saves = argv[3];
-    if (argc > 4) options.stop_retrace = std::strtoull(argv[4], nullptr, 10);
+    int at = 4;
+    if (argc > at && argv[at][0] != '-') options.stop_retrace = std::strtoull(argv[at++], nullptr, 10);
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> digest(nullptr, std::fclose), packets(nullptr, std::fclose);
+    const auto open = [](auto& file, const char* path) { file.reset(std::fopen(path, "wb")); if (!file) { std::fprintf(stderr, "cannot write %s\n", path); std::exit(2); } return file.get(); };
+    for (; at < argc; ++at) {
+        const std::string option = argv[at];
+        if (option == "--digest" && at + 1 < argc) options.digest = open(digest, argv[++at]);
+        else if (option == "--packets" && at + 3 < argc) {
+            options.packets = open(packets, argv[++at]);
+            options.packets_from = std::strtoull(argv[++at], nullptr, 10); options.packets_to = std::strtoull(argv[++at], nullptr, 10);
+        } else { std::fprintf(stderr, "unknown or incomplete option %s\n", option.c_str()); return 2; }
+    }
     return uc::replay_run(options, [](const uc::ReplayMark& m) { std::printf("%s\n", uc::replay_line(m).c_str()); std::fflush(stdout); });
 }
 #endif

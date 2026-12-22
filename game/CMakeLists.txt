@@ -108,6 +108,8 @@ if(DEFINED UC_GENERATED_INCLUDE_DIR AND EXISTS ${UC_GENERATED_INCLUDE_DIR}/game_
   if(NOT WIN32)
     add_executable(uc_replay EXCLUDE_FROM_ALL replay_main.cpp)   # the game without window, sound or renderer, driven by an input demo: speed and correctness of a platform without a renderer yet (vita/)
     target_link_libraries(uc_replay PRIVATE uc_game uc_common uc_platform uc_gx)
+    add_executable(packet_compare EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/packet_compare/main.cpp)   # compares two recordings of uc_replay --packets
+    target_link_libraries(packet_compare PRIVATE uc_gx)
   endif()
   add_executable(uc_smoke smoke.cpp)
   target_link_libraries(uc_smoke PRIVATE uc_game uc_common test_support)

@@ -1,6 +1,6 @@
 # V1: CPU cost on the Vita, and a translator mode for it
 
-Status 2026-12-22: measurements and design notes. A prototype of the translator mode was measured; the mode itself is not built. Goal: the game running natively on the PS Vita and Vita TV (no streaming).
+Status 2026-12-22: the translator mode is built and measured on the console ("As built" and after); the sections before it are the measurements and the design that led to it. Goal: the game running natively on the PS Vita and Vita TV (no streaming).
 
 ## Measured (Vita TV, 500 MHz, headless replay of a fight, retraces 1200-1440)
 
@@ -10,7 +10,7 @@ Status 2026-12-22: measurements and design notes. A prototype of the translator 
 | Main thread | 148 M cycles, 102 M instructions (0.69 per cycle) |
 | of that, the game's own code | 95.6 M cycles, 65.9 M instructions |
 | of that, graphics emulation, malloc, memcmp, locks | about 50 M cycles |
-| Wii instructions executed in the game's code | 9.06 M |
+| Wii instructions executed in the game's code, without the functions that natives replace | 9.06 M |
 | Overhead in the game's code | 7.3 ARM instructions, 10.6 cycles per Wii instruction |
 
 - The Wii count is exact: a scratch translation without the maths, leaf and register-save replacements, with a counter per straight-line run, replayed on the Mac. Its frame and draw counts equal the console's at all 24 marks. It covers all guest threads, not only the main thread.
@@ -152,3 +152,17 @@ Main thread by part (samples in the fight times the main thread's time, so appro
 | Graphics front end, C library, system calls | 123 ms | 107 ms |
 
 The translated code is where the estimate above put it. It is now about a quarter of the main thread: even at no cost the fight would run at about 6 fps, so the next gains have to come from the other two rows.
+
+## Later checks (2026-12-22)
+
+**The four register fixes on the console.** 24 of 24 checkpoints equal to the Mac. Mean of the last four (retrace 1260 to 1440): 240.2 ms a frame, main thread 225.4 ms; before the fixes 240.3 and 225.5. No cost.
+
+**The checker's warning "preserved register changed without a restore: ps1".** It appears only in the random programs, where a native declared in `writes` changes f16 or f22 and its caller saves that register with `stfd`/`lfd`, which hold one half.
+- The translator takes a declared float register as changed in both halves. The test's natives change only ps0. With the declaration read as ps0 only: 4 seeds, no warning, no difference.
+- With natives that really change both halves: 4 seeds, 1 to 4 wrong results each. So the warning is right to exist and the translator keeps the careful reading.
+- The game has no such case: the checker reports nothing for it. A new native that changes the second half of a preserved float register must save and restore it itself.
+
+**Comparing what a renderer would see.** `uc_replay ... --digest <file>` writes a line for each frame (draw order, geometry, transforms, textures, material, state: no host pointers, no padding) and, each game second, one for the whole guest memory. `--packets <file> <first> <end>` records the full contents of some frames, and `packet_compare <a> <b> [relative] [absolute]` names the first field that differs. On the Mac, over the 1,184 frames of the fight demo:
+- two runs of one build: every line equal;
+- normal translation against Vita mode: every frame equal, bit for bit (guest memory is not: the Vita mode leaves out stores nobody reads).
+This says nothing yet about the console's own float results: its translation has no fused multiply-add.

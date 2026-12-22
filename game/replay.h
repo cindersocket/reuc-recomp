@@ -12,6 +12,9 @@ struct ReplayOptions {
     size_t guest_stack = 1u << 20;             // host stack of each guest thread
     size_t texture_budget = 32u << 20;
     int stall_seconds = 60;
+    std::FILE* digest = nullptr;               // one line for each frame (what a renderer sees) and, each game second, for guest memory; the file stays the caller's
+    std::FILE* packets = nullptr;              // the full contents of the frames [packets_from, packets_to), for tools/packet_compare
+    uint64_t packets_from = 0, packets_to = 0;
     std::function<void()> on_retrace;          // on the guest's thread, for a profiler
     std::function<void()> on_main_start;       // on the game's main thread, before its first instruction
 };
