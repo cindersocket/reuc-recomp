@@ -192,7 +192,7 @@ void SettingsMenu::main_tab(float unit) {
     const auto limit_label=[&](uint32_t value) { return value ? std::to_string(value)+" FPS" : std::string(tr("unlimited")); };
     if(ImGui::BeginCombo("##fps",limit_label(current_limit).c_str(),ImGuiComboFlags_HeightLarge)) {
         for(const uint32_t value:kLimits) {
-            if(kMaxFrameLimit && (value==0 || value>kMaxFrameLimit)) continue;   // Linux: nothing above the cap, and no "unlimited"
+            if(kMaxFrameLimit && (value==0 || value>kMaxFrameLimit)) continue;   // Steam Deck: nothing above the cap, and no "unlimited"
             if(ImGui::Selectable(limit_label(value).c_str(),current_limit==value)) options.fps_limit=value;
         }
         ImGui::EndCombo();

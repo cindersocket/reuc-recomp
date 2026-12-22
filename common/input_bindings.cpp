@@ -88,14 +88,11 @@ Bindings default_bindings() {
     result[size_t(Action::speed_up)]={key(53)};   // ` (grave, the tilde key)
     return result;
 }
-Bindings default_pad_bindings() {
+Bindings default_pad_bindings(const DevicePolicy& policy) {
     // SDL positions: south 0, east 1, west 2, north 3, back 4, start 6, left stick 7, right stick 8, shoulders 9/10; axes: left trigger 9, right trigger 11.
     Bindings result;
-#ifdef _WIN32
     result[size_t(Action::interact)]={pad_button(0)};
-#else
-    result[size_t(Action::interact)]={pad_button(0),pad_button(kPadTrackpadPress+1)};   // Steam Deck: A, and a firm press of the right trackpad
-#endif
+    if(policy.trackpad_bindings) result[size_t(Action::interact)].push_back(pad_button(kPadTrackpadPress+1));   // Steam Deck: A, and a firm press of the right trackpad
     result[size_t(Action::fire)]={pad_axis(11)};
     result[size_t(Action::weapon_previous)]={pad_button(11)};   // the D-pad, up (SDL dpup 11) and down (dpdown 12); the shoulders stay free
     result[size_t(Action::weapon_next)]={pad_button(12)};
@@ -104,19 +101,15 @@ Bindings default_pad_bindings() {
     result[size_t(Action::grenade)]={pad_button(3)};
     result[size_t(Action::knife)]={pad_button(1)};
     result[size_t(Action::pause)]={pad_button(6)};
-#ifdef _WIN32
-    result[size_t(Action::confirm)]={pad_button(0)};
-#else
-    result[size_t(Action::confirm)]={pad_button(0),pad_button(kPadTrackpadPress+1)};
-#endif
+    result[size_t(Action::confirm)]=result[size_t(Action::interact)];
     result[size_t(Action::back)]={pad_button(1)};
-#ifdef _WIN32
-    result[size_t(Action::screenshot)]={pad_button(4)};
-    result[size_t(Action::recenter)]={pad_button(7)};
-#else
-    // Steam Deck: View (Back) opens the menu together with Menu (Start), so it takes no screenshot (the capture froze the game for a moment); the aim reset is on L4 (SDL's paddle2).
-    result[size_t(Action::recenter)]={pad_button(17)};
-#endif
+    if(policy.trackpad_bindings) {
+        // Steam Deck: View (Back) opens the menu together with Menu (Start), so it takes no screenshot (the capture froze the game for a moment); the aim reset is on L4 (SDL's paddle2).
+        result[size_t(Action::recenter)]={pad_button(17)};
+    } else {
+        result[size_t(Action::screenshot)]={pad_button(4)};
+        result[size_t(Action::recenter)]={pad_button(7)};
+    }
     result[size_t(Action::qte_shake)]={pad_button(8)};
     return result;
 }

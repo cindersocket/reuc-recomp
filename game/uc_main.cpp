@@ -493,9 +493,8 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     }
     if (!options.det_out.empty()) det_trace = std::make_unique<uc::DetTrace>(options.det_out, boot.mem, options.det_frames);
     std::atomic<bool> det_stop{false};
-#ifndef _WIN32
-    if (options.guest_cpu < 0 && !std::getenv("UC_NO_GUEST_PIN")) {
-        // Linux (the Steam Deck): the guest thread runs on one physical core whose SMT sibling stays free of every other thread of the process (measured on the Deck: +5% FPS in the
+    if (uc::kDevicePolicy.pin_guest_threads && options.guest_cpu < 0 && !std::getenv("UC_NO_GUEST_PIN")) {
+        // Steam Deck: the guest thread runs on one physical core whose SMT sibling stays free of every other thread of the process (measured on the Deck: +5% FPS in the
         // first scene over the system's scheduling). The second core: the first one takes the system's interrupts.
         uint64_t allowed = 0;
         try {
@@ -503,7 +502,6 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             if (get_affinity(allowed) && cores.size() >= 4 && cores[1].mask != (uint64_t(1) << cores[1].cpu) && (allowed & cores[1].mask) == cores[1].mask) options.guest_cpu = cores[1].cpu;
         } catch (const std::exception& error) { std::fprintf(stderr, "cannot inspect the CPU topology: %s\n", error.what()); }
     }
-#endif
     if (options.guest_cpu >= 0) {
         uint64_t process_mask = 0;
         if (get_affinity(process_mask)) {
@@ -636,9 +634,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     uc::HostInput host_input;
     host_input.sensitivity(options.mouse_sensitivity);
     host_input.pointer(options.pointer);
-#ifndef _WIN32
-    host_input.touch_pointer(true);   // Linux is the Steam Deck: its touchscreen is the pointer
-#endif
+    host_input.touch_pointer(uc::kDevicePolicy.touch_pointer);
     input.pointer_smoothing(options.pointer_smoothing/100.f);
     input.reload_zone(options.reload_zone,options.reload_zone_size/100.f);
     // Who owns the mouse while the game plays. relative: SDL's relative mode (hidden cursor, raw motion). absolute (lightguns, which move the Windows cursor): the cursor is
@@ -752,11 +748,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     uc::input_probe_init(options.input_probe);
     uc::entry_probe_init(options.input_probe);
     uc::prompt_hooks_init(input_config.input,options.input_probe);
-#ifdef _WIN32
-    bool pad_last_used=false,shown_pad_last=false;
-#else
-    bool pad_last_used=true,shown_pad_last=true;   // Linux is the Steam Deck: gamepad prompts from the first frame
-#endif
+    bool pad_last_used=uc::kDevicePolicy.pad_prompts_only,shown_pad_last=pad_last_used;
    // the last device used was a gamepad (control type "auto" shows that device's prompts); what the prompts were built for
     unsigned pad_changes=0;
     bool wii_last_used=false,shown_wii_last=false;   // the last device used was the Wii Remote (control type "auto" shows its prompts, in its look)
@@ -1454,9 +1446,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 }
                 if(false) {}
                 else if(event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL) {pad_last_used=false;wii_last_used=false;}
-#ifndef _WIN32
-                pad_last_used=true;   // Steam Deck: a touch is a mouse to SDL, but the prompts stay the Deck's buttons, never a mouse or a keyboard
-#endif
+                if(uc::kDevicePolicy.pad_prompts_only) pad_last_used=true;   // Steam Deck: a touch is a mouse to SDL, but the prompts stay the Deck's buttons, never a mouse or a keyboard
                 // Hold the speed key (` by default): game clock x8 (the harness's `speed` command), back to x1 on release or focus loss
                 if(!network && event.type==SDL_EVENT_WINDOW_FOCUS_LOST) uc::set_clock_speed(1);
                 if((event.type==SDL_EVENT_KEY_UP || event.type==SDL_EVENT_KEY_DOWN) && std::find(speed_keys.begin(),speed_keys.end(),event.key.scancode)!=speed_keys.end() && !settings_menu->capturing()) {

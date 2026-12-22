@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "device_policy.h"
 namespace uc {
 // Knife tuning: V swings from the lower left to the upper right (screen y points down). A mouse swing is a fast mouse movement: the motion of the last kKnifeWindowNs
 // (raw counts) must move at kKnifeSpeed counts per second or more and be at least kKnifeMinLength long (a floor against timer noise on single events).
@@ -37,7 +38,7 @@ inline constexpr uint16_t kDefaultMenuKey=43;   // Tab
 inline constexpr uint16_t kDefaultMenuKey=73;   // Insert
 #endif
 Bindings default_bindings();
-Bindings default_pad_bindings();   // the gamepad table: only pad_button / pad_axis inputs (and the special kinds), kept apart from the keyboard table
+Bindings default_pad_bindings(const DevicePolicy& policy=kDevicePolicy);   // the gamepad table: only pad_button / pad_axis inputs (and the special kinds), kept apart from the keyboard table
 std::optional<std::string> validate_bindings(const Bindings&);       // keyboard and mouse table
 std::optional<std::string> validate_pad_bindings(const Bindings&);   // gamepad table
 Bindings default_wii_bindings();   // the Wii Remote table: only wii_button inputs (and the special kinds), in the layout of the original game

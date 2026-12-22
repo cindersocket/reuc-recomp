@@ -51,7 +51,7 @@ std::vector<std::string> scale_labels(const Options&,const Env& env,const Text& 
 }
 std::vector<uint32_t> allowed_limits() {
     std::vector<uint32_t> limits;
-    for(const uint32_t value:kLimits) if(!(kMaxFrameLimit && (value==0 || value>kMaxFrameLimit))) limits.push_back(value);   // Linux: nothing above the cap, and no "unlimited"
+    for(const uint32_t value:kLimits) if(!(kMaxFrameLimit && (value==0 || value>kMaxFrameLimit))) limits.push_back(value);   // Steam Deck: nothing above the cap, and no "unlimited"
     return limits;
 }
 uint32_t current_limit(const Options& o) { return o.fps_limit.value_or(o.unlock_60fps ? 60 : 30); }

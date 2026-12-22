@@ -3,13 +3,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include "device_policy.h"
 namespace uc {
 // HDR output (graphics.hdr*): the game's SDR frame expanded into HDR10 at the present. Mirrored in shaders/hdr.slang.
-#ifdef _WIN32
-inline constexpr bool kHdrDefault=false;
-#else
-inline constexpr bool kHdrDefault=true;   // Linux (Steam Deck OLED): on; the renderer falls back to SDR when the display offers no HDR
-#endif
+inline constexpr bool kHdrDefault=kDevicePolicy.hdr;
 struct HdrSettings {
     bool enabled=kHdrDefault;
     uint32_t peak_nits=1000;         // brightest output, 1..2000
