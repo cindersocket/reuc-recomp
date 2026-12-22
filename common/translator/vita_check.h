@@ -35,6 +35,7 @@ struct CheckNode {
     bool fall = true, returns = false;
     std::vector<size_t> next;   // branch targets inside the function
     Regs out, in;           // the moves emitted around the call or the exit
+    Regs early;             // put back in the context, from what was saved on entry, before the tail
 };
 struct CheckFn {
     uint32_t entry = 0;
@@ -47,7 +48,7 @@ struct CheckFn {
     size_t first = 0;       // the node where it is entered
     std::vector<CheckNode> nodes;
     CheckCall fall_tail;
-    Regs fall_out;
+    Regs fall_out, fall_early;
 };
 
 struct CheckResult {

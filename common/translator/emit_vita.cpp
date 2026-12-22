@@ -187,6 +187,8 @@ struct Node {
     Regs out, in;             // the moves emitted around its call or exit
     Live after;               // live after the instruction
     Regs dirty;               // before it: registers whose value in the context is out of date
+    Regs entry;               // before it: preserved registers whose guest value is the one at entry again (or still), whatever the local copy holds
+    Regs early;               // of those, the ones put back in the context before the jump out of the function at this instruction
 };
 struct Fn {
     const Function* f = nullptr;
@@ -202,6 +204,7 @@ struct Fn {
     Regs end_dirty;           // out of date in the context where it falls into the next function
     Regs published, kept;     // preserved registers it stores in the context; those it saves on entry and puts back at every exit
     Regs fall_out;
+    Regs end_entry, fall_early;   // Node::entry and Node::early where it falls into the next function
     uint32_t singles = 0;
     Regs loads;               // copied from the context on entry
     uint32_t wide_in = 0, wide_out = 0;   // FPRs that can hold more than single precision on entry, and when the function returns
@@ -236,6 +239,7 @@ struct Vita {
         for (const auto& f : p.an.functions) if (!p.cfg.hle.count(f.entry) && f.end > f.entry) { index[f.entry] = fns.size(); fns.push_back(read(f)); }
         find_hardware();
         changed_registers();
+        for (auto& fn : fns) unchanged(fn);
         liveness();
         for (auto& fn : fns) { stale(fn); entry_values(fn); }
         wide_values();
@@ -416,8 +420,43 @@ struct Vita {
         }
     }
 
-    Regs end_live(const Fn& fn) const { return (fn.returned | kResults) & fn.def; }   // wanted by callers when the function returns
-    Live tail_live(const Fn& fn, const Callee& c, uint32_t pc) const { return before_call({{}, {}, end_live(fn)}, c, pc, true); }
+    // Forward, on every path: which preserved registers have their value of the entry. A restore of the guest brings it back.
+    void unchanged(Fn& fn) const {
+        const size_t n = fn.nodes.size();
+        std::vector<char> reached(n + 1, 0);
+        bool again = true;
+        const auto to = [&](size_t i, const Regs& e) {
+            Regs& at_ = i < n ? fn.nodes[i].entry : fn.end_entry;
+            const Regs now = reached[i] ? at_ & e : e;
+            if (!reached[i] || now != at_) { reached[i] = 1; at_ = now; again = true; }
+        };
+        to(0, kPreserved);
+        if (const auto s = p.an.secondary.find(fn.f->entry); s != p.an.secondary.end()) for (uint32_t t : s->second) if (t >= fn.f->entry && t < fn.f->end) to((t - fn.f->entry) / 4, kPreserved);
+        while (again) {
+            again = false;
+            for (size_t i = 0; i < n; ++i) {
+                if (!reached[i]) continue;
+                const Node& nd = fn.nodes[i]; const CrNode& flow = fn.flow[i];
+                Regs e = ((nd.entry & ~nd.fx.def) | nd.restored) & ~nd.junk;
+                if (!nd.drop) e &= ~changes(flow.call, at(fn, i));
+                if (flow.fall) to(i + 1, e);
+                if (flow.taken == CrNode::Internal) to(size_t(flow.target), e);
+                for (int t : flow.table) to(size_t(t), e);
+            }
+        }
+    }
+    // Preserved registers that must be right in the context when the function jumps to this code.
+    Regs tail_needs(const Callee& c, uint32_t pc) const { return kPreserved & (reads(c).all() | maybe_kept(c, pc) | (full(c, pc) ? kPreserved : Regs{})); }
+    // What such a jump stores. Not a register that has its value of the entry again: the local copy can still hold the function's own.
+    Regs tail_out(const Fn& fn, const Regs& dirty, const Regs& entry, const Callee& c, uint32_t pc) const {
+        Node nd; nd.dirty = dirty;
+        return (passed(nd, c, pc, true) | (dirty & end_live(fn))) & ~(entry & fn.saved);
+    }
+
+    // Wanted by callers when the function returns. CR2-CR4 always: a function puts them back with mtcrf, an ordinary write to the analysis, and a caller through a
+    // pointer, which nothing here knows of, relies on that.
+    Regs end_live(const Fn& fn) const { return (fn.returned | kResults | span(kCr, 2, 4)) & fn.def; }
+    Live tail_live(const Fn& fn, const Callee& c, uint32_t pc) const { return before_call({{}, {}, end_live(fn)}, c, pc, true, full(c, pc)); }
     Live before_call(Live l, const Callee& c, uint32_t pc, bool sure, bool all_preserved = false) const {
         if (sure) {
             const Regs changed = changes(c, pc);
@@ -470,6 +509,15 @@ struct Vita {
                     }
                 }
                 if (n) {
+                    // Code it jumps to may need the value of the entry of a register the function has used for itself.
+                    Live kept;
+                    for (size_t i = 0; i < n; ++i) {
+                        const auto jump = fn.flow[i].taken;
+                        if (jump == CrNode::Tail || jump == CrNode::IndirectTail) kept.argument |= fn.nodes[i].entry & fn.saved & tail_needs(jump == CrNode::Tail ? fn.flow[i].tail : Callee{Callee::Indirect, 0, 0}, at(fn, i));
+                    }
+                    if (fn.fall_tail.kind != Callee::None) kept.argument |= fn.end_entry & fn.saved & tail_needs(fn.fall_tail, fn.f->end);
+                    live[0] |= kept;
+                    if (const auto s = p.an.secondary.find(fn.f->entry); s != p.an.secondary.end()) for (uint32_t t : s->second) if (t >= fn.f->entry && t < fn.f->end) live[(t - fn.f->entry) / 4] |= kept;
                     changed |= enter(fn, fn.f->entry, live[0]);
                     if (const auto s = p.an.secondary.find(fn.f->entry); s != p.an.secondary.end())
                         for (uint32_t t : s->second) if (t >= fn.f->entry && t < fn.f->end) changed |= enter(fn, t, live[(t - fn.f->entry) / 4]);
@@ -545,11 +593,11 @@ struct Vita {
                 if (flow.taken == CrNode::Return) stored |= (nd.dirty | (nd.fx.def & ~kThrough)) & end_live(fn) & u;
                 if (flow.taken == CrNode::Tail || flow.taken == CrNode::IndirectTail) {
                     const Callee c = flow.taken == CrNode::Tail ? flow.tail : Callee{Callee::Indirect, 0, 0};
-                    stored |= (passed(nd, c, pc, true) | (nd.dirty & end_live(fn))) & u;
+                    stored |= tail_out(fn, nd.dirty, nd.entry, c, pc) & u;
                 }
                 if (flow.fall) {
                     if (i + 1 < n) to(i + 1, u);
-                    else if (fn.fall_tail.kind != Callee::None) { Node end; end.dirty = fn.end_dirty; stored |= (passed(end, fn.fall_tail, fn.f->end, true) | (end.dirty & end_live(fn))) & u; }
+                    else if (fn.fall_tail.kind != Callee::None) stored |= tail_out(fn, fn.end_dirty, fn.end_entry, fn.fall_tail, fn.f->end) & u;
                 }
                 if (flow.taken == CrNode::Internal) to(size_t(flow.target), u);
                 for (int t : flow.table) to(size_t(t), u);
@@ -636,6 +684,8 @@ struct Vita {
     }
 
     // ---- text ----
+    static constexpr const char* kEarly = "@early";    // and a number: the registers put back before a jump out of the function
+    std::vector<Regs*> earlies;                        // of the function being written
     static constexpr const char* kRestore = "@kept@";   // replaced once the whole function is written
     std::string call_text(Fn& fn, size_t i, const Callee& c, const std::string& invoke) {
         Node& nd = fn.nodes[i];
@@ -651,10 +701,12 @@ struct Vita {
         fn.published |= nd.out; vs.exit_stores += nd.out.count();
         return moves('O', nd.out) + kRestore + "return;";
     }
-    std::string tail_text(Fn& fn, const Node& nd, Regs& out, const Callee& c, uint32_t pc, const std::string& invoke) {
-        out = passed(nd, c, pc, true) | (nd.dirty & end_live(fn));
+    std::string tail_text(Fn& fn, const Node& nd, Regs& out, Regs& early, const Callee& c, uint32_t pc, const std::string& invoke) {
+        out = tail_out(fn, nd.dirty, nd.entry, c, pc);
+        early = nd.entry & fn.saved & tail_needs(c, pc);
+        earlies.push_back(&early);
         fn.published |= out; vs.exit_stores += out.count();
-        return moves('O', out) + invoke + " " + kRestore + "return;";
+        return moves('O', out) + kEarly + num(unsigned(earlies.size() - 1)) + "@" + invoke + " " + kRestore + "return;";
     }
     std::string branch_text(Fn& fn, size_t i, uint32_t target, bool lk) {
         const uint32_t pc = fn.f->entry + uint32_t(i) * 4;
@@ -662,7 +714,7 @@ struct Vita {
         if (tk.kind == Target::Internal && !lk) return std::string(target <= pc ? "ppcv::poll(l); " : "") + "goto L_" + hex8(target) + ";";
         if (tk.kind == Target::Outside || (tk.kind == Target::Internal && target != fn.f->entry)) { ++st.traps_midfunc; return trap_str(pc, "branch target " + hex8(target) + " is not inside any translated function"); }
         const std::string invoke = (tk.kind == Target::Secondary ? sec_name(tk.owner, target) : callee(p, target)) + "(c);";
-        return lk ? call_text(fn, i, fn.flow[i].call, invoke) : tail_text(fn, fn.nodes[i], fn.nodes[i].out, fn.flow[i].tail, pc, invoke);
+        return lk ? call_text(fn, i, fn.flow[i].call, invoke) : tail_text(fn, fn.nodes[i], fn.nodes[i].out, fn.nodes[i].early, fn.flow[i].tail, pc, invoke);
     }
     static std::string condition(uint32_t bo, uint32_t bi, std::string& pre) {
         std::string e;
@@ -709,7 +761,7 @@ struct Vita {
                     return s + "default: " + trap_str(pc, "jump table index out of range") + " }";
                 }
                 if (std::find(p.an.unresolved_bctr.begin(), p.an.unresolved_bctr.end(), pc) != p.an.unresolved_bctr.end()) ++st.unresolved_bctr; else ++st.indirect_tail;
-                return guarded(cond, pre, tail_text(fn, nd, nd.out, {Callee::Indirect, 0, 0}, pc, "uc::call_translated(c, l.ctr);"));
+                return guarded(cond, pre, tail_text(fn, nd, nd.out, nd.early, {Callee::Indirect, 0, 0}, pc, "uc::call_translated(c, l.ctr);"));
             }
             default: break;
         }
@@ -738,6 +790,7 @@ struct Vita {
         const auto secondary = p.an.secondary.find(f.entry);
         const bool has_secondary = secondary != p.an.secondary.end();
         std::ostringstream o;
+        earlies.clear();
         const char* const cold = p.cfg.noopt.count(f.entry) ? "UC_VITA_COLD " : "";
         o << (has_secondary ? "static " : "") << cold << "void " << (has_secondary ? "body_" + hex8(f.entry) : fn_name(f.entry)) << "(ppc::Ctx& c" << (has_secondary ? ", uint32_t at" : "") << ") {\n  UC_ENTER(0x" << hex8(f.entry) << "u);\n";
         char mask[16]; std::snprintf(mask, sizeof mask, "0x%08Xu", fn.singles);
@@ -757,8 +810,8 @@ struct Vita {
         }
         if (fn.fall_tail.kind != Callee::None) {
             ++st.fallthrough_tail;
-            Node end; end.dirty = fn.end_dirty;
-            o << "  " << tail_text(fn, end, fn.fall_out, fn.fall_tail, f.end, callee(p, f.end) + "(c);") << "\n}\n";
+            Node end; end.dirty = fn.end_dirty; end.entry = fn.end_entry;
+            o << "  " << tail_text(fn, end, fn.fall_out, fn.fall_early, fn.fall_tail, f.end, callee(p, f.end) + "(c);") << "\n}\n";
         } else o << "  " << trap_str(f.end, "fell off the end of function " + hex8(f.entry)) << "\n}\n";
         if (has_secondary) {
             o << "void " << fn_name(f.entry) << "(ppc::Ctx& c) { body_" << hex8(f.entry) << "(c, 0); }\n";
@@ -789,6 +842,19 @@ struct Vita {
             if (touched[kF + i] || touched[kP + i]) { fn.kept.set(kF + i); fn.kept.set(kP + i); one("double", "kf" + num(i), "c.f[" + num(i) + "]"); one("double", "kp" + num(i), "c.ps1[" + num(i) + "]"); }
         }
         for (unsigned i = 2; i <= 4; ++i) if (touched[kCr + i]) { fn.kept.set(kCr + i); one("uint8_t", "kc" + num(i), "c.cr[" + num(i) + "]"); }
+        for (size_t at_ = 0; (at_ = body.find(kEarly, at_)) != std::string::npos;) {
+            const size_t number = at_ + std::string(kEarly).size(), end = body.find('@', number);
+            Regs& early = *earlies[std::stoul(body.substr(number, end - number))];
+            early &= fn.kept;   // the context still holds the others
+            std::string text;
+            for (unsigned i = 14; i < 32; ++i) {
+                if (early[i]) text += "c.r[" + num(i) + "] = kr" + num(i) + "; ";
+                if (early[kF + i]) text += "c.f[" + num(i) + "] = kf" + num(i) + "; ";
+                if (early[kP + i]) text += "c.ps1[" + num(i) + "] = kp" + num(i) + "; ";
+            }
+            for (unsigned i = 2; i <= 4; ++i) if (early[kCr + i]) text += "c.cr[" + num(i) + "] = kc" + num(i) + "; ";
+            body.replace(at_, end + 1 - at_, text); at_ += text.size();
+        }
         const std::string mark = kRestore;
         for (size_t at_ = 0; (at_ = body.find(mark, at_)) != std::string::npos; at_ += restore.size()) { body.replace(at_, mark.size(), restore); if (!restore.empty()) ++vs.restore_points; }
         return save + body;
@@ -838,7 +904,7 @@ struct Vita {
             for (size_t i = 0; i < fn.nodes.size(); ++i) {
                 const Node& nd = fn.nodes[i]; const CrNode& flow = fn.flow[i]; CheckNode& n = f.nodes[i];
                 const uint32_t pc = at(fn, i);
-                n.use = nd.fx.use; n.def = nd.fx.def; n.restored = nd.restored; n.junk = nd.junk; n.out = nd.out; n.in = nd.in; n.sure = nd.sure;
+                n.use = nd.fx.use; n.def = nd.fx.def; n.restored = nd.restored; n.junk = nd.junk; n.out = nd.out; n.in = nd.in; n.early = nd.early; n.sure = nd.sure;
                 n.fall = flow.fall && !nd.trap; n.returns = flow.taken == CrNode::Return;
                 if (!nd.drop) n.call = check_call(flow.call, pc);
                 if (flow.taken == CrNode::Tail) n.tail = check_call(flow.tail, pc);
@@ -846,7 +912,7 @@ struct Vita {
                 if (flow.taken == CrNode::Internal) n.next.push_back(size_t(flow.target));
                 for (int t : flow.table) n.next.push_back(size_t(t));
             }
-            f.fall_tail = check_call(fn.fall_tail, fn.f->end); f.fall_out = fn.fall_out;
+            f.fall_tail = check_call(fn.fall_tail, fn.f->end); f.fall_out = fn.fall_out; f.fall_early = fn.fall_early;
         }
         for (const auto& [k, node] : more) { CheckFn f = out[k]; f.first = node; f.address_taken = taken.count(at(fns[k], node)); out.push_back(std::move(f)); }
         return check(out);

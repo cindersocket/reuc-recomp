@@ -76,8 +76,13 @@ struct Run {
         s.lu |= s.lbad & spent; s.lbad &= ~spent; s.cu |= s.cbad & spent; s.cbad &= ~spent;
     }
     // Leaving the function: through a return (tail null) or by handing over to other code.
-    void leave(State s, const CheckCall* tail, const Regs& out) {
+    void leave(State s, const CheckCall* tail, const Regs& out, const Regs& early = {}) {
         const Regs guarded = kPreserved & ~f.def;
+        if (tail) {
+            // Only what was saved on entry can be put back, and it is right only where the guest value is the one at entry.
+            fault(Unrestored, early & ~f.kept);
+            s.cbad = (s.cbad & ~early) | (early & s.gm); s.cu &= ~early; s.ce |= early;
+        }
         if (tail) call(s, *tail, out);   // the code it goes on in may hold the restores
         else { store(s, out); fault(Unrestored, guarded & s.gm); }
         s.ce |= f.kept; s.cbad = (s.cbad & ~f.kept) | (f.kept & s.gm & (tail ? tail->changes : Regs{})); s.cu &= ~f.kept;
@@ -140,8 +145,8 @@ struct Run {
             State s = in[i];
             node(n, s);
             if (n.returns) leave(s, nullptr, n.out);
-            if (n.tail.kind != CheckCall::None) leave(s, &n.tail, n.out);
-            if (i + 1 == size && n.fall && f.fall_tail.kind != CheckCall::None) leave(s, &f.fall_tail, f.fall_out);
+            if (n.tail.kind != CheckCall::None) leave(s, &n.tail, n.out, n.early);
+            if (i + 1 == size && n.fall && f.fall_tail.kind != CheckCall::None) leave(s, &f.fall_tail, f.fall_out, f.fall_early);
         }
         // takes: what any reached instruction read before it was written
     }

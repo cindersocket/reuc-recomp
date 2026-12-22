@@ -40,7 +40,7 @@ uint32_t g_interrupts = 0, g_preempted = 0, g_released = 0, g_last_counts[3]{};
 std::array<uint64_t, 6> g_sums{};
 
 constexpr int kIllegalSize = int(0x8002000B);
-constexpr unsigned kSampleWords = 24;   // the register structure starts with its size; the reader finds pc and lr by their values
+constexpr unsigned kRegisterWords = 24, kStackWords = 104, kSampleWords = kRegisterWords + kStackWords, kStackPointer = 15;   // the stack from sp on shows who called a library function; the register structure starts with its size; the reader finds pc and lr by their values
 int sampler(SceSize, void*) {
     static uint32_t cpu[256], vfp[256], out[kSampleWords * 64];
     size_t used = 0; unsigned failures = 0, cpu_size = 0, vfp_size = 0;
@@ -58,6 +58,7 @@ int sampler(SceSize, void*) {
                     if (result != kIllegalSize) cpu_size = c;
                 }
             }
+            if (result >= 0 && cpu_size) std::memcpy(cpu + kRegisterWords, reinterpret_cast<const void*>(uintptr_t(cpu[kStackPointer])), kStackWords * 4);   // before it runs on
             sceKernelResumeThreadForVM(target);
             if (failures == 0 && used == 0) { static bool told = false; if (!told) { told = true; std::fprintf(stderr, "[profile] register structure: %u bytes, result %08X\n", cpu_size, unsigned(result)); } }
         }

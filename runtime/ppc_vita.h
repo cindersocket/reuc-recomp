@@ -36,7 +36,12 @@ template <uint32_t S, bool HW> struct L {
     bool ca;
     uint32_t ctr;
     Ctx& g;
+#ifdef UC_VITA_POISON
+    // tests (vitacheck_gen): a recognisable value instead of zero, so that a read of a local nothing loaded shows
+    PPC_INLINE explicit L(Ctx& c) : g(c) { UC_VITA_POISON(*this); }
+#else
     PPC_INLINE explicit L(Ctx& c) : r{}, f{}, p{}, s{}, q{}, lt{}, gt{}, eq{}, so{}, ca(false), ctr(0), g(c) {}
+#endif
     static constexpr bool hw = HW;
     static PPC_INLINE bool single(int i) { return (S >> i) & 1; }
     PPC_INLINE double d0(int i) const { return single(i) ? double(s[i]) : f[i]; }
