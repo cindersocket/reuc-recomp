@@ -10,6 +10,10 @@
 #define _mm_pause() __builtin_arm_yield()
 #define _MM_HINT_T0 3
 #define _mm_prefetch(address, hint) __builtin_prefetch((address), 0, (hint))
+#elif defined(__arm__)   // PS Vita (ARMv7, GCC)
+#define _mm_pause() __asm__ __volatile__("yield")
+#define _MM_HINT_T0 3
+#define _mm_prefetch(address, hint) __builtin_prefetch((address), 0, (hint))
 #endif
 #define _ReadWriteBarrier() __asm__ __volatile__("" ::: "memory")
 #define _byteswap_ushort(v) __builtin_bswap16(v)

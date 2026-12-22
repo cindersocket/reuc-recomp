@@ -49,7 +49,7 @@ public:
     using Event = std::function<void()>;
     enum class EventKind { Opaque, Sleep, Vi, Alarm, Audio, Dvd, Gx, Save, Ios, Dsp };
 
-    explicit Sched(uint8_t* guest_mem, size_t host_stack = 8u << 20);
+    explicit Sched(GuestBase guest_mem, size_t host_stack = 8u << 20);
     ~Sched();
     Sched(const Sched&) = delete;
     Sched& operator=(const Sched&) = delete;
@@ -112,7 +112,7 @@ private:
     void idle_wait();
     [[noreturn]] void fail(const std::string& msg);
 
-    uint8_t* mem_;
+    GuestBase mem_;
     size_t host_stack_;
     std::vector<std::unique_ptr<Thread>> threads_;
     std::vector<std::unique_ptr<Thread>> retired_;
@@ -142,6 +142,7 @@ private:
     static uint64_t thread_cycles();
     bool det_ = false, ext_allowed_ = true;
     bool rollback_ = false;
+    bool ordered_async_ = false;
     std::atomic<int> async_pending_{0};
     std::atomic<uint64_t> generation_{0};
     int pin_cpu_ = -1;   // >= 0: every guest host thread runs on this logical CPU (benchmarks: steadier timing than letting Windows move the thread between cores and CCDs)
@@ -162,6 +163,9 @@ public:
     void set_deterministic(bool on) { det_ = on; ext_allowed_ = !on; }
     bool deterministic() const { return det_; }
     void set_rollback(bool on) { rollback_=on; }
+    // Deterministic runs only: when idle, wait for every announced result and deliver them by kind, not by arrival. Without it a disc read and a finished frame that are
+    // both under way arrive in an order that depends on the host's speed. Off by default: it changes what existing demos replay to.
+    void set_ordered_async(bool on) { ordered_async_=on; }
     bool rollback() const { return rollback_; }
     uint64_t async_begin() { ++async_pending_; return generation_.load(); }
     uint64_t generation() const { return generation_.load(); }

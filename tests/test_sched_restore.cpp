@@ -2,7 +2,10 @@
 #include "clock.h"
 #include "dispatch.h"
 #include "sched.h"
+#include <chrono>
 #include <stdexcept>
+#include <string>
+#include <thread>
 
 namespace {
 uc::Sched* scheduler;
@@ -14,6 +17,33 @@ void loop(ppc::Ctx& c) {
         uc::PendingHle pending(*scheduler,c);
         scheduler->block_on(wait_key);
     }
+}
+// A disc read (D) and a finished frame (G) are both under way when the guest reaches a safe point (s) and then goes idle. How soon the host answers must not show.
+enum class Host { frame_first, read_first, slow, frame_before_request };
+std::string answer_order(Host host) {
+    using Kind=uc::Sched::EventKind;
+    uc::Sched s(nullptr); s.set_deterministic(true); s.set_ordered_async(true);
+    std::string order;
+    auto* main=s.create(0,16,[&](ppc::Ctx&) {
+        const auto answer=[&](char name,Kind kind) { s.post_external([&,name] { order+=name; if(order.size()==3) s.wake_all(wait_key); },kind,s.generation()); };
+        s.async_begin();
+        if(host!=Host::frame_before_request) s.async_begin();
+        std::thread worker([&] {
+            if(host==Host::slow) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if(host==Host::frame_first) answer('G',Kind::Gx);
+            answer('D',Kind::Dvd);
+            if(host==Host::slow) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            if(host==Host::read_first || host==Host::slow) answer('G',Kind::Gx);
+        });
+        if(host!=Host::slow) worker.join();
+        if(host==Host::frame_before_request) answer('G',Kind::Gx);   // the guest thread itself reports a frame that is already done
+        s.safe_point();
+        order+='s';
+        s.block_on(wait_key);
+        if(worker.joinable()) worker.join();
+    });
+    s.run(main);
+    return order;
 }
 }
 int main() {
@@ -50,5 +80,6 @@ int main() {
         CHECK(worker->ctx.r[7]==2);
     });
     s.run(main);
+    for(const Host host:{Host::frame_first,Host::read_first,Host::slow,Host::frame_before_request}) CHECK(answer_order(host)=="sDG");
     uc::set_deterministic_clock(false);
 }

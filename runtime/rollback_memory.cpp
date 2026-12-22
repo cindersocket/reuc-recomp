@@ -33,11 +33,11 @@ struct RollbackMemory::Snapshot {
     std::vector<std::shared_ptr<const Block>> blocks;
     const std::shared_ptr<const Page>& page(size_t index) const { return blocks[index/pages_per_block]->pages[index%pages_per_block]; }
 };
-RollbackMemory::RollbackMemory(uint8_t* memory):memory_(memory) {
+RollbackMemory::RollbackMemory(GuestBase memory):memory_(memory) {
     if(!memory || rollback_memory_base) throw std::logic_error("rollback memory tracker already active or invalid");
     rollback_memory_base=memory; rollback_dirty.fill(0);
 }
-RollbackMemory::~RollbackMemory() { rollback_memory_base=nullptr; }
+RollbackMemory::~RollbackMemory() { rollback_memory_base={}; }
 std::shared_ptr<const RollbackMemory::Snapshot> RollbackMemory::capture(bool verify_writes) {
     auto saved=std::make_shared<Snapshot>(); saved->owner=this;
     if(current_) saved->blocks=current_->blocks;

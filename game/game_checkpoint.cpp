@@ -19,7 +19,7 @@
 
 namespace uc {
 struct GameCheckpoint {
-    uint8_t* memory;
+    GuestBase memory;
     std::shared_ptr<const RollbackMemory::Snapshot> ram;
     std::shared_ptr<const Sched::Snapshot> scheduler;
     std::shared_ptr<const OsSyncSnapshot> sync;

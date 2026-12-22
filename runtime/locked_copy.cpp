@@ -9,7 +9,7 @@ void copy(ppc::Ctx& c,bool load) {
     const auto locked=load ? destination : source;
     if (locked<0xE0000000 || locked>=0xE0004000) throw std::invalid_argument("LC transfer requires locked-cache address");
     const size_t bytes=(blocks ? blocks : 128)*32;
-    const gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x20000000),0x4000}};
+    const gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x20000000),0x4000}};
     memory.read(source,bytes); memory.read(destination,bytes);
     std::memmove(c.mem+(destination&0x3FFFFFFF),c.mem+(source&0x3FFFFFFF),bytes);
     gx::note_write_range(destination,bytes);

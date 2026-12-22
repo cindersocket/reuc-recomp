@@ -117,7 +117,7 @@ GamePacingStats game_pacing_stats() { return {calls.load(),retraces.load(),times
 void hle_GameFrameWait(ppc::Ctx& c) {
     uc::cpu_sampler_start_once();
     const auto object=c.r[3],stack=c.r[1];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,0x30); memory.read(stack-32,40);
     // Native lowering of prologue/wait;80158208 keeps original counter/timestep/return math.
     ppc::wr32(c,stack-32,stack); ppc::wr32(c,stack+4,c.lr); ppc::wr32(c,stack-4,c.r[31]);
@@ -194,7 +194,7 @@ void hle_GameFrameWait(ppc::Ctx& c) {
 // Animated models already return elapsed time here; scaling again slows AI relative to animation. Only enforce the host pause.
 void hle_ActorStepTime(ppc::Ctx& c) {
     const auto stack=c.r[1];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(stack-48,56);
     ppc::wr32(c,stack-48,stack); c.r[1]=stack-48;
     uc::call_indirect(c,0x800C7910);
@@ -236,7 +236,7 @@ namespace uc {
 // Runs the AOT body (after the lowered stwu of `frame` bytes) with the caller's stack and link register.
 void pacing_call_body(ppc::Ctx& c,uint32_t frame,uint32_t entry) {
     const auto stack=c.r[1];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(stack-frame,frame+8);
     ppc::wr32(c,stack-frame,stack); c.r[1]=stack-frame;
     uc::call_indirect(c,entry);
@@ -254,7 +254,7 @@ void hle_SoundFrameStep(ppc::Ctx& c) {
 void hle_SoundRetryStep(ppc::Ctx& c) {
     if(c.lr==0x8004A6FC) {
         const auto counter=c.r[3]+72;
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         memory.read(counter,4);
         const auto remaining=ppc::rd32(c,counter); // Caller already spent one attempt before this call.
         if(!nominal_ticks) { ppc::wr32(c,counter,remaining+1); c.r[3]=0; return; }
@@ -269,7 +269,7 @@ void hle_SoundWaitStep(ppc::Ctx& c) {
     call_body(c,32,0x80049004);
     if((lr==0x8017AC74 || lr==0x8017AF5C) && c.r[3]) {
         const auto counter=c.r[31]+0x10000+7488; // r31 is the caller's object again after the epilogue
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         memory.read(counter,4);
         ppc::wr32(c,counter,ppc::rd32(c,counter)+1-nominal_ticks); // the caller subtracts one next
     }
@@ -278,7 +278,7 @@ void hle_HomeMenuStep(ppc::Ctx& c) {
     const auto object=c.r[3],table=c.r[4],lr=c.lr;
     if(home_object!=object || !table) { home_object=object; home_input={}; }
     if(!table) { call_body(c,112,0x803C1BFC); return; }
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,20);
     memory.read(table,64);
     constexpr std::array<uint32_t,6> offsets{0,4,8,96,100,104};
@@ -327,7 +327,7 @@ void hle_HomeMenuStep(ppc::Ctx& c) {
 }
 void hle_WeaponTrailStep(ppc::Ctx& c) {
     const auto object=c.r[3],lr=c.lr;
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,1188);
     const auto player=ppc::rd32(c,object+1172);
     if(int32_t(player)<0) return;
@@ -360,7 +360,7 @@ void hle_WeaponTrailStep(ppc::Ctx& c) {
 }
 void hle_TimelineStep(ppc::Ctx& c) {
     const auto stack=c.r[1];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(stack-8688,8696); memory.read(c.r[3]+42312,4);
     // Lower the prologue through 80211784; change only the clock addition before event dispatch.
     ppc::op_stwu(c,1,1,-8688); ppc::op_mfspr(c,0,8); ppc::op_stw(c,0,1,8692);
@@ -379,7 +379,7 @@ void hle_TimelineStep(ppc::Ctx& c) {
 }
 void hle_UiPhysicsStep(ppc::Ctx& c) {
     const auto address=c.r[3]+108;
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(address,4);
     struct RestoreDrag {
         ppc::Ctx& c; uint32_t address,bits;
@@ -391,7 +391,7 @@ void hle_UiPhysicsStep(ppc::Ctx& c) {
 }
 void hle_TrailHistoryStep(ppc::Ctx& c) {
     const auto object=c.r[3],lr=c.lr,gate=c.r[13]-26960;
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(gate,4);
     const auto original=ppc::rd32(c,gate);
     struct RestoreGate {
@@ -409,7 +409,7 @@ void hle_TargetRefreshStep(ppc::Ctx& c) {
     const auto object=c.r[3],lr=c.lr;
     call_body(c,16,0x8012AEEC);
     if(lr==0x801297B0) {
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         memory.read(object+28,4);
         // The caller subtracts one next; retain its 90-nominal-frame target refresh interval.
         ppc::wr32(c,object+28,ppc::rd32(c,object+28)+1-nominal_ticks);
@@ -417,7 +417,7 @@ void hle_TargetRefreshStep(ppc::Ctx& c) {
 }
 void hle_EffectRetireStep(ppc::Ctx& c) {
     const auto object=c.r[3];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,16400);
     struct Record { uint32_t id,actor,age; };
     std::array<Record,64> before;
@@ -438,7 +438,7 @@ void hle_EffectRetireStep(ppc::Ctx& c) {
 }
 void hle_RumbleStep(ppc::Ctx& c) {
     const auto object=c.r[3],lr=c.lr;
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,1);
     // Each pattern byte originally lasted one 30 Hz frame; retain AOT list removal and motor transitions.
     for(uint32_t tick=0;tick<nominal_ticks;++tick) {
@@ -450,7 +450,7 @@ void hle_RumbleStep(ppc::Ctx& c) {
 // Preserve the camera's nominal-frame history delay while interpolating its output at the render/update rate.
 void hle_CameraHistoryStep(ppc::Ctx& c) {
     const auto object=c.r[3],stack=c.r[1],input=c.r[4];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,412); memory.read(input,12); memory.read(stack-64,72);
     auto index=ppc::rd32(c,object+400)&31;
     std::array<uint32_t,3> current;
@@ -497,7 +497,7 @@ void hle_ModelHistoryIdentity(ppc::Ctx& c) {
 // Nearby actors receive staggered nominal-frame delays at 801A15B4; keep their regular update running every frame.
 void hle_DeferredActorStep(ppc::Ctx& c) {
     const auto actor=c.r[3],stack=c.r[1];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(actor,8492); memory.read(stack-16,24);
     ppc::wr32(c,stack-16,stack); ppc::wr32(c,stack+4,c.lr); ppc::wr32(c,stack-4,c.r[31]);
     c.r[1]=stack-16; c.r[31]=actor;

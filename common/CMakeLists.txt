@@ -50,16 +50,7 @@ target_include_directories(uc_input_prompts PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(uc_input_prompts PUBLIC uc_input uc_gamepad_config)
 add_library(uc_public_release INTERFACE)   # public_release.h: a release client writes no logs or debug files
 target_include_directories(uc_public_release INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
-include(FetchContent)
-set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-set(json_archive "https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz")
-if(EXISTS "${CMAKE_SOURCE_DIR}/build/deps/json-3.12.0.tar.xz")
-  set(json_archive "${CMAKE_SOURCE_DIR}/build/deps/json-3.12.0.tar.xz")
-endif()
-FetchContent_Declare(nlohmann_json URL "${json_archive}"
-  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
-  DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
-FetchContent_MakeAvailable(nlohmann_json)
+include(${CMAKE_SOURCE_DIR}/cmake/nlohmann_json.cmake)
 add_library(uc_input_config STATIC input_config.cpp)
 target_include_directories(uc_input_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(uc_input_config PUBLIC uc_input nlohmann_json::nlohmann_json)

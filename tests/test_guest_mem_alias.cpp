@@ -54,9 +54,9 @@ int main() {
 #endif
     uc::guest_mem_init();
     uc::guest_mem_init();   // idempotent
-    uint8_t* raw_base = uc::guest_mem_base();
-    CHECK(raw_base != nullptr);
-    volatile uint8_t* base = raw_base;   // volatile: the offsets are constants, the optimizer would otherwise treat different offsets as different bytes
+    const uc::GuestBase raw_base = uc::guest_mem_base();
+    CHECK(bool(raw_base));
+    struct { uc::GuestBase base; volatile uint8_t& operator[](uint64_t at) const { return *(base + uint32_t(at)); } } const base{raw_base};   // volatile: the offsets are constants, the optimizer would otherwise treat different offsets as different bytes
     struct Alias { uint64_t a, b, c; };
     // MEM1 24 MB: physical, cached, uncached; MEM2 64 MB likewise
     const Alias blocks[] = {{0x00000010, 0x80000010, 0xC0000010}, {0x10000010, 0x90000010, 0xD0000010}};
@@ -74,7 +74,7 @@ int main() {
     // locked cache: physical alias 0x20000000 and 0xE0000000
     base[0x20000010] = 0x77; CHECK(base[0xE0000010] == 0x77);
     CHECK(base[0x00000010] == 0x41 && base[0x10000010] == 0x49);   // MEM1 and MEM2 are different blocks
-#ifdef __linux__
+#if defined(__linux__) && !defined(UC_COMPACT_MEMORY)
     registers_are_unmapped(raw_base);
 #endif
     return 0;

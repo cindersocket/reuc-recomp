@@ -17,7 +17,7 @@ void hle_IntroLogoUpdate(ppc::Ctx& c) {
     const auto object=c.r[3];
     if (skip_intro && object==kStartupLogos && ppc::rd8(c,object+4) && ppc::rd8(c,object+5) && !ppc::rd8(c,object+0x28)) {
         const uint32_t count=ppc::rd32(c,object+0x38), rows=ppc::rd32(c,object+0x3C);
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         if (!count) throw std::runtime_error("startup logo table is empty");
         memory.read(rows,size_t(count)*52);
         const uint64_t last=uint64_t(rows)+uint64_t(count-1)*52;
@@ -81,7 +81,7 @@ void hle_MTXLightPerspective(ppc::Ctx& c) {
 
 void hle_MovieUpdate(ppc::Ctx& c) {
     const auto object=c.r[3];
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,0x50);
     if(ppc::rd16(c,object+6)==1) {
         memory.read(c.r[2]-25960,4);

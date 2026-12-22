@@ -1,4 +1,5 @@
 #pragma once
+#include "guest_base.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -13,14 +14,14 @@ namespace uc {
 class DetTrace {
 public:
     static constexpr uint32_t kChunk = 64 * 1024, kMem1 = 24u << 20, kMem2 = 64u << 20, kChunks = (kMem1 + kMem2) / kChunk;
-    DetTrace(const std::filesystem::path& out, const uint8_t* mem, uint32_t frames);
+    DetTrace(const std::filesystem::path& out, uc::GuestBase mem, uint32_t frames);
     ~DetTrace();
     void on_retrace(uint64_t retrace);   // called by the baton holder inside the retrace event: guest memory is quiet
     bool done() const { return done_.load(); }
 private:
     std::FILE* file_;
     std::filesystem::path dump_path_;
-    const uint8_t* mem_;
+    uc::GuestBase mem_;
     uint32_t frames_, written_ = 0;
     std::atomic<bool> done_{false};
 };

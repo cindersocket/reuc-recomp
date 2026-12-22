@@ -1,5 +1,6 @@
 #pragma once
 #include "api_registry.h"
+#include "guest_base.h"
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -12,7 +13,7 @@ namespace uc::mods {
 // Every access is range-checked as a whole; a range that is not entirely inside one region is refused (nullopt / false).
 class GuestMemory {
 public:
-    explicit GuestMemory(uint8_t* base) : base_(base) {}   // base: runtime/guest_mem.h guest_mem_base()
+    explicit GuestMemory(GuestBase base) : base_(base) {}   // base: runtime/guest_mem.h guest_mem_base()
 
     bool valid(uint32_t address, uint32_t length) const {
         const uint64_t end = uint64_t(address) + length;
@@ -65,7 +66,7 @@ private:
         for (size_t i = 0; i < sizeof(T); ++i) target[i] = raw[sizeof(T) - 1 - i];
         return true;
     }
-    uint8_t* base_;
+    GuestBase base_;
 };
 
 // Names the project knows for guest addresses.

@@ -30,7 +30,7 @@ void audio_gap_audit_enable(bool value) {
 }
 bool audio_gap_audit_enabled() { return enabled.load(std::memory_order_relaxed); }
 AudioVoiceKey audio_gap_voice_key(ppc::Ctx& c,uint32_t pb) {
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(pb,320);
     AudioVoiceKey key;
     key.format=ppc::rd16(c,pb+0x70); key.loop=ppc::rd16(c,pb+0x6E);
@@ -73,7 +73,7 @@ void audio_gap_audit_wpad(const ppc::Ctx& c,uint32_t entry) {
     if(entry==0x802E3C10) ++speaker.queries;
     else { ++speaker.sends; speaker.bytes+=c.r[5]; }
     if(c.r[3]>3) { ++speaker.invalid;return; }
-    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     auto read=[&](uint32_t at) {
         const auto b=memory.read(at,4);
         return uint32_t(std::to_integer<uint8_t>(b[0]))<<24 | uint32_t(std::to_integer<uint8_t>(b[1]))<<16 | uint32_t(std::to_integer<uint8_t>(b[2]))<<8 | std::to_integer<uint8_t>(b[3]);
@@ -94,7 +94,7 @@ void audio_gap_audit_request(const ppc::Ctx& c) {
     if(requests.size()>=128)return;
     AudioRequestRow row{c.lr,c.r[3],c.r[4],c.r[5]};
     if(c.mem && row.address) {
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         try {
             for(uint32_t i=0;i<96 && row.address<=UINT32_MAX-i;++i) {
                 auto value=std::to_integer<uint8_t>(memory.read(row.address+i,1)[0]);

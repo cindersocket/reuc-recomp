@@ -1,4 +1,5 @@
 #pragma once
+#include "guest_base.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -9,7 +10,7 @@
 
 namespace uc {
 // Guest baton owns this tracker, including native HLE writes. Independent of GX cache epochs.
-inline uint8_t* rollback_memory_base=nullptr;
+inline GuestBase rollback_memory_base{};
 inline std::array<uint8_t,1u<<18> rollback_dirty{};
 inline void rollback_note_write(uint32_t address) {
     if(rollback_memory_base) rollback_dirty[(address&0x3FFFFFFFu)>>12]=1;
@@ -20,12 +21,16 @@ inline void rollback_note_range(uint32_t address,size_t size) {
     for(uint64_t page=first;page<=last && page<rollback_dirty.size();++page) rollback_dirty[page]=1;
 }
 inline void rollback_note_pointer(const uint8_t* pointer,size_t size) {
+    #ifdef UC_COMPACT_MEMORY
+    if(rollback_memory_base) if(const uint32_t offset=guest_offset(rollback_memory_base,pointer); offset!=0xFFFFFFFFu) rollback_note_range(offset,size);
+#else
     if(rollback_memory_base) rollback_note_range(uint32_t(uintptr_t(pointer)-uintptr_t(rollback_memory_base)),size);
+#endif
 }
 class RollbackMemory {
 public:
     struct Snapshot;
-    explicit RollbackMemory(uint8_t* memory);
+    explicit RollbackMemory(GuestBase memory);
     ~RollbackMemory();
     RollbackMemory(const RollbackMemory&)=delete;
     RollbackMemory& operator=(const RollbackMemory&)=delete;
@@ -38,7 +43,7 @@ public:
     // Desync diagnostic: the captured RAM in capture order (24 MiB, 64 MiB, 64 KiB), raw.
     static void dump(const Snapshot&,std::FILE*);
 private:
-    uint8_t* memory_;
+    GuestBase memory_;
     std::shared_ptr<const Snapshot> current_;
 };
 }

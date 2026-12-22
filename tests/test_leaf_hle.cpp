@@ -2253,7 +2253,7 @@ struct State { std::vector<uint8_t> memory; uint32_t r[32], lr, ctr, poll; doubl
 State run(void (*fn)(Ctx&), const std::vector<uint32_t>& words, const uint32_t (&ptr)[6], const uint32_t (&ints)[32], const double (&fl)[64], uint32_t lr, const std::vector<std::pair<uint32_t, uint32_t>>& sda) {
     Fix fix; Ctx& c = fix.c;
     static const std::vector<uint8_t> background = [] { std::mt19937 g(7); std::vector<uint8_t> v(0x50000); for (auto& b : v) b = uint8_t(g()); return v; }();
-    std::memcpy(c.mem, background.data(), background.size());   // a function that scans memory (a byte search, a pointer chase) must see the same bytes in both runs, not what an earlier run left behind, and random bytes end a search soon
+    std::memcpy(c.mem + 0, background.data(), background.size());   // a function that scans memory (a byte search, a pointer chase) must see the same bytes in both runs, not what an earlier run left behind, and random bytes end a search soon
     for (size_t i = 0; i < words.size(); ++i) wr32(c, kBase + uint32_t(i) * 4, words[i]);
     for (const auto& [at, v] : sda) wr32(c, at, v);
     for (uint32_t i = 0; i < 96; ++i) wr32(c, kStack + i * 4, words[(i * 7) % words.size()]);   // the caller frame: stack arguments

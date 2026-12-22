@@ -24,7 +24,7 @@ PictureProbeStats picture_probe_stats() {return picture_stats;}
 void layout_entry_probe(const ppc::Ctx& c) {
     if(!enabled || !c.mem || layout_count==layout_resources.size() || std::find(layout_resources.begin(),layout_resources.begin()+layout_count,c.r[4])!=layout_resources.begin()+layout_count)return;
     try {
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         const auto header=memory.read(c.r[4],16);
         if(word(header,0)!=0x524C5954)return;
         layout_resources[layout_count++]=c.r[4];
@@ -49,7 +49,7 @@ void picture_entry_probe(const ppc::Ctx& c,uint32_t entry) {
     if(std::find(pictures_seen.begin(),pictures_seen.begin()+picture_count,key)!=pictures_seen.begin()+picture_count || picture_count==pictures_seen.size())return;
     if(!c.mem || !c.r[3]) {++picture_stats.invalid;return;}
     try {
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         const auto bytes=memory.read(c.r[3],0xEC);
         const auto name=entry==0x8038BC60 ? 0xB8 : 0xB4;
         const auto alpha=std::to_integer<uint8_t>(bytes[entry==0x8038BC60 ? 0xB5 : 0xCE]);
@@ -65,7 +65,7 @@ void game_event_probe(const ppc::Ctx& c) {
     ++stats.events;
     if(!c.mem || !c.r[3] || !c.r[4]) {++stats.invalid;return;}
     try {
-        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+        gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
         const auto actor=memory.read(c.r[3],0x7A0),event=memory.read(c.r[4],4);
         const auto vtable=word(event,0),getter=word(memory.read(vtable,16),12),mode=word(actor,0x630);
         const auto key=(uint64_t(vtable)<<32)|mode;

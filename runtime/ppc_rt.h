@@ -7,6 +7,7 @@
 #include <cstring>
 #include <bit>
 #include "compat.h"
+#include "guest_base.h"
 #include "gx_write_watch.h"
 #include "mem_trace.h"
 
@@ -42,7 +43,7 @@ struct Ctx {
     uint32_t reserve_addr;
     uint32_t poll_count;   // backward branches taken; every 2048th one is a safe point
     uint32_t native_depth=0; // Native HLE frames cannot be reconstructed from guest LR alone.
-    uint8_t* mem;
+    uc::GuestBase mem;
 };
 
 uint32_t mmio_read(uint32_t ea, int size);
@@ -387,6 +388,16 @@ PPC_INLINE void op_dcbz(Ctx& c, int a, int b) { uint32_t e = ea_x(c, a, b) & ~31
 PPC_INLINE void op_dcbz_l(Ctx& c, int a, int b) { op_dcbz(c, a, b); }
 
 // ---- floating point ----
+// x*z+y rounded once, as the console does. UC_RELAXED_FMA rounds twice instead: ARMv7 without VFPv4 (PS Vita) has no fused instruction and calls a slow library
+// function. For single-precision operands the product is exact in a double, so the results differ only when the sum lies next to a float rounding boundary.
+// Results are not bit-identical to other builds: no network play or determinism hashes between the two.
+PPC_INLINE double fused(double x, double z, double y) {
+#ifdef UC_RELAXED_FMA
+    return x * z + y;
+#else
+    return std::fma(x, z, y);
+#endif
+}
 PPC_INLINE double rnd_s(double v) { return double(float(v)); }
 PPC_INLINE void fp_rc(Ctx& c, bool rc) { if (rc) c.cr[1] = uint8_t(c.fpscr >> 28); }
 
@@ -421,10 +432,10 @@ PPC_INLINE void op_fmul(Ctx& c, int t, int a, int cc, bool rc) { c.f[t] = c.f[a]
 PPC_INLINE void op_fmuls(Ctx& c, int t, int a, int cc, bool rc) { c.f[t] = rnd_s(c.f[a] * c.f[cc]); c.ps1[t] = c.f[t]; fp_rc(c, rc); }
 #define PPC_FP_FMA(nm, EXPR, RND) \
     PPC_INLINE void op_##nm(Ctx& c, int t, int a, int b, int cc, bool rc) { double x = c.f[a], y = c.f[b], z = c.f[cc]; c.f[t] = RND(EXPR); PPC_SYNC_##RND(c, t); fp_rc(c, rc); }
-PPC_FP_FMA(fmadd, std::fma(x, z, y), PPC_ID)    PPC_FP_FMA(fmsub, std::fma(x, z, -y), PPC_ID)
-PPC_FP_FMA(fnmadd, -std::fma(x, z, y), PPC_ID)  PPC_FP_FMA(fnmsub, -std::fma(x, z, -y), PPC_ID)
-PPC_FP_FMA(fmadds, std::fma(x, z, y), rnd_s)    PPC_FP_FMA(fmsubs, std::fma(x, z, -y), rnd_s)
-PPC_FP_FMA(fnmadds, -std::fma(x, z, y), rnd_s)  PPC_FP_FMA(fnmsubs, -std::fma(x, z, -y), rnd_s)
+PPC_FP_FMA(fmadd, fused(x, z, y), PPC_ID)    PPC_FP_FMA(fmsub, fused(x, z, -y), PPC_ID)
+PPC_FP_FMA(fnmadd, -fused(x, z, y), PPC_ID)  PPC_FP_FMA(fnmsub, -fused(x, z, -y), PPC_ID)
+PPC_FP_FMA(fmadds, fused(x, z, y), rnd_s)    PPC_FP_FMA(fmsubs, fused(x, z, -y), rnd_s)
+PPC_FP_FMA(fnmadds, -fused(x, z, y), rnd_s)  PPC_FP_FMA(fnmsubs, -fused(x, z, -y), rnd_s)
 PPC_INLINE void op_fsel(Ctx& c, int t, int a, int b, int cc, bool rc) { c.f[t] = c.f[a] >= 0.0 ? c.f[cc] : c.f[b]; fp_rc(c, rc); }
 PPC_INLINE void op_fres(Ctx& c, int t, int b, bool rc) { c.f[t] = rnd_s(1.0 / c.f[b]); c.ps1[t] = c.f[t]; fp_rc(c, rc); }
 PPC_INLINE void op_frsqrte(Ctx& c, int t, int b, bool rc) { c.f[t] = 1.0 / std::sqrt(c.f[b]); fp_rc(c, rc); }
@@ -458,9 +469,23 @@ PPC_INLINE void op_mtfsb1(Ctx& c, int bit, bool rc) { c.fpscr |= 0x80000000u >> 
 PPC_INLINE void op_mcrfs(Ctx& c, int d, int s) { c.cr[d] = uint8_t((c.fpscr >> (28 - 4 * s)) & 0xF); c.fpscr &= ~(0xFu << (28 - 4 * s)); }
 
 // ---- paired singles ----
-using PsDoublePair = double __attribute__((ext_vector_type(2)));
-using PsFloatPair = float __attribute__((ext_vector_type(2)));
-PPC_INLINE PsDoublePair ps_pair(const Ctx& c,int r) { return {c.f[r],c.ps1[r]}; }
+#ifdef __clang__
+#define PPC_VECTOR(type, count) type __attribute__((ext_vector_type(count)))
+#else   // GCC (VitaSDK)
+#define PPC_VECTOR(type, count) type __attribute__((vector_size(sizeof(type) * (count))))
+#endif
+using PsDoublePair = PPC_VECTOR(double, 2);
+using PsFloatPair = PPC_VECTOR(float, 2);
+PPC_INLINE PsDoublePair ps_fused(PsDoublePair x,PsDoublePair z,PsDoublePair y) {   // x*z+y
+#if defined(UC_RELAXED_FMA)
+    return x*z+y;
+#elif defined(__clang__)
+    return __builtin_elementwise_fma(x,z,y);
+#else
+    return PsDoublePair{std::fma(x[0],z[0],y[0]),std::fma(x[1],z[1],y[1])};
+#endif
+}
+PPC_INLINE PsDoublePair ps_pair(const Ctx& c,int r) { return PsDoublePair{c.f[r],c.ps1[r]}; }
 PPC_INLINE void ps_result(Ctx& c,int t,PsDoublePair value,bool rc) {
     const auto result=__builtin_convertvector(__builtin_convertvector(value,PsFloatPair),PsDoublePair);
     c.f[t]=result[0];c.ps1[t]=result[1];fp_rc(c,rc);
@@ -483,12 +508,12 @@ PPC_INLINE void op_ps_muls1(Ctx& c,int t,int a,int cc,bool rc) { ps_result(c,t,p
 #define PPC_PS_VECTOR_FMA(nm, EXPR) \
     PPC_INLINE void op_##nm(Ctx& c,int t,int a,int b,int cc,bool rc) { \
         const auto av=ps_pair(c,a),bv=ps_pair(c,b),cv=ps_pair(c,cc); ps_result(c,t,(EXPR),rc); }
-PPC_PS_VECTOR_FMA(ps_madd, __builtin_elementwise_fma(av,cv,bv))
-PPC_PS_VECTOR_FMA(ps_msub, __builtin_elementwise_fma(av,cv,-bv))
-PPC_PS_VECTOR_FMA(ps_nmadd, -__builtin_elementwise_fma(av,cv,bv))
-PPC_PS_VECTOR_FMA(ps_nmsub, -__builtin_elementwise_fma(av,cv,-bv))
-PPC_PS_VECTOR_FMA(ps_madds0, __builtin_elementwise_fma(av,(PsDoublePair{cv[0],cv[0]}),bv))
-PPC_PS_VECTOR_FMA(ps_madds1, __builtin_elementwise_fma(av,(PsDoublePair{cv[1],cv[1]}),bv))
+PPC_PS_VECTOR_FMA(ps_madd, ps_fused(av,cv,bv))
+PPC_PS_VECTOR_FMA(ps_msub, ps_fused(av,cv,-bv))
+PPC_PS_VECTOR_FMA(ps_nmadd, -ps_fused(av,cv,bv))
+PPC_PS_VECTOR_FMA(ps_nmsub, -ps_fused(av,cv,-bv))
+PPC_PS_VECTOR_FMA(ps_madds0, ps_fused(av,(PsDoublePair{cv[0],cv[0]}),bv))
+PPC_PS_VECTOR_FMA(ps_madds1, ps_fused(av,(PsDoublePair{cv[1],cv[1]}),bv))
 #undef PPC_PS_VECTOR_FMA
 PPC_PS_FMA(ps_sel, (a0 >= 0.0 ? c0 : b0), (a1 >= 0.0 ? c1 : b1))
 PPC_PS_FMA(ps_sum0, (a0 + b1), c1)

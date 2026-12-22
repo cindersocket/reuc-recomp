@@ -44,7 +44,7 @@ void gx_audit_enter(uint32_t address, const ppc::Ctx& ctx) {
     std::lock_guard lock(mutex);
     auto& entry = entries[address];
     if(ctx.mem && (address==0x80366D3C || address==0x80366E14) && entry.resources.size()<4) {
-        const gx::Memory memory{{reinterpret_cast<const std::byte*>(ctx.mem),24u<<20},{reinterpret_cast<const std::byte*>(ctx.mem+0x10000000),64u<<20},{}};
+        const gx::Memory memory{{reinterpret_cast<const std::byte*>(ctx.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(ctx.mem+0x10000000),64u<<20},{}};
         auto word=[&](uint32_t pointer) { uint32_t result=0; for(auto byte:memory.read(pointer,4)) result=result<<8|std::to_integer<uint8_t>(byte); return result; };
         const auto object=word(ctx.r[3]),meta=object+(address==0x80366D3C ? 24u : 36u);
         memory.read(object,48);
@@ -70,7 +70,7 @@ void gx_audit_enter(uint32_t address, const ppc::Ctx& ctx) {
             trace_dump(stderr,64);
         }
         if (address==0x802ACAC4 && ctx.mem) {
-            const gx::Memory memory{{reinterpret_cast<const std::byte*>(ctx.mem),24u<<20},{reinterpret_cast<const std::byte*>(ctx.mem+0x10000000),64u<<20},{}};
+            const gx::Memory memory{{reinterpret_cast<const std::byte*>(ctx.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(ctx.mem+0x10000000),64u<<20},{}};
             uint32_t initialized=0;
             for (auto byte : memory.read(ctx.r[13]-25056,4)) initialized=(initialized<<8)|std::to_integer<uint8_t>(byte);
             std::fprintf(stderr,"[save] NANDGetHomeDir caller %08X initialization %u (requires 2)\n",entry.first_caller,initialized);

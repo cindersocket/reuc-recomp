@@ -35,7 +35,7 @@ public:
     size_t load_textures(gx::TextureReplacements& table = gx::texture_replacements());
     // Builds the game API over the guest memory, starts every enabled mod (on_load) and begins delivering on_step. ui: the menu widgets (null headless).
     // The host exists whenever the mods folder holds mods, so they can be switched on while the game runs.
-    void start(uint8_t* guest_memory, mods::UiApi* ui);
+    void start(GuestBase guest_memory, mods::UiApi* ui);
     void shutdown();   // on_unload, hooks removed, runtimes destroyed
 
     // The manager changed what is enabled (or the order, or the native-code switch): the running game follows at once. Menu thread. Rebuilds the file

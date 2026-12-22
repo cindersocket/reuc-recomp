@@ -27,7 +27,7 @@ struct VoiceProbe { bool running=false,tracked=false; int32_t peak=0; };
 std::array<VoiceProbe,128> voice_probes{};
 uint32_t voice_probe_starts=0;
 std::atomic<uint64_t> frames{0},nonzero{0};
-gx::Memory ram(const ppc::Ctx& c) { return {{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}}; }
+gx::Memory ram(const ppc::Ctx& c) { return {{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}}; }
 int16_t next_sample(ppc::Ctx& c,uint32_t pb) {
     if(ppc::rd16(c,pb+0x10)!=1) return 0;
     uint32_t pos=ppc::rd32(c,pb+0x7A);
@@ -136,7 +136,7 @@ bool mix_ax_voice_fast(ppc::Ctx& c,uint32_t pb,std::span<int32_t,192> mix) {
     int32_t envelope=ppc::rd16(c,pb+0x6A);
     int32_t left=ppc::rd16(c,pb+0x14),right=ppc::rd16(c,pb+0x18);
     const int32_t envelope_step=int16_t(ppc::rd16(c,pb+0x6C)),left_step=int16_t(ppc::rd16(c,pb+0x16)),right_step=int16_t(ppc::rd16(c,pb+0x1A));
-    const uint8_t* const memory=c.mem;
+    const uc::GuestBase memory=c.mem;
     const uint8_t* const coefficients=memory+pb+0x7E;
     const bool stream=ppc::rd16(c,pb+0x12)==1;
     const uint16_t loop_predictor=uint16_t(ppc::rd16(c,pb+0xB4)),loop_first=uint16_t(ppc::rd16(c,pb+0xB6)),loop_second=uint16_t(ppc::rd16(c,pb+0xB8));
@@ -258,7 +258,7 @@ void mix_frame(ppc::Ctx& c,uint32_t base,uint32_t count) {
         if (_byteswap_ushort(running)!=1) continue;
         position=_byteswap_ulong(position);
         const uint32_t address=_byteswap_ushort(format)==10 ? position*2 : _byteswap_ushort(format)==25 ? position : position/2;
-        _mm_prefetch(reinterpret_cast<const char*>(uintptr_t(c.mem)+address),_MM_HINT_T0);
+        _mm_prefetch(reinterpret_cast<const char*>(c.mem+address),_MM_HINT_T0);
     }
     const bool audit=uc::audio_gap_audit_enabled();
     for (uint32_t i=0;i<count;++i) {
@@ -306,7 +306,7 @@ class AxMixer {
 public:
     AxMixer() : thread_([this] { run(); }) {}
     ~AxMixer() { { std::lock_guard lock(mutex_); stop_=true; } wake_.notify_all(); thread_.join(); }
-    void submit(uint8_t* memory,uint32_t base,uint32_t count) {
+    void submit(uc::GuestBase memory,uint32_t base,uint32_t count) {
         { std::lock_guard lock(mutex_); memory_=memory; base_=base; count_=count; busy_=true; }
         wake_.notify_one();
     }
@@ -333,7 +333,7 @@ private:
     }
     std::mutex mutex_;
     std::condition_variable wake_,idle_;
-    uint8_t* memory_=nullptr; uint32_t base_=0,count_=0;
+    uc::GuestBase memory_{}; uint32_t base_=0,count_=0;
     bool busy_=false,stop_=false;
     std::exception_ptr error_;
     std::thread thread_;   // last: starts running when the rest exists

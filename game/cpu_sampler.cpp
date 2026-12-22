@@ -1,6 +1,6 @@
 #include "cpu_sampler.h"
-#if defined(__APPLE__) || defined(__ANDROID__)
-// macOS and Android: no sampler (it reads x86-64 registers from Linux's per-thread SIGEV_THREAD_ID timers); profile with Instruments or simpleperf instead.
+#if defined(__APPLE__) || defined(__ANDROID__) || defined(__vita__)
+// macOS, Android and the PS Vita: no sampler (it reads x86-64 registers from Linux's per-thread SIGEV_THREAD_ID timers); profile macOS with Instruments, Android with simpleperf.
 namespace uc {
 void cpu_sampler_start_once(const char*) {}
 void cpu_sampler_set_replaying(bool) {}

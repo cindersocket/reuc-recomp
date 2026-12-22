@@ -33,7 +33,7 @@ InputContext prompt_context(const ppc::Ctx& c) {
     return context==InputContext::menu && state.tutorial_loaded && state.tutorial_state!=0x00100000 ? InputContext::gameplay : context;
 }
 gx::Memory memory(const ppc::Ctx& c) {
-    return {{reinterpret_cast<const std::byte*>(c.mem),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
+    return {{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
 }
 }
 void prompt_hooks_init(const Bindings& bindings,bool trace) {
