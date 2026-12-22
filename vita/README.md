@@ -18,7 +18,7 @@ The console needs to be able to run homebrew. Install the package with VitaShell
 | `DATA/` | `sys/main.dol`, `sys/boot.bin` and `files/` from your own disc. The replay opens few of the files; `uc_replay` lists them (`[dvd] open ...`) |
 | `bench.demo` | the recorded inputs |
 | `saves/` | the save folder the recording started from (the game may write to it: keep a copy) |
-| `bench.txt` | optional: `stop 9000` ends the test at that retrace (60 per game second) |
+| `bench.txt` | optional: `stop 9000` ends the test at that retrace (60 per game second); `expect 1200 814` stops with an error unless the frames of that second have about so many draws, which shows that the recorded game is really playing |
 
 The screen shows the time per frame while it runs. The full table is in `ux0:data/umbrella/bench.log`; the last line starts with `RESULT`. START leaves the program at the end.
 

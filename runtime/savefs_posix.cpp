@@ -112,7 +112,11 @@ int move(const fs::path& source,const fs::path& target,bool replace) {
 }
 }
 namespace uc {
+#ifdef __vita__   // "ux0:data/..." is a full path, but std::filesystem sees a relative one and absolute() would put the program's own folder (app0:/) before it
+SaveFs::SaveFs(fs::path root):root_(root.lexically_normal()) {}
+#else
 SaveFs::SaveFs(fs::path root):root_(fs::absolute(root).lexically_normal()) {}
+#endif
 SaveFs::~SaveFs() {
     for (auto& [fd,file]:files_) {
         if ((file.mode&2) && fsync(file.handle)) std::fprintf(stderr,"[save] flush fd %d failed: %s\n",fd,std::strerror(errno));

@@ -84,10 +84,13 @@ int main() {
 
     uc::ReplayOptions options;
     options.data = root / "DATA"; options.demo = root / "bench.demo"; options.saves = root / "saves";
+    uint64_t expect_retrace = 0; double expect_draws = 0;
+    setenv("UC_SAVE_TRACE", "1", 1);   // the reason behind every save error goes to the log
     std::ifstream config(root / "bench.txt");
     for (std::string line; std::getline(config, line);) {
         std::istringstream words(line); std::string name; words >> name;
         if (name == "stop") words >> options.stop_retrace;
+        else if (name == "expect") words >> expect_retrace >> expect_draws;
     }
     char text[160];
     const char* model = sceKernelGetModel() == SCE_KERNEL_MODEL_VITATV ? "Vita TV" : "Vita";
@@ -105,6 +108,11 @@ int main() {
         const std::string line = uc::replay_line(m);
         const auto heap = mallinfo();
         std::fprintf(stderr, "%s heap_mb %.1f\n", line.c_str(), heap.uordblks / 1048576.0);
+        if (expect_retrace && m.retrace == expect_retrace) {
+            const double draws = m.frames ? double(m.draws) / m.frames : 0;
+            if (draws < expect_draws * 0.95 || draws > expect_draws * 1.05)
+                uc::fatal("not the recorded game: %.0f draws a frame at retrace %llu, expected %.0f. The times mean nothing.", draws, (unsigned long long)m.retrace, expect_draws);
+        }
         if (m.frames < 5) return;   // loading
         wall.push_back(m.wall_ms / m.frames); guest.push_back(m.guest_ms / m.frames); game.push_back(m.main_ms / m.frames);
         std::snprintf(text, sizeof text, "game second %llu   %.0f draws a frame   heap %.0f MB", (unsigned long long)(m.retrace / 60), double(m.draws) / m.frames, heap.uordblks / 1048576.0);
