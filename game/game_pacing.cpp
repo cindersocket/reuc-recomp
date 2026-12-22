@@ -95,12 +95,12 @@ void game_pacing_init(bool unlock,uint32_t hz) {
     step_scale=1.f; nominal_phase=0; nominal_ticks=1; owed_frames.clear(); sleep_carry.clear(); requested_mode=0;
     home_object=0; home_input={};
 }
-PacingMode pacing_for_limit(std::optional<uint32_t> fps_limit,uint32_t game_hz_override,bool unlock_60fps,bool test_unlimited) {
+PacingMode pacing_for_limit(std::optional<uint32_t> fps_limit,uint32_t game_hz_override,bool unlock_60fps,bool test_unlimited,const DevicePolicy& policy) {
     if(game_hz_override) return {unlock_60fps,game_hz_override};
     if(test_unlimited && fps_limit && *fps_limit==0)return {unlock_60fps,kUnpacedTestHz};
     if(!fps_limit) return {unlock_60fps,0};
     const uint32_t limit=*fps_limit;
-    const uint32_t ceiling=kMaxFrameLimit ? kMaxFrameLimit : 480u;   // Linux: 90 (frame_limit_cap.h)
+    const uint32_t ceiling=policy.max_frame_limit ? policy.max_frame_limit : 480u;   // Steam Deck: 90
     if(limit==0 || limit>60) return {unlock_60fps,limit ? std::min(limit,ceiling) : ceiling};
     return {limit>30,0};
 }

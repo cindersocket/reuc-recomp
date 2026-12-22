@@ -1795,11 +1795,8 @@ void VulkanRenderer::rebuild() {
     std::vector<VkSurfaceFormatKHR> formats(count); vk_check(vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &count, formats.data()), "surface formats");
     VkSurfaceFormatKHR chosen{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
     // HDR10 when asked for and possible; SDL reads Windows' "Use HDR" of the window's display (DXGI), the surface may list HDR10 either way.
-#ifdef _WIN32
-    const bool windows_hdr = SDL_GetBooleanProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
-#else
-    const bool windows_hdr = true;   // Linux: gamescope's layer lists the HDR10 format only while its output is in HDR (Steam's "Enable HDR"), so the list is the test
-#endif
+    // Steam Deck: gamescope's layer lists the HDR10 format only while its output is in HDR (Steam's "Enable HDR"), so the list is the test.
+    const bool windows_hdr = kDevicePolicy.hdr_format_is_enough || SDL_GetBooleanProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false);
     const bool hdr10_format = colorspace_ext_ && std::any_of(formats.begin(), formats.end(), [](const auto& format) { return format.format == HdrPass::kFormat && format.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT; });
     hdr_active_ = hdr_settings_.enabled && windows_hdr && hdr10_format;
     publish_hdr_ui_dim(hdr_settings_, hdr_active_);

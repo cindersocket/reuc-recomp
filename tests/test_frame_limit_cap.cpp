@@ -1,4 +1,4 @@
-// The highest frame rate limit a platform offers: Linux (the Steam Deck OLED, 90 Hz) caps at 90 and turns "unlimited" into 90; Windows keeps every value.
+// The highest frame rate limit a platform offers: the Steam Deck (OLED, 90 Hz) caps at 90 and turns "unlimited" into 90; a desktop keeps every value.
 #include "check.h"
 #include "frame_limit_cap.h"
 #include "game_pacing.h"
@@ -23,17 +23,13 @@ int main() {
         uc::Options configured; configured.fps_limit=90;
         CHECK(std::get<uc::Options>(uc::parse_options(args,configured)).fps_limit==0u);
     }
-#ifdef _WIN32
-    CHECK(clamp_frame_limit(0) == 0u && clamp_frame_limit(144) == 144u && clamp_frame_limit(1000) == 1000u);
-    CHECK(uc::pacing_for_limit(0, 0, false).game_hz == 480u);
-    CHECK(uc::pacing_for_limit(240, 0, false).game_hz == 240u);
-#else
-    CHECK(clamp_frame_limit(0) == 90u);                       // unlimited is 90
-    CHECK(clamp_frame_limit(91) == 90u && clamp_frame_limit(144) == 90u && clamp_frame_limit(1000) == 90u);
-    CHECK(uc::pacing_for_limit(0, 0, false).game_hz == 90u);  // even a limit that bypassed the clamp steps the game at 90 Hz at most
-    CHECK(uc::pacing_for_limit(240, 0, false).game_hz == 90u);
-    CHECK(uc::pacing_for_limit(90, 0, false).game_hz == 90u);
-#endif
+    const auto& desktop=uc::kDesktopPolicy; const auto& deck=uc::kSteamDeckPolicy;
+    for(const uint32_t limit : {0u,91u,144u,1000u}) {
+        CHECK(clamp_frame_limit(limit,false,desktop) == limit);
+        CHECK(clamp_frame_limit(limit,false,deck) == 90u);   // unlimited is 90
+    }
+    CHECK(uc::pacing_for_limit(0, 0, false, false, desktop).game_hz == 480u && uc::pacing_for_limit(240, 0, false, false, desktop).game_hz == 240u);
+    for(const uint32_t limit : {0u,90u,240u}) CHECK(uc::pacing_for_limit(limit, 0, false, false, deck).game_hz == 90u);   // even a limit that bypassed the clamp steps the game at 90 Hz at most
     CHECK(uc::pacing_for_limit(60, 0, false).game_hz == 0u && uc::pacing_for_limit(60, 0, false).unlock_60);   // 31..60: the retrace-locked step
     CHECK(uc::pacing_for_limit(30, 0, false).game_hz == 0u && !uc::pacing_for_limit(30, 0, false).unlock_60);  // 30 or less: the original step
     return 0;
