@@ -130,7 +130,7 @@ The prototype beat WiiCompiled's output in four functions of five and tied in th
 - **Memory.** On the Vita guest RAM has a fixed place, and a 256-entry table is indexed by the top byte of the base register. A base just outside its block needs an entry too (a loop that starts 4 bytes before the locked cache).
 - **Audit.** `UC_VITA_AUDIT` reports at run time: hardware access in a function not marked for it, a double rounded to single, a base register that belongs to other memory than the address.
 
-Tests: the default output is byte-identical to before; `tools/vitacheck_gen` with `tests/test_ppc_vita.cpp` runs random programs through both emitters (not in CMake yet); the recorded fight has the same draw count at all 24 checkpoints, and the same calls in the same order on every guest thread, as the normal build.
+Tests: the default output is byte-identical to before; `tools/vitacheck_gen` with `tests/test_ppc_vita.cpp` runs random programs through both emitters, with merged small functions and `likely` calls (macOS build, `ctest`; another program with `-DUC_VITACHECK_SEED=N`); the recorded fight has the same draw count at all 24 checkpoints, and the same calls in the same order on every guest thread, as the normal build.
 
 ## Result on the console (Vita TV, 500 MHz, 2026-12-22, one run each)
 
@@ -255,15 +255,112 @@ Until here the natives of the graphics library built the draws on the game's thr
 
 The native blend took 3.7 ms in the profile with its matrix products. Replacing one flat function after the other does not reach the goal: work has to be left out or moved to another core in large pieces.
 
+**Two experiments on the console, modes alternated within one program** (mean of retraces 1201 to 1440 for each run, no sampler, another build than the table above, so compare only within a row):
+
+| Experiment | Off | On |
+|---|---|---|
+| Second model of a pair computed on another core, 4 pairs a frame, private copy of its memory, safe point deferred | 120.9 / 120.9 ms | 132.1 / 132.0 ms |
+| The same copy and code without a second core | 120.9 / 120.9 | 137.8 / 137.8 |
+| Sound parameters remembered (803B4794), same sound data | 111.9 / 112.0 / 111.6 | 111.8 / 111.5 / 112.0 |
+
+The first two rows include a log line for each frame in every mode. The control without it takes 112 ms, so the line probably costs about 9 ms. Where the time of the pairs goes, a frame: the first models 7.3 ms; the second models 7.1 ms as ordinary code but 19.6 ms on the worker, because each memory access looks its address up in the private copy; waking the worker 0.24 ms; refreshing, comparing and publishing the copy 4.4 ms. Waking a core is cheap, the private copy is not. The eight models take 14.5 ms, so the split stays worth trying if the second model can run at the ordinary speed.
+
+**The game's thread by phase, timed on the console** (last 120 fight frames, two runs that agree within 0.3 ms, other guest threads and wake-ups taken out; the timers cost about 1 ms a frame, 113.4 against 112.4):
+
+| Phase | A frame |
+|---|---|
+| Model animation with its hit tests, 8003A864 (nearly all in 80381F70) | 30.6 ms |
+| Actors and logic, 8003D1AC (8003E184 is 18.7 of it) | 28.6 |
+| Effects and draw calls, 8003D2F4 | 14.6 |
+| Views and draw lists, 8003A46C | 14.1 |
+| Together | 87.9 of about 99 |
+
+The largest single functions with what they call: 80345B54 7.8 ms in 3 calls (particles or effects, to be named), 803821B8 7.0, 80044E70 4.3 in 9 calls (hit tests). This replaces the shares by call tree from the Mac below, which gave model animation 21% instead of 31%.
+
+**Model animation by model** (console, one run, 120 frames): 96 models, each once a frame, 30.5 ms. 82 of them end every frame with the matrices they began with and cost 1.8 ms together, so leaving them out gains little. 13 moving models cost 28.7 ms: four large ones 4.2, 3.1, 2.9 and 2.3 ms, nine of one family 1.8 to 2.0 ms each. By the size of their matrix arrays that is about 1835 matrices, or about 7800 cycles for each matrix at 500 MHz, callbacks included. The work for each bone is the thing to replace as a whole.
+
+**Inside the bone loop** (sampled on the console with 2 KB of stack for each sample, one run, inclusive): 8037A5CC 23.6 ms, most of it in callbacks of the game: 800FADB4 13.3 and 800312CC 6.9. The chain of linked joints 8017F3B8 takes 11.3 ms and is made of very small functions: over 90 calls in its body. 800581A8 takes 5.2 ms for all callers; on 17,223 captured matrices it only exchanges axes and changes signs, so a few copies can replace it.
+
+**Native joint functions** (project/vita.cfg; each one falls back to the original for every other case; equal in 1,184 frames and 24 memory marks with the switches on and off). Console, 500 MHz, no graphics, no sampler, modes alternated in one binary that also has the merged small functions, mean of retraces 1260 to 1440, ms a frame:
+
+| Mode | round 1 | round 2 |
+|---|---|---|
+| both off (`UC_AXIS_OFF`, `UC_JOINT_OFF`) | 113.48 | 112.59 |
+| AxisMatrix (800581A8) | 110.34 | 110.31 |
+| AxisMatrix and JointStep (8017FEFC) | 109.02 | 109.31 |
+
+JointBasis (80180108), another binary, same method: 109.38 and 109.49 ms without it, 108.90 and 109.20 with it, about 0.4 ms. The last of these four runs reached its final retrace and then hung on the way out. The profiler was off, so it is not the (only) cause of the hang at the end of a run.
+
+AnimationSample with SampleCurve (80163DC4, 80369E68) and JointWeights (8017F23C), another binary that has all of the above, same method, ms a frame in two rounds: all on 107.06 / 106.90; without JointWeights 107.94 / 107.84; without AnimationSample and SampleCurve 109.56 / 109.74.
+
+Collision (8004565C, 801371B4, 80045754 in `runtime/hle/collision_native.h`), one binary, ms a frame in two rounds: all on 102.65 / 102.94; `UC_SPHERE_OFF=1` 103.95 / 103.30; `UC_COLLISION_OFF=1` 107.80 / 107.07. On the Mac, the recording to retrace 4920 gives equal frames (2,924) and equal memory at all 82 marks.
+
+**Merging small functions is a translator option.** `translator --target vita --merge-small 40` (`common/translator/merge_small.cpp`, test in `test_emit`) puts 5,572 small functions into 23,997 call sites. Without the option the output is unchanged, for the Vita mode and for the other ports. Take the option for every Vita build.
+
+**The desktop's fast helpers cost time here.** The 50 `Leaf_` natives of `hle.cfg` keep their values in a local copy of the context. This mode does that for every function, and on the Vita each such call also copies the 64-byte memory map: 34,100 calls a frame in the fight. `project/vita.cfg` hands 34 of them back to the translator (`guest`), and the merging puts them into their callers.
+
+Timed together with `UC_VITA_NO_ROLLBACK` (no count of nested native calls, network play not possible) against the build before, two builds in turn, ms a frame: 97.44 / 97.19 against 102.91 / 102.97. Two different builds, so code layout is part of the difference, and the share of each change is not known.
+
+**Comparing memory between two translations.** A changed callee changes which registers its callers save, so the leftovers in the unused part of the stack differ. The first comparison of the merged helpers differed at 72 of 82 marks; three helpers that save registers in their frame (80032D70, 8005669C, 800AFCD8) stayed native, and 7 marks remained, 2 to 4 words each, all below the main thread's stack pointer. The replay's memory lines now end with `live`, a hash without the unused part of every stack: that one has to be equal, and all frames.
+
+Three angles to a matrix (803949B8, `runtime/hle/euler_fused.h`), one binary, mean of 6 rounds in turn: 96.55 ms a frame, with `UC_EULER_FUSED_OFF=1` 97.56.
+
+One matrix times an array (80379F9C calls 802647AC, `matrix_array` in `runtime/hle/sdk_math.cpp`, kernel in `concat_vfp.h`), one binary: 95.24 / 95.38 ms a frame, with `UC_MATRIX_OFF=1` 96.79 / 97.08.
+
+**Call tree of the main thread, exact** (console, 500 MHz, retrace 1200 to 1440, 2,519 working samples of one run, scaled to 82 ms; 99.7% of the stacks unwound to their end). `vita/profile.cpp` saves the registers and the whole stack (11 KB at most), `tools/vita_profile/calltree.py` unwinds it with the program's exception tables. Earlier trees guessed the callers from 2 KB of stack, and one frame of 8017F3B8 is 1.7 KB: their inclusive times are not reliable.
+
+| Section of the frame function 8003F674 | ms |
+|---|---|
+| Actors and logic 8003D1AC (8003E184 13.7, hit tests under 800F2B00 4.2) | 22.9 |
+| Model animation 8003A864 (bone loop 8037A5CC 16.2, of it joint chains 800FADB4 8.3 and 800312CC 5.6) | 19.8 |
+| Effects and draw calls 8003D2F4 (particles 80345B54 6.0) | 13.8 |
+| Views and draw lists 8003A46C | 11.6 |
+| Skinning matrices 8003A900 | 3.7 |
+| 8003D250 | 3.7 |
+| 8003A6AC, frame wait included | 2.9 |
+| Outside the frame function | 3.3 |
+
+No function has more than 3.3 ms of its own; translated code is spread over about 350.
+
+**What the sections of a frame hand to each other** (Mac replay, retrace 1200 to 1258, 30 frames, accesses of translated code; those of native functions are missing, so these are lower bounds). The order is views 8003A46C, actors 8003D1AC, models 8003A864, effects 8003D2F4. Distinct bytes, without the main thread's guest stack (80708000 to 8070BFFF):
+
+| From -> to | Written, then read | Read, then overwritten |
+|---|---|---|
+| actors -> effects, same frame | 22,684 | 161 |
+| actors -> views, next frame | 2,661 | 248 |
+| effects -> views, next frame | 4,621 | 443 |
+| **effects -> actors, next frame** | **141** | 13,065 |
+| **effects -> models, next frame** | **24** | 26 |
+| **views -> actors, same frame** | **274** | 1,230 |
+| **views -> models, same frame** | **124** | 185 |
+
+So effects and the next frame's views (25 ms together) depend on the actors, but the actors hardly depend on them. What they do hand back: fields of the particle records (a byte in records of 0xBC bytes that says the transform must be computed again, cleared by 8034F0C8 and tested by 8034D96C; matrix data written by 80347C88 in records of 0x138 bytes), the book-keeping of the heap (803B50B4, 803AB348, 803A5E08 and others at 8045ECxx and 909xxxxx), six model flags (803854F4 -> 80386840) and five globals (804D331C, 806A54F8, 80B15B48, 80B15AD4, 80B9FFAC). Running the drawing half beside the next frame's logic needs its own guest stack, its own heap or a lock, these fields published at a fixed point, and a copy of what the actors overwrite meanwhile (about 13 KB). Upper bound of the gain: from 82 ms on one core to about 57.
+
+**Usual targets of indirect calls** (`likely` in `project/vita.cfg`, 27 call sites): 91.64 / 91.85 / 91.76 ms a frame against 92.40 / 92.64 / 92.28 in a build without them. Two builds, so a part can be code layout.
+
+**Sound on another core** (`UC_AX_DEFER`, two rounds): 94.77 / 94.67 ms a frame inline, 92.49 / 91.81 deferred. The sound thread still holds the game's turn 8.4 ms: half of that waits in `AxMixer::join`, because a replay starts several sound frames without a pause between them (287 working samples of thread 4). So the mixer's speed counts there; `runtime/ax_adpcm.h` decodes whole blocks of ordinary compressed voices with the CPU's two-way multiply (equal on random voices and in the full recording; `UC_AX_BLOCK_OFF=1` turns it off). The array shortcut 80289B34 / 80289C2C: 92.49 / 91.81 with it, 92.42 / 92.59 without, no clear gain.
+
+**Rejected: a cache of recent indirect call targets.** The fight makes 25,300 indirect calls a frame and `call_translated` has 1.8 to 2.2 ms of its own time. A direct-mapped cache of 512 targets answered 98.8% of them, yet three alternated rounds gave 92.05 / 92.19 / 92.41 ms a frame with it and 92.59 / 92.18 / 92.32 without. Removed.
+
+**No gain:** the game on core 1 or 2 instead of 0 (`UC_GAME_CORE`; 95.7 to 95.9 ms a frame against 95.6 to 95.7; the same loop takes 81 to 82 ms on each core), and graphics commands handed over in pieces of 1 KB instead of 16 (`UC_GX_STREAM_CHUNK`; 95.4 and 95.5).
+
+**Not worth replacing: the formula interpreter** (80033540). It parses the same short texts again in every frame, about 20,000 tokens from 236 positions and about 96,000 translated operations, but takes only 0.8 ms on the console in both sampled runs. Counts of operations alone do not show what is expensive.
+
+**Small functions merged into their callers** (test with a rewritten copy of the generated code, 5,538 functions without calls or loops, and wrappers, at 20,320 call sites; equal in all frames and memory marks): 114.7 and 114.4 ms against 116.7 and 115.8 with the sampler on, 1.4% fewer cycles, 12% more code. To be moved into the translator, where the values can also stay in registers.
+
+A faster lookup for the private copy brought the second models from 19.6 to 14.9 ms; that worker is still 1.6 ms slower than none (128.6 against 127.0, one run each).
+
 **The three kinds of graphics work.** Removed: the page marks of all stores and the shadow bookkeeping. Moved to another core: decoding, state, textures, packets, about 46 ms. Left on the game's thread: the library writing its bytes and waiting for the signal. The library's functions are translated code and part of the 56 ms below.
 
 **The game's thread now (about 101 ms):** translated code 56 ms in 421 functions (the ten largest 11 ms), native replacements of game functions about 33 ms, waiting for other guest threads 12 ms. By call tree (Mac, share of the work without waiting): actors and logic 8003D1AC 27%, effects and draw calls 8003D2F4 22%, model animation with its hit tests 8003A864 21%, views and draw lists 8003A46C 15%, the rest 15%.
 
 **What could run beside the game next.** A survey of guest memory on the Mac, from retrace 1200: six animation passes (8003A864) with 576 model steps (80383200), stack and locked cache left out.
-- Model steps of one pass share written memory in four small regions only: 806A5600..806A5FE3 (sparse), 806AB600..806AB753, 806C3A90..93 and 806C3C68..6F. A split by model needs its own copy of these, of the stack and of the locked cache for each worker, and the outer passes stay in order. The addresses are observed reuse in one scene, not a proof for all.
+- Model steps of one pass share written memory in four small regions only: 806A5600..806A5FE3 (sparse), 806AB600..806AB753, 806C3A90..93 and 806C3C68..6F. A split by model needs its own copy of these, of the stack and of the locked cache for each worker, and the outer passes stay in order. The addresses are observed reuse in one scene, not a proof for all. Later correction: a model step also writes between the first two regions (around 806A6000 and 806A6A00), so a copy has to take 806A5600..806AB753 as a whole. The frame digests and the 24 memory marks did not show the bytes left out; only comparing all memory after each step did. The worker timings above come from builds with this fault and are for timing only.
 - Drawing (8003A46C) and the next frame's logic (8003D1AC) share hundreds of written bytes in every frame, some of them as real input. Whole phases must not overlap.
 
-**Other guest threads (12.7 ms a frame).** Mostly the decoder of the streamed music (802FCE2C and below) and the sound thread (800F72BC). They take turns with the game thread.
+**Other guest threads: it is the sound.** The replay prints the hold time of each guest thread (`[threads]`). In the fight, ms a frame: main 81 to 85, thread 4 (sound, OSThread 806BDEE0) 8.7 to 10.6, the thread that waits for draw-done under 1, the rest about 2. So the graphics core is not what the game waits for, and `UC_GX_STREAM_AHEAD=1` gains nothing (95.8 to 96.2 ms against 95.2 to 95.4). A deterministic run mixed the voices on the guest's thread; a live game already used another thread for it, which wrote into the guest's memory while the game ran. The mixing thread now works on copies of the running voices and the results go back at the start of the next sound frame, on the guest's thread (`AxMixer`). `UC_AX_DEFER=1` allows it in deterministic runs, the Vita replay sets it. The profiles in this document sampled the main thread only and never showed the sound.
+
+**The console's running time of a thread (`runClocks`) cannot be used:** 45 to 63 ms for the same work in different runs, while the hold time repeats to 0.1 ms. The `cpu` figures of `[threads]` mean something on the Mac only.
 
 **Open**
 - The strict order was timed with a stand-in renderer that finishes at once. With a real one the wait for the graphics chip comes on top.
