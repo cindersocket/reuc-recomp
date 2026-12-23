@@ -164,7 +164,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
             }
             if (options.digest) {
                 ax_join_mixer(sched.irq_ctx());   // a sound frame that is still being mixed belongs to this moment
-                const std::string line = memory_line(guest_mem_base(), retraces, [&] { auto dead = sched.dead_stacks(); dead.push_back({kModelScratch, kModelStackTop});
+                const std::string line = memory_line(guest_mem_base(), retraces, [&] { auto dead = sched.dead_stacks(); dead.push_back({kModelScratch, kViewsStackTop});
                     if (std::getenv("UC_MODEL_SPLIT")) for (const auto& range : {std::pair{0x806A5600u, 0x806AB78Cu}, {kModelRotation, kModelRotation + 16}, {0x806C3A90u, 0x806C3A94u}, {0x806C3C68u, 0x806C3C70u}}) dead.push_back(range);   /* scratch of the models: whichever core ran last */ return dead; }());
                 if (const char* text = std::getenv("UC_DUMP_MEMORY"); text && std::strtoull(text, nullptr, 10) == retraces) {   // UC_DUMP_MEMORY=<retrace>: both RAM blocks to $UC_DUMP_FILE, to find what two runs differ in
                     const char* path = std::getenv("UC_DUMP_FILE");

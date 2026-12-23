@@ -10,6 +10,9 @@
 #include "guest_base.h"
 #include "gx_write_watch.h"
 #include "mem_trace.h"
+#ifdef UC_GX_STREAM
+#include "gx_stream.h"
+#endif
 
 #define PPC_INLINE __attribute__((always_inline)) inline
 #ifdef UC_TRACE_MEM   // the memory access tracer (runtime/mem_trace.h): off in every normal build, where these fold away
@@ -44,10 +47,18 @@ struct Ctx {
     uint32_t poll_count;   // backward branches taken; every 2048th one is a safe point
     uint32_t native_depth=0; // Native HLE frames cannot be reconstructed from guest LR alone.
     uc::GuestBase mem;
+#ifdef UC_GX_STREAM
+    uc::GxStreamOut* gx = &uc::gx_stream_out;   // where this context's graphics commands go
+#endif
 };
 
 uint32_t mmio_read(uint32_t ea, int size);
 void mmio_write(uint32_t ea, int size, uint32_t v);
+#ifdef UC_GX_STREAM
+void mmio_write(Ctx& c, uint32_t ea, int size, uint32_t v);   // graphics commands go to the context's own stream
+#else
+inline void mmio_write(Ctx&, uint32_t ea, int size, uint32_t v) { mmio_write(ea, size, v); }
+#endif
 [[noreturn]] void trap(uint32_t addr, const char* what);
 uint64_t timebase();
 void poll_slow(Ctx& c);   // safe point: pending interrupts/timers run here
@@ -80,17 +91,17 @@ PPC_INLINE uint32_t rd8(Ctx& c, uint32_t ea) {
     return *hp(c, ea);
 }
 PPC_INLINE void wr32(Ctx& c, uint32_t ea, uint32_t v) {
-    if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 4, v); return; }
+    if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 4, v); return; }
     UC_MT_WRITE(ea, 4);
     gx::note_write(ea); if ((ea & 0xFFFu) > 0xFFCu) [[unlikely]] gx::note_write(ea + 3); v = _byteswap_ulong(v); std::memcpy(hp(c, ea), &v, 4);
 }
 PPC_INLINE void wr16(Ctx& c, uint32_t ea, uint32_t v) {
-    if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 2, v & 0xFFFF); return; }
+    if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 2, v & 0xFFFF); return; }
     UC_MT_WRITE(ea, 2);
     gx::note_write(ea); if ((ea & 0xFFFu) == 0xFFFu) [[unlikely]] gx::note_write(ea + 1); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, ea), &h, 2);
 }
 PPC_INLINE void wr8(Ctx& c, uint32_t ea, uint32_t v) {
-    if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 1, v & 0xFF); return; }
+    if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 1, v & 0xFF); return; }
     UC_MT_WRITE(ea, 1);
     gx::note_write(ea); *hp(c, ea) = uint8_t(v);
 }
@@ -103,15 +114,15 @@ PPC_INLINE void wr8_ram(Ctx& c, uint32_t ea, uint32_t v) { UC_MT_WRITE(ea, 1); g
 PPC_INLINE void wr32_stack(Ctx& c, uint32_t ea, uint32_t v) { UC_MT_WRITE(ea, 4); uc::rollback_note_range(ea,4); v = _byteswap_ulong(v); std::memcpy(hp(c, ea), &v, 4); }
 PPC_INLINE void wr16_stack(Ctx& c, uint32_t ea, uint32_t v) { UC_MT_WRITE(ea, 2); uc::rollback_note_range(ea,2); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, ea), &h, 2); }
 // The stores of a group (see the store groups in common/translator/emit.cpp) without their write barrier: ppc::note_stores marked the pages before the first of them.
-PPC_INLINE void wr32_nb(Ctx& c, uint32_t ea, uint32_t v) { if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 4, v); return; } UC_MT_WRITE(ea, 4); v = _byteswap_ulong(v); std::memcpy(hp(c, ea), &v, 4); }
-PPC_INLINE void wr16_nb(Ctx& c, uint32_t ea, uint32_t v) { if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 2, v & 0xFFFF); return; } UC_MT_WRITE(ea, 2); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, ea), &h, 2); }
-PPC_INLINE void wr8_nb(Ctx& c, uint32_t ea, uint32_t v) { if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 1, v & 0xFF); return; } UC_MT_WRITE(ea, 1); *hp(c, ea) = uint8_t(v); }
+PPC_INLINE void wr32_nb(Ctx& c, uint32_t ea, uint32_t v) { if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 4, v); return; } UC_MT_WRITE(ea, 4); v = _byteswap_ulong(v); std::memcpy(hp(c, ea), &v, 4); }
+PPC_INLINE void wr16_nb(Ctx& c, uint32_t ea, uint32_t v) { if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 2, v & 0xFFFF); return; } UC_MT_WRITE(ea, 2); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, ea), &h, 2); }
+PPC_INLINE void wr8_nb(Ctx& c, uint32_t ea, uint32_t v) { if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 1, v & 0xFF); return; } UC_MT_WRITE(ea, 1); *hp(c, ea) = uint8_t(v); }
 PPC_INLINE void wr32_ram_nb(Ctx& c, uint32_t ea, uint32_t v) { UC_MT_WRITE(ea, 4); v = _byteswap_ulong(v); std::memcpy(hp(c, ea), &v, 4); }
 PPC_INLINE void wr16_ram_nb(Ctx& c, uint32_t ea, uint32_t v) { UC_MT_WRITE(ea, 2); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, ea), &h, 2); }
 PPC_INLINE void wr8_ram_nb(Ctx& c, uint32_t ea, uint32_t v) { UC_MT_WRITE(ea, 1); *hp(c, ea) = uint8_t(v); }
 PPC_INLINE void wrf64_nb(Ctx& c, uint32_t ea, double v) {
     uint64_t b; std::memcpy(&b, &v, 8);
-    if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 4, uint32_t(b >> 32)); mmio_write(ea + 4, 4, uint32_t(b)); return; }
+    if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 4, uint32_t(b >> 32)); mmio_write(c, ea + 4, 4, uint32_t(b)); return; }
     UC_MT_WRITE(ea, 8); b = _byteswap_uint64(b); std::memcpy(hp(c, ea), &b, 8);
 }
 #ifdef UC_CHECK_STORE_GROUPS
@@ -148,7 +159,7 @@ PPC_INLINE double rdf64(Ctx& c, uint32_t ea) {
 PPC_INLINE void wrf32(Ctx& c, uint32_t ea, float v) { uint32_t b; std::memcpy(&b, &v, 4); wr32(c, ea, b); }
 PPC_INLINE void wrf64(Ctx& c, uint32_t ea, double v) {
     uint64_t b; std::memcpy(&b, &v, 8);
-    if (is_mmio(ea)) [[unlikely]] { mmio_write(ea, 4, uint32_t(b >> 32)); mmio_write(ea + 4, 4, uint32_t(b)); return; }
+    if (is_mmio(ea)) [[unlikely]] { mmio_write(c, ea, 4, uint32_t(b >> 32)); mmio_write(c, ea + 4, 4, uint32_t(b)); return; }
     UC_MT_WRITE(ea, 8);
     gx::note_write(ea); if ((ea & 0xFFFu) > 0xFF8u) [[unlikely]] gx::note_write(ea + 7); b = _byteswap_uint64(b); std::memcpy(hp(c, ea), &b, 8);
 }

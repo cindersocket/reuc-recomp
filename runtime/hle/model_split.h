@@ -168,7 +168,9 @@ bool model_scratch(Ctx& c, uint32_t function) {
 void model_rotation(Ctx& c, int pointer) {
     if (c.r[pointer] == uc::kModelRotation && model_split::mode && &c == &model_split::state.ctx) c.r[pointer] = uc::kModelScratch + 0x7000u;
 }
-bool model_poll_held() { return model_split::state.active; }   // ppc::poll_slow
+bool views_thread(const Ctx& c);   // runtime/hle/views_split.h
+// ppc::poll_slow. A group can also belong to the views, beside which the game's thread goes on and keeps its safe points.
+bool model_poll_held(Ctx& c) { return views_thread(c) || (model_split::state.active && (&c == model_split::state.game || &c == &model_split::state.ctx)); }
 bool vita_model_group(Ctx& c) {
     using namespace model_split;
     static const bool on = (mode = [] { const char* text = std::getenv("UC_MODEL_SPLIT"); wipe = std::getenv("UC_MODEL_WIPE") != nullptr; return text ? std::atoi(text) : kDefault; }()) != 0;

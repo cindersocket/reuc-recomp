@@ -27,9 +27,14 @@ std::shared_ptr<const OsAlarmSnapshot> os_alarm_checkpoint() { return std::make_
 void os_alarm_restore(const OsAlarmSnapshot& saved) { g_alarms=saved.alarms; }
 }
 
-void hle_OSDisableInterrupts(ppc::Ctx& c) { c.r[3] = os_sched().set_interrupts(false) ? 1 : 0; }
+#ifdef UC_GX_STREAM   // the views on a second core (runtime/hle/views_split.h) have no interrupts to hold back: handlers run on the game's thread
+bool views_thread(const ppc::Ctx& c);
+#else
+static constexpr bool views_thread(const ppc::Ctx&) { return false; }
+#endif
+void hle_OSDisableInterrupts(ppc::Ctx& c) { if (views_thread(c)) { c.r[3] = 1; return; } c.r[3] = os_sched().set_interrupts(false) ? 1 : 0; }
 void hle_OSEnableInterrupts(ppc::Ctx& c) { PendingHle pending(os_sched(),c); c.r[3]=os_sched().interrupts_enabled(); os_sched().set_interrupts(true); }
-void hle_OSRestoreInterrupts(ppc::Ctx& c) { PendingHle pending(os_sched(),c); const bool enabled=c.r[3]!=0; c.r[3]=os_sched().interrupts_enabled(); os_sched().set_interrupts(enabled); }
+void hle_OSRestoreInterrupts(ppc::Ctx& c) { if (views_thread(c)) { c.r[3] = 1; return; } PendingHle pending(os_sched(),c); const bool enabled=c.r[3]!=0; c.r[3]=os_sched().interrupts_enabled(); os_sched().set_interrupts(enabled); }
 
 void hle_OSGetTime(ppc::Ctx& c) {
     uint64_t t = now_ticks();

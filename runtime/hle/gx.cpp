@@ -1385,7 +1385,13 @@ void hle_GXSetArray(ppc::Ctx& c) {
     }
     state.arrays[attr - 9] = {c.r[4], uint8_t(c.r[5])}; dirty_state();
 }
+#ifdef UC_GX_STREAM
+bool views_draw_done(ppc::Ctx& c);   // runtime/hle/views_split.h
+#endif
 void hle_GXSetDrawDone(ppc::Ctx& c) {
+#ifdef UC_GX_STREAM
+    if (views_draw_done(c)) return;
+#endif
     uc::gx_audit_enter(0x802848AC,c);
     uc::PendingHle pending(*scheduler,c);
     request_finish(c);

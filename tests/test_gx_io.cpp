@@ -27,6 +27,9 @@ void expect(std::initializer_list<Write> want) {
 namespace ppc {
 uint32_t mmio_read(uint32_t ea, int size) { return bus.read(ea, size); }
 void mmio_write(uint32_t ea, int size, uint32_t value) { bus.write(ea, size, value); }
+#ifdef UC_GX_STREAM
+void mmio_write(Ctx&, uint32_t ea, int size, uint32_t value) { mmio_write(ea, size, value); }
+#endif
 }
 
 int main() {

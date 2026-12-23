@@ -410,6 +410,28 @@ Checked on the Mac: the full recording with two cores, more than ten runs, 0 of 
 
 **First step of that split** (a trial, not in the tree): views and effects run on a guest stack of their own at 93EF0000, still one after the other. All 2,924 frames of the recording are equal. 74 words outside the stacks differ at retrace 1320. 67 of them also change when the unused part of the normal stack is filled with junk (frames equal too): the game copies stack memory it never set. The other seven, 806A119C to 806A11EC, hold stack addresses and are not explained yet. On the console the separate stack costs next to nothing: 89.28 / 89.68 ms a frame.
 
+**Views beside the logic** (`runtime/hle/views_split.h`; `UC_VIEWS_SPLIT`: 0 off, 1 the same steps on one thread, 2 two threads, which is the default on the console and nowhere else). The views 8003A46C of the last frame run on a second core while the logic 8003D1AC computes the next one. No frame is added between trigger and picture.
+
+Console, 500 MHz, one binary, three alternated rounds of the fight, whole frame: off 78.24 / 78.18 / 78.16 ms, on **70.11 / 70.43 / 70.52**. The worker needs 10 to 11 ms for the views; the logic asks for the result after 12 to 14 ms on average, and still waits 1.5 to 2 ms, mostly in frames that change particles early. A first version without the late move of the arcs saved 5.5 ms on core 2 and 4.6 ms on core 1.
+
+Full recording on the Mac, 2,924 frames: two threads and one thread give the same commands in all frames. Against the original order 2,869 are equal; the other 55 (from 2869 on) also differ when the original order only holds its interrupts for the same stretch, so sounds end at slightly other moments. No system call is made on the worker (`UC_MODEL_AUDIT`).
+
+What the two share, and what is done about it:
+- Commands: every context has its own stream (`Ctx::gx`). The worker hands its commands to the reader in pieces as it goes; one late piece let the game change memory before the reader had it, and one draw was lost. The second word of a pair store to the command port goes to address + 4; it took the slow path over the device bus, which every build with the stream paid for.
+- The sound update 8004A3CC at the end of the views allocates from the sound heap: the game's thread runs it before the start. Draw-done and the display lists that follow stay on the game's thread too.
+- The camera computes its matrices on demand (80B15AD4 marks them): this is done before the start.
+- Arcs of a hit: 8015FE34 moves them, the views draw them late and nothing in the logic reads the result before the next frame, so it runs as soon as the views are done. The views also drop folded segments (8015CDC0), and the hit test 8015F27C walks the same lists. Before the start all segments are tested with some room for the rounding; only if one may be dropped does the hit test wait. Without this, frame 2767 differed.
+- The time step 804D331C, the picture's size 806A54F4 and the camera's viewport are set again by the views in every frame. If that would change a value (slow motion, another picture), the views run before the logic in that frame.
+- The logic waits for the views before it changes particles, model groups, a scene, the scripted camera, fades, a factor of the time step (80158270), the graphics library's state (802855C8, 80043C90, 801E013C) or a movie's picture, or shows or hides an effect (800F2B00). The list is `views_wait_entry` in `game/entry_probe.h`.
+
+Checked with ThreadSanitizer over the full recording, models and views both on two threads. It found the time step, the library's state and the arcs, which equal pictures had not shown. What it still reports: values that are written again without a change (picture's size, 2D projection, viewport, time step, the flag of an effect; the check before the start and the waits above see to that), and bit 0 of a model's flags at +204, which 8038046C sets while 80386840 tests only the lowest eight bits.
+
+Live memory (the replay's `live` hash, 82 marks): with models and views both split, one and two threads are equal at all marks. Against the original order the marks cannot be compared, because at a mark other work has been done; there the frames are the evidence, and only for this recording. Slow motion, another picture size and the rest of the game have not been played with the split.
+
+`UC_VIEWS_TIME=1` prints the times of start, end and wait, and which function waited.
+
+**Tried and not taken:** native packing of a particle's four vertices (80357A6C to 80357B78), console, three rounds: 80.33 / 80.26 / 80.17 ms off, 80.17 / 80.04 / 80.29 on. A build without the translator's `--merge-small 40` is about 2 ms slower (two different programs, so approximate).
+
 **Usual targets of indirect calls** (`likely` in `project/vita.cfg`, 27 call sites): 91.64 / 91.85 / 91.76 ms a frame against 92.40 / 92.64 / 92.28 in a build without them. Two builds, so a part can be code layout.
 
 **Sound on another core** (`UC_AX_DEFER`, two rounds): 94.77 / 94.67 ms a frame inline, 92.49 / 91.81 deferred. The sound thread still holds the game's turn 8.4 ms: half of that waits in `AxMixer::join`, because a replay starts several sound frames without a pause between them (287 working samples of thread 4). So the mixer's speed counts there; `runtime/ax_adpcm.h` decodes whole blocks of ordinary compressed voices with the CPU's two-way multiply (equal on random voices and in the full recording; `UC_AX_BLOCK_OFF=1` turns it off): 89.06 / 89.43 ms a frame with it, 91.59 / 91.65 without, one binary. The array shortcut 80289B34 / 80289C2C: 92.49 / 91.81 with it, 92.42 / 92.59 without, no clear gain.
