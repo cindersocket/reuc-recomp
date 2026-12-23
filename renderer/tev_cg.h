@@ -18,6 +18,7 @@ struct TevCgKey {
     uint32_t alpha=0x3F0000;   // DrawUniform::pixel[0]; the reference values are not part of the program
     uint32_t fog=0;            // DrawUniform::fog[3]; only the kind of curve is
     uint32_t projected=0;      // coordinates that come with a third value to divide by (VertexCg::projected)
+    bool fixed_alpha=false;    // writes the uniform fixed_alpha instead of its own alpha, after the alpha test (GX destination alpha)
 };
 struct TevCg {
     std::string source;        // empty: the material needs something that is not supported (indirect texturing)

@@ -8,7 +8,7 @@ typedef int int3 __attribute__((ext_vector_type(3)));
 namespace {
 struct sampler2D { const std::array<tev_check::Pixel,8>* texel; };
 float2 v_fog,alpha_reference;
-float4 v_color0,v_color1,reg[4],reg_low[4],konst[4]; float3 fog_color; float fog_offset; bool dropped;
+float4 v_color0,v_color1,reg[4],reg_low[4],konst[4]; float3 fog_color; float fog_offset,fixed_alpha; bool dropped;
 sampler2D map0,map1,map2,map3,map4,map5,map6,map7;
 float4 make4(float v) { return {v,v,v,v}; } float4 make4(float3 v,float a) { return {v.x,v.y,v.z,a}; }
 float4 pixel(const tev_check::Pixel& p) { return {p[0],p[1],p[2],p[3]}; }
@@ -65,7 +65,7 @@ int main() {
         for(int n=0;n<200;++n) {
             tev_check::Inputs in; for(auto& m:in.texel) for(auto& t:m) for(auto& v:t) v=unit(); for(auto& c:in.color) for(auto& v:c) v=unit(); for(auto& k:in.konst) for(auto& v:k) v=unit();
             for(auto& r:in.registers) for(auto& v:r) v=n%2 ? (int(pick(2048))-1024)/255.f : unit();   // the registers are 11 bits wide
-            in.fog_depth=unit()*1.5f; in.fog_offset=pick(2)*.1f; for(auto& v:in.fog_color) v=unit();
+            in.fog_depth=unit()*1.5f; in.fog_offset=pick(2)*.1f; fixed_alpha=in.fixed_alpha=unit(); for(auto& v:in.fog_color) v=unit();
             sampler2D* maps[]={&map0,&map1,&map2,&map3,&map4,&map5,&map6,&map7}; for(int m=0;m<8;++m) maps[m]->texel=&in.texel[m];
             v_color0=pixel(in.color[0]); v_color1=pixel(in.color[1]); for(int r=0;r<4;++r) { auto low=in.registers[r]; for(auto& v:low) v=tev_check::byte(v)/255.f; reg[r]=pixel(in.registers[r]); reg_low[r]=pixel(low); konst[r]=pixel(in.konst[r]); }
             v_fog=float2{in.fog_depth*3,3}; fog_offset=in.fog_offset; fog_color=float3{in.fog_color[0],in.fog_color[1],in.fog_color[2]}; dropped=false;

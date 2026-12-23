@@ -24,7 +24,7 @@ public:
         const auto& last=m_.stage[m_.stages-1];
         body_+="    float4 result=float4(r"+number((last.color>>22)&3)+".rgb,r"+number((last.alpha>>22)&3)+".a);\n";
         alpha_test(); fog();
-        body_+="    return result;\n}\n";
+        body_+=key_.fixed_alpha ? "    return float4(result.rgb,fixed_alpha);\n}\n" : "    return result;\n}\n";
         result.maps=maps_; result.coords=coords_; result.color0=color_[0]; result.color1=color_[1]; result.fog=fog_;
         std::string head;
         if(compare_) head+="float3 q3(float3 v) { return fmod(floor(v*255.0+0.5)+1024.0,256.0); }\nfloat q1(float v) { return fmod(floor(v*255.0+0.5)+1024.0,256.0); }\n";
@@ -34,7 +34,7 @@ public:
         for(uint32_t i=0;i<2;++i) if(color_[i]) head+="float4 v_color"+number(i)+" : COLOR"+number(i)+", ";
         if(fog_) head+="float2 v_fog : TEXCOORD"+number(free)+", ";
         for(uint32_t i=0;i<8;++i) if(maps_>>i&1) head+="uniform sampler2D map"+number(i)+", ";
-        head+="uniform float4 reg[4], uniform float4 reg_low[4], uniform float4 konst[4], uniform float2 alpha_reference, uniform float fog_offset, uniform float3 fog_color) : COLOR {\n";
+        head+="uniform float4 reg[4], uniform float4 reg_low[4], uniform float4 konst[4], uniform float2 alpha_reference, uniform float fog_offset, uniform float3 fog_color"; head+=key_.fixed_alpha ? ", uniform float fixed_alpha) : COLOR {\n" : ") : COLOR {\n";
         head+="    float4 r0=reg[0], r1=reg[1], r2=reg[2], r3=reg[3];\n";
         result.source=head+body_; return result;
     }
@@ -213,7 +213,8 @@ VertexCg vertex_cg(const VertexCgKey& key) {
     if(body.find("attenuation(")!=std::string::npos) head="float attenuation(float3 a, float3 d, float3 cosine, float3 distance) { float k=dot(distance,d); return k>0.0 ? max(0.0,dot(cosine,a))/k : 0.0; }\n";
     if(normal) result.normal=true;
     in="float3 a_position, "; if(result.normal) in+="float3 a_normal, "; for(uint32_t i=0;i<8;++i) if(result.uv>>i&1) in+="float2 a_uv"+number(i)+", ";
-    if(result.color0) in+="float4 a_color0, "; if(result.color1) in+="float4 a_color1, "; if(key.indexed) in+="float a_row, ";
+    if(result.color0) in+="float4 a_color0, ";
+    if(result.color1) in+="float4 a_color1, "; if(key.indexed) in+="float a_row, ";
     head+="void main("+in+"uniform float4 projection[4], uniform float4 position_rows["+(key.indexed ? "64" : "3")+"], uniform float4 normal_rows["+(key.indexed ? "32" : "3")+"], uniform float4 material[2], uniform float4 ambient[2], "
         "uniform float4 light_color[8], uniform float4 light_cosine[8], uniform float4 light_distance[8], uniform float4 light_position[8], uniform float4 light_direction[8], uniform float4 texture_rows[24], uniform float4 post_rows[24], uniform float2 fog_rows[2], "
         +out+"float4 out v_position : POSITION) {\n    float4 a=float4(a_position,1.0);\n";

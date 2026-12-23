@@ -1,6 +1,6 @@
 # V2: what the Vita renderer has to draw
 
-Status 2026-12-23: measured on the Mac from the recorded fight; a benchmark is ready, the shader programs are generated, nothing draws with them yet, and nothing here was timed on the console. Goal: 30 frames a second with the original look, on the console's own GPU.
+Status 2026-12-23: measured on the Mac from the recorded fight; a benchmark is ready, a first renderer draws two recorded frames correctly in an emulator, it is not in the game yet, and nothing here was timed on the console. Goal: 30 frames a second with the original look, on the console's own GPU.
 
 ## A frame of the fight
 
@@ -57,7 +57,7 @@ Draws between the copies of one frame (presented frame 1600). The number of copi
 
 ## Fragment programs
 
-`renderer/tev_cg.cpp` writes the fragment program of a material as Cg source: straight code for its texture stages, alpha test and fog, folded for the material. The whole recording has 89 different materials. Nothing uses it yet.
+`renderer/tev_cg.cpp` writes the fragment program of a material as Cg source: straight code for its texture stages, alpha test and fog, folded for the material. The whole recording has 89 different materials.
 
 The hardware rounds after every stage; the programs calculate in floats and only round where a rounded value decides. Three choices keep them short: the start values of the registers come a second time already cut to 8 bits, so most programs need no wrapping; a value that cannot leave 0 to 1 gets no clamp; and fog needs one division a pixel, because both sides of it are linear and can come from the vertex program.
 
@@ -70,7 +70,7 @@ The hardware rounds after every stage; the programs calculate in floats and only
 
 The pixels that are off have a value exactly on the edge of a compare. About 0.5% of the random pixels and 2% of the recorded ones are not judged, because the exact result itself jumps when a stage is one step off.
 
-Not covered: indirect texturing (the generator returns nothing; the recording has it in some places outside the two that were counted) and writing a fixed destination alpha. `tools/tev_check` also draws the programs and compares pixels, but the emulator does not give drawn pixels back, so that part has never run.
+Not covered: indirect texturing (the generator returns nothing; the recording has it in some places outside the two that were counted). `tools/tev_check` also draws the programs and compares pixels, but the emulator does not give drawn pixels back, so that part has never run.
 
 ## Vertex programs
 
@@ -78,7 +78,31 @@ Not covered: indirect texturing (the generator returns nothing; the recording ha
 
 `test_tev_cg` compares 600 random setups with 200 vertices each against a second version of the rules in doubles: none is wrong; the largest color difference is 2.3 of 255. Nine errors put in on purpose were all found. 200 random pairs of vertex and fragment programs compile and link with the user's compiler module in the emulator.
 
-Limits of this evidence: both versions were written from `smoke.slang` by the same hand, so a rule read wrongly would be wrong in both; the division in the fragment program is only compiled, not calculated in a test; matrix indices for textures (none in the counted frames) and emboss are not supported. A picture of a real frame is the next check.
+Limits of this evidence: both versions were written from `smoke.slang` by the same hand, so a rule read wrongly would be wrong in both; the division in the fragment program is only compiled, not calculated in a test; matrix indices for textures (none in the counted frames) and emboss are not supported. The recorded frames below are a check that does not share this weakness.
+
+## First pictures
+
+`renderer/vita_gl.cpp` draws the game's frame packets with vitaGL and the programs above. `uc_replay --frames <file> <first> <end>` writes the packets of some frames to a file; `tools/frame_view` draws such a file, on the Vita and with the desktop's Vulkan renderer (target `frame_view`), also as a picture after every packet. Such a file holds the game's art and is never published. It has no call sites, so both renderers draw the game's own glow, which the desktop game leaves out.
+
+Two pairs of frames from the recorded fight, second frame, 640x360 lines shown at 960x544, emulator against desktop:
+
+| | Quiet frame | Busiest frame |
+|---|---|---|
+| Draws (both frames) | 1,466, none left out | 2,184, none left out |
+| Mean difference of 255 | 2.04 | 2.56 |
+| Pixels off by more than 16 | 0.46% | 0.60% |
+| Pixels off by more than 48 | 0.03% | 0.00% |
+
+Two runs of each give the same picture, byte for byte. What is left is mostly along fine texture detail and was not traced further.
+
+**These pictures need a scene for every draw** (`separate_draws`, a flush after each). With many draws in one scene the emulator loses some of them, or their textures, and different ones in every run. A wait after a draw without ending the scene did not help, nor did a uniform pool of 48 MB instead of 2, keeping the vertex buffers, another memory mode or no texture cache. Whether the emulator, vitaGL or this renderer is at fault is not known. It must be compared both ways on the console first: 900 scenes a frame are no option there.
+
+Rules found on the way:
+- vitaGL halves a viewport in whole numbers. An odd size is a pixel short: the glow chain copies 319x179 and lost half its light. Draws use one viewport for the whole buffer with their own put into the projection; copies round up.
+- vitaGL forgets the depth of a frame buffer between scenes unless `vglSetFramebufferStoreLoadMode` asks for it. Every picture copy ends a scene.
+- 1,610 of the 2,184 draws write a fixed alpha beside a blended color. All fit into one pass: the program writes the value, or, where the blending needs the draw's own alpha, the value was always 0 and the alpha factors are zero.
+
+Not drawn: indirect texturing, texture matrices by vertex, prompts. Slow on purpose: a new vertex buffer for every draw, uncompressed textures, programs found by their source.
 
 ## Benchmark, ready for the console
 

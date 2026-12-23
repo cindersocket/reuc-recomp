@@ -110,6 +110,10 @@ if(DEFINED UC_GENERATED_INCLUDE_DIR AND EXISTS ${UC_GENERATED_INCLUDE_DIR}/game_
     target_link_libraries(uc_replay PRIVATE uc_game uc_common uc_platform uc_gx)
     add_executable(packet_compare EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/packet_compare/main.cpp)   # compares two recordings of uc_replay --packets
     target_link_libraries(packet_compare PRIVATE uc_gx)
+    if(TARGET uc_vulkan)
+      add_executable(frame_view EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/tools/frame_view/desktop.cpp)   # draws a frame of uc_replay --frames with the desktop renderer
+      target_link_libraries(frame_view PRIVATE uc_vulkan uc_common uc_platform)
+    endif()
   endif()
   add_executable(uc_smoke smoke.cpp)
   target_link_libraries(uc_smoke PRIVATE uc_game uc_common test_support)

@@ -44,7 +44,7 @@ int main() {
         const GLuint vs=compile(GL_CG_VERTEX_SHADER_EXT,v),fs=vs ? compile(GL_CG_FRAGMENT_SHADER_EXT,f) : 0; if(!fs) return false; const GLuint p=glCreateProgram(); glAttachShader(p,vs); glAttachShader(p,fs);
         const char* names[]={"position","uv","color0","color1","depth"}; for(int i=0;i<5;++i) glBindAttribLocation(p,i,names[i]); glLinkProgram(p); glUseProgram(p);
         if(in) { const auto rows=[&](const char* n,const std::array<tev_check::Pixel,4>& r) { const GLint l=glGetUniformLocation(p,n); if(l>=0) glUniform4fv(l,4,r[0].data()); }; rows("reg",in->registers); auto low=in->registers; for(auto& r:low) for(auto& x:r) x=tev_check::byte(x)/255.f; rows("reg_low",low); rows("konst",in->konst);
-            GLint l=glGetUniformLocation(p,"alpha_reference"); if(l>=0) glUniform2f(l,float(key->alpha&255),float(key->alpha>>8&255)); l=glGetUniformLocation(p,"fog_offset"); if(l>=0) glUniform1f(l,in->fog_offset); l=glGetUniformLocation(p,"fog_color"); if(l>=0) glUniform3f(l,in->fog_color[0],in->fog_color[1],in->fog_color[2]);
+            GLint l=glGetUniformLocation(p,"alpha_reference"); if(l>=0) glUniform2f(l,float(key->alpha&255),float(key->alpha>>8&255)); l=glGetUniformLocation(p,"fixed_alpha"); if(l>=0) glUniform1f(l,in->fixed_alpha); l=glGetUniformLocation(p,"fog_offset"); if(l>=0) glUniform1f(l,in->fog_offset); l=glGetUniformLocation(p,"fog_color"); if(l>=0) glUniform3f(l,in->fog_color[0],in->fog_color[1],in->fog_color[2]);
             for(int i=0;i<8;++i) { l=glGetUniformLocation(p,("map"+std::to_string(i)).c_str()); if(l>=0) glUniform1i(l,i); } }
         glViewport(0,0,N,N); glClearColor(77/255.f,133/255.f,201/255.f,9/255.f); glClear(GL_COLOR_BUFFER_BIT); const int sizes[]={2,2,4,4,2}; size_t at=0; for(int i=0;i<5;++i) { glEnableVertexAttribArray(i); glVertexAttribPointer(i,sizes[i],GL_FLOAT,GL_FALSE,sizeof(Corner),reinterpret_cast<const uint8_t*>(corners)+at); at+=sizes[i]*4; }
         glDrawArrays(GL_TRIANGLE_STRIP,0,4); glFinish(); read.assign(N*N*4,0); glReadPixels(0,0,N,N,GL_RGBA,GL_UNSIGNED_BYTE,read.data()); glDeleteProgram(p); glDeleteShader(vs); glDeleteShader(fs); return true;
@@ -71,7 +71,7 @@ int main() {
         const auto& key=keys[k]; const auto cg=uc::tev_cg(key); tev_check::Inputs in; const bool outside=k%2;
         for(auto& r:in.registers) for(auto& x:r) x=outside ? (int(pick(2048))-1024)/255.f : unit();
         for(auto& r:in.konst) for(auto& x:r) x=unit();
-        in.fog_offset=pick(2)*.1f; for(auto& x:in.fog_color) x=unit();
+        in.fog_offset=pick(2)*.1f; in.fixed_alpha=unit(); for(auto& x:in.fog_color) x=unit();
         float base[10],dx[10],dy[10]; for(int i=0;i<10;++i) { base[i]=unit()*.4f; dx[i]=unit()*.3f; dy[i]=unit()*.3f; } const float den=1+unit(); for(int i=0;i<4;++i) { const auto at=[&](int l) { return base[l]+dx[l]*(i&1)+dy[l]*(i>>1); }; for(int l=0;l<4;++l) { corners[i].color0[l]=at(l); corners[i].color1[l]=at(4+l); } corners[i].depth[0]=at(8)*1.4f*den; corners[i].depth[1]=den; }
         if(cg.source.empty() || !draw(vertex(cg.coords,cg.color0,cg.color1,cg.fog),cg.source,&in,&key,corners,read)) { say("material %d did not compile\n%s\n",int(k),cg.source.c_str()); ++failed; continue; }
         int worst=0,bad=0,close=0; for(int i=0;i<N*N;++i) {

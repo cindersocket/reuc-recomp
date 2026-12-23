@@ -7,7 +7,7 @@
 // GX's rules for one pixel in whole numbers, as in renderer/shaders/tev.slang and smoke.slang (no indirect texturing).
 namespace tev_check {
 using Pixel=std::array<float,4>;
-struct Inputs { std::array<std::array<Pixel,8>,8> texel; std::array<Pixel,2> color; std::array<Pixel,4> registers,konst; float fog_depth=0,fog_offset=0; std::array<float,3> fog_color{}; };
+struct Inputs { std::array<std::array<Pixel,8>,8> texel; std::array<Pixel,2> color; std::array<Pixel,4> registers,konst; float fog_depth=0,fog_offset=0,fixed_alpha=0; std::array<float,3> fog_color{}; };
 inline int byte(float v) { return int(std::floor(v*255.f+.5f))&255; }
 inline float combine(float af,float bf,float cf,float df,uint32_t env,int step=0) {
     const int a=byte(af),b=byte(bf); int c=byte(cf); const int d=std::clamp(int(std::floor(df*255.f+.5f)),-1024,1023); c+=c>>7;
@@ -43,6 +43,7 @@ inline std::optional<Pixel> evaluate(const uc::TevCgKey& key,const Inputs& in,in
     for(auto& v:result) v=std::clamp(v,0.f,1.f);
     if(const uint32_t curve=key.fog>>21&7) { float f=std::clamp(in.fog_depth-in.fog_offset,0.f,1.f); if(curve==4) f=1-std::exp2(-8*f); else if(curve==5) f=1-std::exp2(-8*f*f); else if(curve==6) f=std::exp2(-8*(1-f)); else if(curve==7) f=std::exp2(-8*(1-f)*(1-f));
         const int amount=int(std::floor(f*256+.5f)); for(int l=0;l<3;++l) result[l]=float((byte(result[l])*(256-amount)+int(in.fog_color[l]*255+.5f)*amount)>>8)/255.f; }
+    if(key.fixed_alpha) result[3]=in.fixed_alpha;
     return result;
 }
 // A material that the game could set up: everything but indirect texturing
@@ -56,7 +57,7 @@ inline uc::TevCgKey random_material(std::mt19937& rng) {
         t.color=pick(65536); t.color|=env(); t.alpha=pick(65536); t.alpha|=env(); t.order=pick(64); if(pick(5)) t.order|=64; t.order|=(pick(4) ? pick(2) : 7)<<7; t.konst=konst(12); t.konst|=konst(16)<<5;
     }
     if(pick(3)==0) k.alpha=pick(1u<<24);
-    constexpr uint32_t curves[]={2,4,5,6,7}; if(pick(2)) k.fog=curves[pick(5)]<<21;
+    constexpr uint32_t curves[]={2,4,5,6,7}; if(pick(2)) k.fog=curves[pick(5)]<<21; k.fixed_alpha=pick(4)==0;
     return k;
 }
 struct Judged { bool judged=false; int difference=0; };
