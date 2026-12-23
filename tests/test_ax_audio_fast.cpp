@@ -27,9 +27,23 @@ template <class Mix> Outcome run(Fix& f, const std::vector<uint8_t>& start, cons
 
 int main() {
     Fix f;
+    // Starting 208 bytes before the voice looks disjoint with a 400-nibble
+    // bound. At 4x, skipping ADPCM headers reaches the voice itself.
+    {
+        std::memset(f.c.mem + 0, 0, kImage);
+        ppc::wr16(f.c, kPb + 0x10, 1);
+        ppc::wr32(f.c, kPb + 0x7A, (kBlock - 208) * 2);
+        ppc::wr32(f.c, kPb + 0x76, kBlock * 2 + 128);
+        ppc::wr32(f.c, kPb + 0xA6, 4 * 65536);
+        std::array<uint8_t,320> copy;
+        std::memcpy(copy.data(), f.c.mem + kPb, copy.size());
+        std::array<int32_t,192> mix{};
+        CHECK(!uc::mix_ax_voice_copy(f.c, kPb, copy.data(), mix));
+        CHECK(!std::memcmp(copy.data(), f.c.mem + kPb, copy.size()));
+    }
     std::mt19937 random(12345);
     auto pick = [&](std::initializer_list<uint32_t> values) { return *(values.begin() + random() % values.size()); };
-    size_t compared = 0, thrown = 0, ended = 0, looped = 0;
+    size_t compared = 0, thrown = 0, ended = 0, looped = 0, copies = 0, plain = 0, plain_copies = 0;
     for (int round = 0; round < 6000; ++round) {
         std::vector<uint8_t> image(kImage);
         for (auto& b : image) b = uint8_t(random());
@@ -69,6 +83,16 @@ int main() {
         w16(0xB4, random() % 6 == 0 ? random() : (random() % 8) * 16 + random() % 16); w16(0xB6, random()); w16(0xB8, random());
         if (random() % 5 == 0) for (uint32_t i = 0; i < 64; ++i) image[kData + i] = random() % 3 ? 0x11 : 0;   // data that makes ADPCM headers valid
 
+        if (round % 3 == 0) {   // an ordinary compressed voice in the middle of its data: valid headers, a steady volume, far from the end
+            for (uint32_t i = 0; i < 0x1000; i += 8) image[kData + i] = uint8_t((random() % 8) << 4 | random() % 13);
+            w16(0x10, 1); w32(0x72, kData * 2 + 2);
+            w16(0x70, 0); w16(0xA0, (random() % 8) * 16 + random() % 13);
+            w32(0x7A, (kData + random() % 0x400) * 2 + random() % 2); w32(0x76, (kData + 0xE00) * 2);
+            w32(0xA6, pick({0x10000, 0x10000, 0x8000, 0x20000, uint32_t(1 + random() % 0x20000)}));
+            w16(0x6A, random() % 0x8001); w16(0x6C, 0); w32(0x0C, random() % 4);
+            if (random() % 2) { w16(0x14, 32768); w16(0x18, 32768); }
+            ++plain;
+        }
         std::array<int32_t,192> mix0{};
         for (auto& m : mix0) m = int32_t(random() % 4001) - 2000;
         const auto expected = run(f, image, mix0, uc::mix_ax_voice_reference);
@@ -76,6 +100,19 @@ int main() {
         CHECK(actual.error == expected.error);
         CHECK(actual.mix == expected.mix);
         CHECK(actual.image == expected.image);
+        // The mixing thread's way: the voice in a copy, the guest's memory untouched. A voice it does not take is left alone.
+        std::array<uint8_t,320> copy;
+        bool taken = false;
+        const auto copied = run(f, image, mix0, [&](ppc::Ctx& c, uint32_t pb, std::span<int32_t,192> mix) {
+            std::memcpy(copy.data(), c.mem + pb, 320);
+            if (ppc::rd16(c, pb + 0x10) == 1) taken = uc::mix_ax_voice_copy(c, pb, copy.data(), mix);
+        });
+        CHECK(copied.image == image);
+        if (taken) {
+            ++copies; plain_copies += round % 3 == 0;
+            CHECK(copied.mix == expected.mix && expected.error.empty());
+            CHECK(!std::memcmp(copy.data(), expected.image.data() + kBlock, 320));
+        } else if (copied.error.empty()) CHECK(copied.mix == mix0 && !std::memcmp(copy.data(), image.data() + kBlock, 320));
         ++compared;
         thrown += !expected.error.empty();
         ended += expected.image[kBlock + 0x11] == 0 && image[kBlock + 0x11] == 1;
@@ -86,4 +123,6 @@ int main() {
     CHECK(thrown > 100 && thrown < 4000);
     CHECK(ended > 100);
     CHECK(looped > 500);
+    CHECK(copies > 1000);
+    CHECK(plain == 2000 && plain_copies > 1800);
 }

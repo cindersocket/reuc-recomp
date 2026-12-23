@@ -119,3 +119,33 @@ add_library(uc_instance_lock_only STATIC ${CMAKE_SOURCE_DIR}/launcher/deck/insta
 target_include_directories(uc_instance_lock_only PUBLIC ${CMAKE_SOURCE_DIR}/launcher)
 uc_linux_test(test_instance_lock_posix uc_instance_lock_only)
 target_include_directories(test_instance_lock_posix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_SOURCE_DIR}/launcher)   # check.h
+
+if(APPLE AND TARGET translator)   # the platform that has the translator; ctest runs these
+  foreach(t test_dol test_dol_scan test_isa test_analyzer test_isa_roundtrip test_emit test_format)
+    uc_linux_test(${t} uc_common)
+    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    add_test(NAME ${t} COMMAND ${t})
+  endforeach()
+  add_test(NAME test_ax_audio_fast COMMAND test_ax_audio_fast)
+  # Random programs translated by the normal emitter and by the Vita one with its options (tools/vitacheck_gen), run on the same registers and memory.
+  # Another seed makes other programs: cmake -DUC_VITACHECK_SEED=2.
+  set(UC_VITACHECK_SEED 1 CACHE STRING "seed of the random programs of test_ppc_vita")
+  add_subdirectory(${CMAKE_SOURCE_DIR}/tools/vitacheck_gen ${CMAKE_BINARY_DIR}/tools/vitacheck_gen)
+  set(uc_vitacheck_dir ${CMAKE_CURRENT_BINARY_DIR}/vitacheck)
+  file(MAKE_DIRECTORY ${uc_vitacheck_dir})
+  set(uc_vitacheck_files ${uc_vitacheck_dir}/programs.cpp)
+  foreach(i RANGE 0 39)
+    string(LENGTH "${i}" digits)
+    if(digits EQUAL 1)
+      set(i "0${i}")
+    endif()
+    list(APPEND uc_vitacheck_files ${uc_vitacheck_dir}/programs.part${i}.cpp)
+  endforeach()
+  add_custom_command(OUTPUT ${uc_vitacheck_files} COMMAND vitacheck_gen ${uc_vitacheck_dir}/programs.cpp ${UC_VITACHECK_SEED} "none" 40 > ${uc_vitacheck_dir}/shapes.txt DEPENDS vitacheck_gen VERBATIM)
+  # its own copy of the runtime files: the whole program must be compiled for translated code of the Vita mode
+  add_executable(test_ppc_vita ../test_ppc_vita.cpp ../mmio_stub.cpp ${uc_vitacheck_files} ${R}/dispatch.cpp ${R}/trace.cpp ${R}/clock.cpp ${R}/guest_mem_posix.cpp ${R}/fatal_posix.cpp ${R}/crash_report_posix.cpp)
+  target_compile_definitions(test_ppc_vita PRIVATE UC_VITA_CODE=1)
+  target_compile_options(test_ppc_vita PRIVATE "-iquote${R}" -O1 -w -UUC_COMPACT_MEMORY -UUC_VITA_MEMORY -UUC_VITA_AUDIT)   # plain guest memory in every configuration
+  target_include_directories(test_ppc_vita PRIVATE ${CMAKE_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/..)
+  add_test(NAME test_ppc_vita COMMAND test_ppc_vita)
+endif()

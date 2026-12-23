@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <type_traits>
+#include <vector>
 #include "compat.h"   // _mm_prefetch (xmmintrin.h on x86, the ARM prefetch on Apple Silicon)
 namespace {
 uc::Sched* scheduler;
@@ -107,19 +108,41 @@ void mix_ax_voice_reference(ppc::Ctx& c,uint32_t pb,std::span<int32_t,192> mix) 
     ppc::wr16(c,pb+0x6A,uint16_t(envelope)); ppc::wr16(c,pb+0x14,uint16_t(left)); ppc::wr16(c,pb+0x18,uint16_t(right));
 }
 namespace {
+// Where a voice's 320 bytes are: in the guest's memory, or in the mixing thread's own copy.
+struct GuestVoice {
+    ppc::Ctx& c; uint32_t pb;
+    uint32_t rd16(uint32_t at) const { return ppc::rd16(c,pb+at); }
+    uint32_t rd32(uint32_t at) const { return ppc::rd32(c,pb+at); }
+    void wr16(uint32_t at,uint32_t v) const { ppc::wr16(c,pb+at,v); }
+    void wr32(uint32_t at,uint32_t v) const { ppc::wr32(c,pb+at,v); }
+    const uint8_t* bytes() const { return c.mem+pb; }
+};
+struct CopiedVoice {
+    uint8_t* data;
+    uint32_t rd16(uint32_t at) const { uint16_t v; std::memcpy(&v,data+at,2); return _byteswap_ushort(v); }
+    uint32_t rd32(uint32_t at) const { uint32_t v; std::memcpy(&v,data+at,4); return _byteswap_ulong(v); }
+    void wr16(uint32_t at,uint32_t v) const { const uint16_t w=_byteswap_ushort(uint16_t(v)); std::memcpy(data+at,&w,2); }
+    void wr32(uint32_t at,uint32_t v) const { v=_byteswap_ulong(v); std::memcpy(data+at,&v,4); }
+    const uint8_t* bytes() const { return data; }
+};
 uint16_t be16(const uint8_t* p) { uint16_t v; std::memcpy(&v,p,2); return _byteswap_ushort(v); }
+#ifdef UC_VITA_CODE
+#include "ax_adpcm.h"
+#endif
 // The same arithmetic as mix_ax_voice_reference with the voice's state (position, predictor, history, running) in locals and one store of each at the end, instead of a
 // load/store and a bounds check of the guest memory per sample. It takes a voice only when nothing it touches can differ from the reference: every sample byte it can
 // read in this call (positions from the current one and from the loop start, at most 4 per output sample) lies in valid RAM of one address alias, outside the voice block
 // and outside MMIO, and no position overflows. Anything else (and the order of the exceptions) is left to the reference. Returns false without touching anything then.
-bool mix_ax_voice_fast(ppc::Ctx& c,uint32_t pb,std::span<int32_t,192> mix) {
-    const uint16_t format=uint16_t(ppc::rd16(c,pb+0x70));
+template <class Block> bool mix_ax_voice_fast(ppc::Ctx& c,uint32_t pb,const Block& voice,std::span<int32_t,192> mix) {
+    const uint16_t format=uint16_t(voice.rd16(0x70));
     if (format!=0 && format!=10 && format!=25) return false;
-    const uint32_t ratio=ppc::rd32(c,pb+0xA6);
+    const uint32_t ratio=voice.rd32(0xA6);
     if (ratio>4*65536) return false;
-    const bool loops=ppc::rd16(c,pb+0x6E)!=0;
-    const uint32_t first=ppc::rd32(c,pb+0x7A),loop_start=ppc::rd32(c,pb+0x72),end=ppc::rd32(c,pb+0x76);
-    constexpr uint32_t kSteps=96*4+16;   // next_sample calls of one frame at 4x, and the ADPCM header skip
+    const bool loops=voice.rd16(0x6E)!=0;
+    const uint32_t first=voice.rd32(0x7A),loop_start=voice.rd32(0x72),end=voice.rd32(0x76);
+    // At 4x, 384 ADPCM samples can cross 28 headers, each two nibbles wide.
+    constexpr uint32_t samples=96*4;
+    const uint32_t kSteps=samples+(format==0 ? 2*((samples+13)/14) : 16);
     const uint32_t low=loops ? std::min(first,loop_start) : first,high=std::max(first,loops ? loop_start : first);
     if (high>0x7FFFFFFFu-kSteps) return false;
     uint32_t low_byte,high_byte;
@@ -130,25 +153,29 @@ bool mix_ax_voice_fast(ppc::Ctx& c,uint32_t pb,std::span<int32_t,192> mix) {
     try { ram(c).read(low_byte,size_t(high_byte-low_byte)+1); } catch (...) { return false; }
     const uint32_t sample_low=low_byte&0x3FFFFFFFu,sample_high=high_byte&0x3FFFFFFFu,block=pb&0x3FFFFFFFu;
     if (sample_high>=block && sample_low<block+320) return false;
-    const uint32_t control=ppc::rd32(c,pb+0x0C);
-    uint32_t phase=ppc::rd16(c,pb+0xAA);
-    int32_t sample=int16_t(ppc::rd16(c,pb+0xB2));
-    int32_t envelope=ppc::rd16(c,pb+0x6A);
-    int32_t left=ppc::rd16(c,pb+0x14),right=ppc::rd16(c,pb+0x18);
-    const int32_t envelope_step=int16_t(ppc::rd16(c,pb+0x6C)),left_step=int16_t(ppc::rd16(c,pb+0x16)),right_step=int16_t(ppc::rd16(c,pb+0x1A));
+    const uint32_t control=voice.rd32(0x0C);
+#ifdef UC_VITA_CODE
+    static const bool block_off=std::getenv("UC_AX_BLOCK_OFF")!=nullptr;
+    if (!block_off && !format && ax_adpcm_block(voice,mix,ppc::hp(c,(first&~15u)/2),first,end,ratio,control)) return true;
+#endif
+    uint32_t phase=voice.rd16(0xAA);
+    int32_t sample=int16_t(voice.rd16(0xB2));
+    int32_t envelope=voice.rd16(0x6A);
+    int32_t left=voice.rd16(0x14),right=voice.rd16(0x18);
+    const int32_t envelope_step=int16_t(voice.rd16(0x6C)),left_step=int16_t(voice.rd16(0x16)),right_step=int16_t(voice.rd16(0x1A));
     const uc::GuestBase memory=c.mem;
-    const uint8_t* const coefficients=memory+pb+0x7E;
-    const bool stream=ppc::rd16(c,pb+0x12)==1;
-    const uint16_t loop_predictor=uint16_t(ppc::rd16(c,pb+0xB4)),loop_first=uint16_t(ppc::rd16(c,pb+0xB6)),loop_second=uint16_t(ppc::rd16(c,pb+0xB8));
+    const uint8_t* const coefficients=voice.bytes()+0x7E;
+    const bool stream=voice.rd16(0x12)==1;
+    const uint16_t loop_predictor=uint16_t(voice.rd16(0xB4)),loop_first=uint16_t(voice.rd16(0xB6)),loop_second=uint16_t(voice.rd16(0xB8));
     uint32_t position=first;
-    uint32_t predictor=ppc::rd16(c,pb+0xA0);
-    uint16_t history1=uint16_t(ppc::rd16(c,pb+0xA2)),history2=uint16_t(ppc::rd16(c,pb+0xA4));
+    uint32_t predictor=voice.rd16(0xA0);
+    uint16_t history1=uint16_t(voice.rd16(0xA2)),history2=uint16_t(voice.rd16(0xA4));
     bool running=true,wrote_position=false,wrote_predictor=false,wrote_history=false,wrote_running=false;
     const auto store=[&] {   // what the reference has written to the block by now
-        if (wrote_position) ppc::wr32(c,pb+0x7A,position);
-        if (wrote_predictor) ppc::wr16(c,pb+0xA0,predictor);
-        if (wrote_history) { ppc::wr16(c,pb+0xA4,history2); ppc::wr16(c,pb+0xA2,history1); }
-        if (wrote_running) ppc::wr16(c,pb+0x10,0);
+        if (wrote_position) voice.wr32(0x7A,position);
+        if (wrote_predictor) voice.wr16(0xA0,predictor);
+        if (wrote_history) { voice.wr16(0xA4,history2); voice.wr16(0xA2,history1); }
+        if (wrote_running) voice.wr16(0x10,0);
     };
     const auto next=[&](auto kind) -> int32_t {   // next_sample; kind is the format as a constant, so each format gets a loop of its own
         constexpr int format=decltype(kind)::value;
@@ -209,16 +236,17 @@ bool mix_ax_voice_fast(ppc::Ctx& c,uint32_t pb,std::span<int32_t,192> mix) {
     else if (format==25) by_control(std::integral_constant<int,25>{});
     else by_control(std::integral_constant<int,0>{});
     store();
-    ppc::wr16(c,pb+0xAA,uint16_t(phase)); ppc::wr16(c,pb+0xB2,uint16_t(sample));
-    ppc::wr16(c,pb+0x6A,uint16_t(envelope)); ppc::wr16(c,pb+0x14,uint16_t(left)); ppc::wr16(c,pb+0x18,uint16_t(right));
+    voice.wr16(0xAA,uint16_t(phase)); voice.wr16(0xB2,uint16_t(sample));
+    voice.wr16(0x6A,uint16_t(envelope)); voice.wr16(0x14,uint16_t(left)); voice.wr16(0x18,uint16_t(right));
     return true;
 }
 }
 void mix_ax_voice(ppc::Ctx& c,uint32_t pb,std::span<int32_t,192> mix) {
     ram(c).read(pb,320);
     if (ppc::rd16(c,pb+0x10)!=1) return;
-    if (!mix_ax_voice_fast(c,pb,mix)) mix_ax_voice_reference(c,pb,mix);
+    if (!mix_ax_voice_fast(c,pb,GuestVoice{c,pb},mix)) mix_ax_voice_reference(c,pb,mix);
 }
+bool mix_ax_voice_copy(ppc::Ctx& c,uint32_t pb,uint8_t* block,std::span<int32_t,192> mix) { return mix_ax_voice_fast(c,pb,CopiedVoice{block},mix); }
 void ax_stop_mixer();   // joins the mixing thread (defined with it, below)
 void audio_hle_init(Sched& s,AudioSink sink,bool profile) {
     ax_stop_mixer();
@@ -246,6 +274,13 @@ void hle_AIStartDMA(ppc::Ctx&) {
     if (scheduler && !started) { started=true; arm(uc::now_ticks()+uc::ms_to_ticks(3)); }
 }
 namespace {
+void deliver(const std::array<int32_t,192>& mix) {
+    std::array<int16_t,192> pcm{};
+    uint64_t active=0;
+    for (size_t i=0;i<pcm.size();++i) { pcm[i]=int16_t(std::clamp(mix[i],-32768,32767)); active+=pcm[i]!=0; }
+    ++frames; nonzero+=active;
+    if (output && !replaying) output(pcm);
+}
 // The mixing half of a frame: every running voice into one 96-sample block, then the block to the device.
 void mix_frame(ppc::Ctx& c,uint32_t base,uint32_t count) {
     std::array<int32_t,192> mix{};
@@ -292,59 +327,88 @@ void mix_frame(ppc::Ctx& c,uint32_t base,uint32_t count) {
             }
         }
     }
-    std::array<int16_t,192> pcm{};
-    uint64_t active=0;
-    for (size_t i=0;i<pcm.size();++i) { pcm[i]=int16_t(std::clamp(mix[i],-32768,32767)); active+=pcm[i]!=0; }
-    ++frames; nonzero+=active;
-    if (output && !replaying) output(pcm);
+    deliver(mix);
 }
 // The mixing of a frame on a thread of its own, started at the end of the frame and joined at the start of the next one (3 ms later), so the guest thread goes on while the
-// voices are mixed. The hardware does the same: the DSP mixes the parameter blocks after the callback has synced them. The guest touches the blocks only inside the callback
-// (joined first) and through the game's voice calls, which the DSP would see in the middle of a frame just the same. Not used when the run must be reproducible
-// (deterministic clock, rollback, replay) or when a profile/audit wants the mixing inline. A voice error is rethrown by the next frame's join.
+// voices are mixed. The hardware does the same: the DSP mixes the parameter blocks after the callback has synced them. The thread works on a copy of the running voices and
+// never writes to the guest's memory; join() puts back what the mixing changed, on the guest's thread, so the guest sees every change at a fixed point of the program. What
+// the guest has written to a block meanwhile stays, as if the mixing had been done at once. A voice the fast mixer does not take is mixed in join() by the reference.
+// Not used with rollback or a replay, or when a profile/audit wants the mixing inline; in a deterministic run only when asked for (UC_AX_DEFER=1), because the guest can
+// see the end of a voice up to 3 ms later than with the mixing inline. A voice error is thrown by the next join.
 class AxMixer {
 public:
     AxMixer() : thread_([this] { run(); }) {}
     ~AxMixer() { { std::lock_guard lock(mutex_); stop_=true; } wake_.notify_all(); thread_.join(); }
-    void submit(uc::GuestBase memory,uint32_t base,uint32_t count) {
-        { std::lock_guard lock(mutex_); memory_=memory; base_=base; count_=count; busy_=true; }
-        wake_.notify_one();
+    void submit(ppc::Ctx& c,uint32_t base,uint32_t count) {   // joined before
+        voices_.clear();
+        for (uint32_t i=0;i<count;++i) {
+            const uint32_t pb=base+i*320;
+            if (ppc::rd16(c,pb+0x10)!=1) continue;
+            auto& voice=voices_.emplace_back(); voice.pb=pb;
+            std::memcpy(voice.before.data(),c.mem+pb,320); voice.after=voice.before;
+        }
+        { std::lock_guard lock(mutex_); memory_=c.mem; busy_=true; }
+        pending_=true; wake_.notify_one();
     }
-    void join() {   // the frame in flight is done; its error, if any, is thrown here
-        std::unique_lock lock(mutex_);
-        idle_.wait(lock,[&] { return !busy_; });
+    void join(ppc::Ctx& c) {
+        if (!pending_) return;
+        { std::unique_lock lock(mutex_); idle_.wait(lock,[&] { return !busy_; }); }
+        pending_=false;
         if (error_) std::rethrow_exception(std::exchange(error_,nullptr));
+        bool late=false;
+        for (auto& voice : voices_) {
+            if (!voice.mixed) { uc::mix_ax_voice(c,voice.pb,mix_); late=true; continue; }
+            uint8_t* const guest=c.mem+voice.pb;
+            const auto put=[&](size_t at,size_t size) {
+                if (std::memcmp(voice.after.data()+at,voice.before.data()+at,size) && !std::memcmp(guest+at,voice.before.data()+at,size)) std::memcpy(guest+at,voice.after.data()+at,size);
+            };
+            for (const size_t at : {0x10,0x14,0x18,0x6A,0xA0,0xA2,0xA4,0xAA,0xB2}) put(at,2);
+            put(0x7A,4);   // the position
+        }
+        if (late) deliver(mix_);
     }
 private:
+    struct Voice { uint32_t pb=0; bool mixed=false; std::array<uint8_t,320> before,after; };
     void run() {
         ppc::Ctx context{};
         for (;;) {
             std::unique_lock lock(mutex_);
             wake_.wait(lock,[&] { return busy_ || stop_; });
             if (!busy_) return;
-            context.mem=memory_; const auto base=base_,count=count_;
+            context.mem=memory_;
             lock.unlock();
-            std::exception_ptr failure;
-            try { mix_frame(context,base,count); } catch (...) { failure=std::current_exception(); }
+            try {
+                mix_.fill(0);
+                bool all=true;
+                for (auto& voice : voices_) all&=voice.mixed=uc::mix_ax_voice_copy(context,voice.pb,voice.after.data(),mix_);
+                if (all) deliver(mix_);
+            } catch (...) { error_=std::current_exception(); }
             lock.lock();
-            error_=failure; busy_=false;
+            busy_=false;
             idle_.notify_all();
         }
     }
     std::mutex mutex_;
     std::condition_variable wake_,idle_;
-    uc::GuestBase memory_{}; uint32_t base_=0,count_=0;
+    uc::GuestBase memory_{};
+    std::vector<Voice> voices_;            // the thread's while busy_, else the guest's; so are mix_ and error_
+    std::array<int32_t,192> mix_{};
     bool busy_=false,stop_=false;
+    bool pending_=false;                   // guest's thread only
     std::exception_ptr error_;
     std::thread thread_;   // last: starts running when the rest exists
 };
 std::unique_ptr<AxMixer> mixer;
 const bool async_mix_allowed=[] { const char* off=std::getenv("UC_AX_ASYNC"); return !off || off[0]!='0'; }();
+bool defer_in_deterministic_run() { static const bool on=[] { const char* text=std::getenv("UC_AX_DEFER"); return text && text[0]!='0'; }(); return on; }
 }
-namespace uc { void ax_stop_mixer() { mixer.reset(); } }
+namespace uc {
+void ax_stop_mixer() { mixer.reset(); }
+void ax_join_mixer(ppc::Ctx& c) { if (mixer) mixer->join(c); }
+}
 void hle_AXFrame(ppc::Ctx& c) {
     // Verified RBUE08 AX service/frame callback and320-byte PBs, without DSP command/mail execution.
-    if (mixer) mixer->join();
+    uc::ax_join_mixer(c);
     ram(c).read(c.r[13]-25636,4);
     const auto count=ppc::rd32(c,c.r[13]-25524),base=ppc::rd32(c,c.r[13]-25536);
     if (count>128) throw std::invalid_argument("invalid AX voice count");
@@ -355,8 +419,8 @@ void hle_AXFrame(ppc::Ctx& c) {
     }
     const auto callback=ppc::rd32(c,c.r[13]-25636);
     if (callback) uc::call_guest(c,callback,{});
-    const bool inline_mix=!async_mix_allowed || !count || replaying || profile_audio || uc::audio_gap_audit_enabled() || scheduler->deterministic() || scheduler->rollback();
+    const bool inline_mix=!async_mix_allowed || !count || replaying || profile_audio || uc::audio_gap_audit_enabled() || (scheduler->deterministic() && !defer_in_deterministic_run()) || scheduler->rollback();
     if (inline_mix) { mix_frame(c,base,count); return; }
     if (!mixer) mixer=std::make_unique<AxMixer>();
-    mixer->submit(c.mem,base,count);
+    mixer->submit(c,base,count);
 }
