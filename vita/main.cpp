@@ -1,6 +1,9 @@
 // The PS Vita's first program: replays a recorded run of the game without graphics or sound and reports how long a game frame takes (game/replay_main.cpp).
 // Results: on the screen and in ux0:data/umbrella/bench.log. The options are lines of ux0:data/umbrella/bench.txt, all optional:
 //   stop 12000    the retrace to stop at (60 per game second)
+#ifdef UC_VITA_DRAW
+#include "draw.h"
+#endif
 #include "font5x7.h"
 #include "platform_vita.h"
 #include "profile.h"
@@ -110,13 +113,16 @@ int main() {
     const std::filesystem::path root = uc::kVitaData;
     sceIoMkdir("ux0:data", 0777); sceIoMkdir(root.c_str(), 0777); sceIoMkdir((root / "saves").c_str(), 0777);
     uc::vita_log_open((root / "bench.log").c_str());
+#ifndef UC_VITA_DRAW   // there the display is the renderer's, and the text goes to the log only
     open_screen();
+#endif
     uc::vita_set_error_screen(show_error);
     uc::install_crash_handlers();
     scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
 
     uc::ReplayOptions options;
     options.data = root / "DATA"; options.demo = root / "bench.demo"; options.saves = root / "saves";
+    bool separate = false;
     bool profile = false, cores = false; int profiled = 1;
     uint64_t expect_retrace = 0; double expect_draws = 0;
     setenv("UC_SAVE_TRACE", "1", 1);   // the reason behind every save error goes to the log
@@ -128,6 +134,7 @@ int main() {
         if (name == "env") { std::string key, value; words >> key >> value; setenv(key.c_str(), value.c_str(), 1); }   // env <NAME> <value>: the switches the other ports take from the environment
         else if (name == "profile") { profile = true; if (int id; words >> id) profiled = id; }   // profile [guest thread]: 1 is the main thread, 4 the sound's
         else if (name == "cores") cores = true;
+        else if (name == "separate") separate = true;   // with UC_VITA_DRAW: a scene for every draw (renderer/vita_gl.h)
         else if (name == "expect") words >> expect_retrace >> expect_draws;
     }
     char text[160];
@@ -143,6 +150,9 @@ int main() {
         SceIoStat stat;
         if (sceIoGetstat((root / file).c_str(), &stat) < 0) uc::fatal("missing file: ux0:data/umbrella/%s", file);
     }
+#ifdef UC_VITA_DRAW
+    options.on_packet = [separate](const gx::FramePacket& packet) { uc::vita_draw(packet, separate); };
+#endif
     std::vector<double> wall, guest, game;
     const int result = uc::replay_run(options, [&](const uc::ReplayMark& m) {
         sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);

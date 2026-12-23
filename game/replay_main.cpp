@@ -212,6 +212,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
                     std::lock_guard lock(digest_mutex); std::fprintf(options.digest, "%s\n", line.c_str());
                 }
                 if (frames) { if (frame_number >= options.frames_from && frame_number < options.frames_to) frames.add(*packet); frame_number += packet->present; }
+                if (options.on_packet) options.on_packet(*packet);
                 packet.reset();
                 packets.complete(serial);
                 gx_completed(serial);

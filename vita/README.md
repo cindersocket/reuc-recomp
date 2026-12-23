@@ -16,6 +16,8 @@ These need the game translated for the Vita (`translator --target vita` with `pr
 - **Raw command stream:** translate with `project/gx-stream.cfg` as the last cfg into a folder of its own and add `-DUC_GX_STREAM=ON`. The graphics front end then runs on another core.
 - **Profile-guided build:** `scripts/vita/pgo.sh generate <options>`, play the recording with `build-vita-pgo-gen`, fetch `ux0:data/umbrella/pgo.stream`, then `pgo.sh merge <file>` and `pgo.sh use <options>`. The result is in `build-vita-pgo`. Make a new profile after every change of the sources or options.
 
+- **With a picture:** `-DUC_VITA_DRAW=ON` draws the frames with vitaGL (`docs/spikes/V2-vita-renderer.md`). It needs your own `libshacccg.suprx` and aims at the right picture, so its times mean nothing. `separate` in `bench.txt` is for Vita3K.
+
 `docs/spikes/V1-vita-cpu-and-translator.md` has the design and the measurements.
 
 ## Run

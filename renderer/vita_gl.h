@@ -15,6 +15,7 @@ public:
     void initialize(int width,int height,Say say);   // the size of the frame buffer that stands for GX's 640x480; vitaGL is running
     void render(const gx::FramePacket& packet);   // the draws and the picture copy
     void finish(const gx::FramePacket& packet) { if(packet.clear_after_copy) clear(packet,packet.texture_copy ? packet.texture_copy->source : packet.display_source); }   // the clear that ends a packet, after show()
+    void release_unused();   // the textures and copies that only this renderer still holds; once a frame
     void show(int width,int height,const std::array<uint32_t,4>& source);   // the picture of the frame buffer on the display, without the swap
     bool separate_draws=false;   // a scene for each draw, for Vita3K: there draws of one scene lose data (another set in every run). Not seen on a console yet: compare both ways first.
     const Stats& stats() const { return stats_; }
@@ -28,7 +29,7 @@ private:
     void quad(GLuint from,const Target& to,const std::array<float,4>& part,int kind,bool flip);
     void clear(const gx::FramePacket& packet,const std::array<uint32_t,4>& region);
     std::array<int,4> pixels(const std::array<uint32_t,4>& region) const;
-    Target efb_; Program* copies_[3]{}; GLuint blank_=0; std::map<std::pair<std::string,std::string>,Program> programs_; std::map<const gx::TexturePixels*,Target> copied_; Stats stats_; Say say_=nullptr;
+    Target efb_; Program* copies_[3]{}; GLuint blank_=0; std::map<std::pair<std::string,std::string>,Program> programs_; struct Copy { Target target; std::shared_ptr<const gx::TexturePixels> pixels; }; std::map<const gx::TexturePixels*,Copy> copied_; Stats stats_; Say say_=nullptr;
     struct Kept { GLuint id; std::shared_ptr<const gx::TexturePixels> pixels; }; std::map<const gx::TexturePixels*,Kept> textures_;
 };
 }

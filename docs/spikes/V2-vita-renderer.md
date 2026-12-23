@@ -1,6 +1,6 @@
 # V2: what the Vita renderer has to draw
 
-Status 2026-12-23: measured on the Mac from the recorded fight; a benchmark is ready, a first renderer draws two recorded frames correctly in an emulator, it is not in the game yet, and nothing here was timed on the console. Goal: 30 frames a second with the original look, on the console's own GPU.
+Status 2026-12-23: measured on the Mac from the recorded fight; a benchmark is ready, a first renderer draws the running game in an emulator, and nothing here was timed on the console. Goal: 30 frames a second with the original look, on the console's own GPU.
 
 ## A frame of the fight
 
@@ -101,6 +101,8 @@ Rules found on the way:
 - vitaGL halves a viewport in whole numbers. An odd size is a pixel short: the glow chain copies 319x179 and lost half its light. Draws use one viewport for the whole buffer with their own put into the projection; copies round up.
 - vitaGL forgets the depth of a frame buffer between scenes unless `vglSetFramebufferStoreLoadMode` asks for it. Every picture copy ends a scene.
 - 1,610 of the 2,184 draws write a fixed alpha beside a blended color. All fit into one pass: the program writes the value, or, where the blending needs the draw's own alpha, the value was always 0 and the alpha factors are zero.
+
+**The running game.** With `-DUC_VITA_DRAW=ON` the speed test hands each frame to this renderer instead of dropping it. In the emulator the recorded game went from the start through the menus into the train fight: 1,020 frames, 115,659 draws, 131 not drawn (all before frame 540, not looked into), 70 programs, no graphics error. Seven pictures were looked at, none compared with the desktop's. The run was cut off after 7 minutes, early in the fight. Drawing with a scene for every draw took about 0.7 s a frame there, which says nothing about a console. Textures and copies the game has dropped are freed once a frame.
 
 Not drawn: indirect texturing, texture matrices by vertex, prompts. Slow on purpose: a new vertex buffer for every draw, uncompressed textures, programs found by their source.
 

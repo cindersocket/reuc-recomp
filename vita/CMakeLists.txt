@@ -65,6 +65,16 @@ target_link_libraries(uc_vita PRIVATE uc_vita_game uc_vita_common
   SceDisplay_stub SceCtrl_stub ScePower_stub SceProcessmgr_stub SceIofilemgr_stub SceLibKernel_stub)
 target_link_options(uc_vita PRIVATE -Wl,-q -Wl,--gc-sections -Wl,--defsym=__sce_headroom=0x4000 -Wl,--wrap=_write_r -Wl,--wrap=pthread_create)
 
+option(UC_VITA_DRAW "the speed test draws its frames with vitaGL (no speed test any more: the renderer aims at the picture)" OFF)
+if(UC_VITA_DRAW)
+  target_sources(uc_vita PRIVATE draw.cpp ${UC}/renderer/vita_gl.cpp ${UC}/renderer/tev_cg.cpp)
+  target_compile_definitions(uc_vita PRIVATE UC_VITA_DRAW=1)
+  target_link_options(uc_vita PRIVATE -Wl,--wrap=shark_init)
+  target_link_libraries(uc_vita PRIVATE vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub SceSysmodule_stub SceGxm_stub SceCommonDialog_stub SceAppMgr_stub SceAppUtil_stub SceKernelDmacMgr_stub
+    SceDisplay_stub SceCtrl_stub ScePower_stub SceIofilemgr_stub SceLibKernel_stub)   # again: after vitaGL, which uses them
+  set(uc_self_flags UNSAFE)
+endif()
+
 if(UC_VITA_PGO STREQUAL "generate")
   target_compile_definitions(uc_vita PRIVATE UC_PGO_GENERATE=1)
   target_link_libraries(uc_vita PRIVATE gcov)
@@ -79,5 +89,5 @@ if(UC_LIBPERF_DIR)
 endif()
 
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")   # the extended memory budget: about 365 MB for the app
-vita_create_self(eboot.bin uc_vita)
+vita_create_self(eboot.bin uc_vita ${uc_self_flags})
 vita_create_vpk(umbrella-speedtest.vpk UCVT00001 eboot.bin VERSION 01.00 NAME "Umbrella Speed Test" ${uc_vpk_extra})

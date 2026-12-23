@@ -31,7 +31,7 @@ VitaGl::Program* VitaGl::program(const std::string& vertex,const std::string& fr
 }
 GLuint VitaGl::texture(const std::shared_ptr<const gx::TexturePixels>& pixels) {
     if(!pixels) return blank_;
-    if(pixels->gpu_only) { const auto c=copied_.find(pixels.get()); if(c!=copied_.end()) return c->second.texture; ++stats_.lost_copies; return blank_; }
+    if(pixels->gpu_only) { const auto c=copied_.find(pixels.get()); if(c!=copied_.end()) return c->second.target.texture; ++stats_.lost_copies; return blank_; }
     const auto found=textures_.find(pixels.get()); if(found!=textures_.end()) return found->second.id;
     pixels->wait(); GLuint id; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id); ++stats_.textures;
     for(size_t l=0;l<pixels->levels.size();++l) { const auto& level=pixels->levels[l]; glTexImage2D(GL_TEXTURE_2D,GLint(l),GL_RGBA,level.width,level.height,0,GL_RGBA,GL_UNSIGNED_BYTE,level.rgba.data()); }
@@ -125,9 +125,13 @@ void VitaGl::draw(const gx::DrawPacket& d) {
 void VitaGl::render(const gx::FramePacket& packet) {
     glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); for(const auto& d:packet.draws) draw(d);
     if(const auto& c=packet.texture_copy) {
-        const auto& pixels=*c->target; auto& t=copied_[c->target.get()]; if(!t.texture) t=target(pixels.levels[0].width,pixels.levels[0].height,false); ++stats_.copies;
+        const auto& pixels=*c->target; auto& kept=copied_[c->target.get()]; kept.pixels=c->target; auto& t=kept.target; if(!t.texture) t=target(pixels.levels[0].width,pixels.levels[0].height,false); ++stats_.copies;
         const auto& r=c->source; quad(efb_.texture,t,{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},int(pixels.channels),false);
     }
+}
+void VitaGl::release_unused() {
+    std::erase_if(textures_,[](const auto& t) { if(t.second.pixels.use_count()>1) return false; glDeleteTextures(1,&t.second.id); return true; });
+    std::erase_if(copied_,[](const auto& c) { if(c.second.pixels.use_count()>1) return false; const Target& t=c.second.target; glDeleteFramebuffers(1,&t.frame); glDeleteTextures(1,&t.texture); return true; });
 }
 void VitaGl::show(int width,int height,const std::array<uint32_t,4>& r) { quad(efb_.texture,Target{0,0,width,height},{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},2,true); }
 }
