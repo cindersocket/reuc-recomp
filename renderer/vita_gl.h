@@ -1,6 +1,6 @@
 #pragma once
 // PS Vita: draws frame packets with vitaGL, with the programs of tev_cg.h. A first version that aims at the right picture, not at speed: it builds a vertex buffer for every
-// draw and keeps textures as RGBA. Not drawn: indirect texturing, texture matrix indices by vertex, prompts. The game's glow is left out as in the desktop renderer.
+// draw and keeps textures as RGBA. Not drawn: texture matrix indices by vertex, prompts. The game's glow is left out as in the desktop renderer.
 #include "gx_packets.h"
 #include "tev_cg.h"
 #include <vitaGL.h>

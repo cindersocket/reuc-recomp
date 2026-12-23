@@ -18,14 +18,13 @@ public:
     TevCg run() {
         TevCg result;
         if(!m_.stages || m_.stages>16) return result;
-        for(uint32_t i=0;i<m_.stages;++i) if(m_.stage[i].indirect) return result;
         registers_.color.fill(true); registers_.alpha.fill(true); registers_.color_start.fill(true); registers_.alpha_start.fill(true);
         for(uint32_t i=0;i<m_.stages;++i) stage(i);
         const auto& last=m_.stage[m_.stages-1];
         body_+="    float4 result=float4(r"+number((last.color>>22)&3)+".rgb,r"+number((last.alpha>>22)&3)+".a);\n";
         alpha_test(); fog();
         body_+=key_.fixed_alpha ? "    return float4(result.rgb,fixed_alpha);\n}\n" : "    return result;\n}\n";
-        result.maps=maps_; result.coords=coords_; result.color0=color_[0]; result.color1=color_[1]; result.fog=fog_;
+        result.maps=maps_; result.coords=coords_; result.color0=color_[0]; result.color1=color_[1]; result.fog=fog_; result.indirect=indirect_;
         std::string head;
         if(compare_) head+="float3 q3(float3 v) { return fmod(floor(v*255.0+0.5)+1024.0,256.0); }\nfloat q1(float v) { return fmod(floor(v*255.0+0.5)+1024.0,256.0); }\n";
         head+="float4 main(";
@@ -34,7 +33,7 @@ public:
         for(uint32_t i=0;i<2;++i) if(color_[i]) head+="float4 v_color"+number(i)+" : COLOR"+number(i)+", ";
         if(fog_) head+="float2 v_fog : TEXCOORD"+number(free)+", ";
         for(uint32_t i=0;i<8;++i) if(maps_>>i&1) head+="uniform sampler2D map"+number(i)+", ";
-        head+="uniform float4 reg[4], uniform float4 reg_low[4], uniform float4 konst[4], uniform float2 alpha_reference, uniform float fog_offset, uniform float3 fog_color"; head+=key_.fixed_alpha ? ", uniform float fixed_alpha) : COLOR {\n" : ") : COLOR {\n";
+        head+="uniform float4 reg[4], uniform float4 reg_low[4], uniform float4 konst[4], uniform float2 alpha_reference, uniform float fog_offset, uniform float3 fog_color"; head+=key_.fixed_alpha ? ", uniform float fixed_alpha" : ""; head+=indirect_ ? ", uniform float2 map_size[8], uniform float4 ind_matrix[6], uniform float4 ind_scale[4]) : COLOR {\n" : ") : COLOR {\n";
         head+="    float4 r0=reg[0], r1=reg[1], r2=reg[2], r3=reg[3];\n";
         result.source=head+body_; return result;
     }
@@ -90,15 +89,35 @@ private:
         if(scale) sum="("+sum+")*"+(scale==1 ? "2.0" : scale==2 ? "4.0" : "0.5");
         return sum;
     }
+    std::string coordinate(uint32_t i) { coords_|=1u<<i; const std::string uv="v_uv"+number(i); return key_.projected>>i&1 ? uv+".xy/("+uv+".z!=0.0 ? "+uv+".z : 1.0)" : uv; }
+    // The coordinate of a stage whose texture is moved by another one. The hardware counts in 1/128 texel; here the moving texture's value and its shift are whole, the rest is not.
+    std::string moved(uint32_t index) {
+        const auto& s=m_.stage[index]; const uint32_t command=s.indirect,map=s.order&7,which=command&3,format=command>>2&3,bias=command>>4&7,matrix=command>>9&15; const std::string n=number(index);
+        const uint32_t from=m_.indirect_order>>(which*6)&7,from_coord=m_.indirect_order>>(which*6+3)&7; indirect_=true;
+        std::string at="map_size["+number(map)+"]"; body_+="    float2 u"+n+"=("+coordinate(s.order>>3&7)+")*"+at+";\n";
+        const auto wrapped=[&](const char* lane,uint32_t mode) { const std::string v="u"+n+lane,size=number(512>>mode)+".0"; return mode==0 ? v : mode<6 ? v+"-"+size+"*floor("+v+"/"+size+")" : std::string("0.0"); };
+        const uint32_t x=command>>13&7,y=command>>16&7; std::string sum=x||y ? "float2("+wrapped(".x",x)+","+wrapped(".y",y)+")" : "u"+n;
+        if(matrix&3) {
+            maps_|=1u<<from; const std::string row=number(((matrix&3)-1)*2),second=number(((matrix&3)-1)*2+1),o="o"+n;
+            std::string value="floor(tex2D(map"+number(from)+",("+coordinate(from_coord)+")*ind_scale["+number(which)+"].xy).abg*255.0+0.5)"; if(format) value="floor("+value+"/"+number(4u<<format)+".0)";
+            const char* step=format ? "1.0" : "-128.0"; if(bias) value+="+float3("+std::string(bias&1 ? step : "0.0")+","+(bias&2 ? step : "0.0")+","+(bias&4 ? step : "0.0")+")";
+            body_+="    float3 "+o+"="+value+";\n";
+            sum+=matrix<4 ? "+float2(dot(ind_matrix["+row+"].xyz,"+o+"),dot(ind_matrix["+second+"].xyz,"+o+"))" : "+u"+n+"*("+o+(matrix<8 ? ".x" : ".y")+"*ind_matrix["+row+"].w)";
+        }
+        if((command>>20&1) && !previous_.empty()) sum+="+"+previous_;
+        previous_="w"+n; body_+="    float2 w"+n+"="+sum+";\n"; at="w"+n+"/"+at;
+        return key_.copies>>map&1 ? "1.0-abs(1.0-abs("+at+"))" : at;
+    }
     void stage(uint32_t index) {
         const auto& s=m_.stage[index]; const std::string n=number(index),tex="t"+n;
         const uint32_t ce=s.color,ae=s.alpha;
         const auto reads=[&](uint32_t color_first,uint32_t alpha_source) {
             for(int i=0;i<4;++i) { const uint32_t c=ce>>(i*4)&15; if(c==color_first || c==color_first+1) return true; if((ae>>(4+i*3)&7)==alpha_source) return true; } return false;
         };
+        const bool textured=s.order&64; const std::string at=textured && s.indirect ? moved(index) : "";   // also when nothing reads the texture: a later stage may add this shift
         if(reads(8,4)) {
             std::string value="float4(1.0)";
-            if(s.order&64) { const uint32_t map=s.order&7,coord=s.order>>3&7; maps_|=1u<<map; coords_|=1u<<coord; const std::string uv="v_uv"+number(coord); value="tex2D(map"+number(map)+","+(key_.projected>>coord&1 ? uv+".xy/("+uv+".z!=0.0 ? "+uv+".z : 1.0)" : uv)+")"+swizzle(m_.swaps[ae>>2&3]); }
+            if(textured) { const uint32_t map=s.order&7; maps_|=1u<<map; value="tex2D(map"+number(map)+","+(s.indirect ? at : coordinate(s.order>>3&7))+")"+swizzle(m_.swaps[ae>>2&3]); }
             body_+="    float4 "+tex+"="+value+";\n";
         }
         std::string ras="float4(0.0)";
@@ -146,10 +165,19 @@ private:
         body_+="    result.rgb=lerp(saturate(result.rgb),fog_color,f);\n";
     }
     const TevCgKey& key_; const gx::TevMaterial& m_;
-    Registers registers_{}; std::string body_; uint32_t maps_=0,coords_=0; std::array<bool,2> color_{}; bool fog_=false,compare_=false;
+    Registers registers_{}; std::string body_; uint32_t maps_=0,coords_=0; std::array<bool,2> color_{}; bool fog_=false,compare_=false,indirect_=false; std::string previous_;
 };
 }
 TevCg tev_cg(const TevCgKey& key) { return Writer(key).run(); }
+IndirectRows indirect_rows(const gx::DrawUniform& u) {
+    IndirectRows r; const auto lane=[](uint32_t v) { return float(int32_t(v<<21)>>21); };   // 11 bits with a sign
+    for(int m=0;m<3;++m) {
+        const uint32_t* w=&u.indirect[m*3]; const int exponent=int((w[0]>>22&3)|(w[1]>>22&3)<<2|(w[2]>>22&3)<<4); const float step=std::ldexp(1.f,exponent-17);
+        for(int l=0;l<3;++l) { r.matrix[m*2][l]=lane(w[l])*step/1024; r.matrix[m*2+1][l]=lane(w[l]>>11)*step/1024; } r.matrix[m*2][3]=step/256;
+    }
+    for(int i=0;i<4;++i) { const uint32_t s=u.indirect[10+i/2]>>(i%2*8); r.scale[i]={std::ldexp(1.f,-int(s&15)),std::ldexp(1.f,-int(s>>4&15)),0,0}; }
+    return r;
+}
 
 VertexCgKey vertex_cg_key(const gx::DrawUniform& u,const TevCg& fragment,bool indexed,bool normals) {
     VertexCgKey k; k.coords=fragment.coords; k.color0=fragment.color0; k.color1=fragment.color1; k.fog=fragment.fog; k.indexed=indexed; k.normals=normals; k.channel_count=u.pixel[3]; k.channels=u.channels; k.tex_gens=u.tex_gens;

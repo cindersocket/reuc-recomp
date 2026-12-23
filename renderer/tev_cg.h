@@ -13,19 +13,26 @@ namespace uc {
 //   are linear in clip space, so the vertex program computes them and one division a pixel remains)
 //   map0..7, reg[4] the start values of the registers, reg_low[4] the same values as inputs A, B, C read them (low 8 bits), konst[4],
 //   alpha_reference (two values, 0..255), fog_offset (C), fog_color
+//   only with indirect texturing (a texture that moves the coordinate of another): map_size[8] in guest texels, ind_matrix[6] and ind_scale[4] (indirect_rows below)
 struct TevCgKey {
-    gx::TevMaterial material;
+    gx::TevMaterial material;   // stage[i].indirect and indirect_order count: a raw display list may have changed them in DrawUniform only (use_indirect)
     uint32_t alpha=0x3F0000;   // DrawUniform::pixel[0]; the reference values are not part of the program
     uint32_t fog=0;            // DrawUniform::fog[3]; only the kind of curve is
     uint32_t projected=0;      // coordinates that come with a third value to divide by (VertexCg::projected)
     bool fixed_alpha=false;    // writes the uniform fixed_alpha instead of its own alpha, after the alpha test (GX destination alpha)
+    uint32_t copies=0;         // maps that are picture copies: an indirect coordinate past their edge folds back, as in tev.slang
+    void use_indirect(const gx::DrawUniform& u) { for(size_t i=0;i<material.stage.size();++i) material.stage[i].indirect=u.ind_cmd[i]; material.indirect_order=u.indirect[9]; }
 };
 struct TevCg {
-    std::string source;        // empty: the material needs something that is not supported (indirect texturing)
+    std::string source;        // empty: the material needs something that is not supported
     uint32_t maps=0,coords=0;  // the textures and texture coordinates it reads
-    bool color0=false,color1=false,fog=false;
+    bool color0=false,color1=false,fog=false,indirect=false;
 };
 TevCg tev_cg(const TevCgKey& key);
+// The three indirect matrices, two rows each, in texels of the moved map for one step of the moving texture; w of a first row: the factor of the coordinate itself (the
+// "dynamic" matrices). scale: what a coordinate is multiplied with to read moving texture 0..3.
+struct IndirectRows { std::array<std::array<float,4>,6> matrix{}; std::array<std::array<float,4>,4> scale{}; };
+IndirectRows indirect_rows(const gx::DrawUniform& uniforms);
 
 // The vertex program: matrices by the vertex's index, the light channels, texture coordinate generation, fog. Rules: vertexMain in shaders/smoke.slang.
 //

@@ -4,11 +4,27 @@
 #include <cmath>
 #include <optional>
 #include <random>
-// GX's rules for one pixel in whole numbers, as in renderer/shaders/tev.slang and smoke.slang (no indirect texturing).
+// GX's rules for one pixel in whole numbers, as in renderer/shaders/tev.slang and smoke.slang.
 namespace tev_check {
 using Pixel=std::array<float,4>;
-struct Inputs { std::array<std::array<Pixel,8>,8> texel; std::array<Pixel,2> color; std::array<Pixel,4> registers,konst; float fog_depth=0,fog_offset=0,fixed_alpha=0; std::array<float,3> fog_color{}; };
+struct Inputs { std::array<std::array<Pixel,8>,8> texel; std::array<Pixel,2> color; std::array<Pixel,4> registers,konst; float fog_depth=0,fog_offset=0,fixed_alpha=0; std::array<float,3> fog_color{};
+    bool moving=false; std::array<std::array<float,2>,8> uv{},size{}; std::array<uint32_t,12> indirect{}; };   // moving: indirect texturing, so textures are read at real coordinates (wave) and not from texel
 inline int byte(float v) { return int(std::floor(v*255.f+.5f))&255; }
+// A smooth texture without an edge: a small error of the coordinate stays a small error of the color
+inline Pixel wave(uint32_t map,float u,float v,const std::array<float,2>& size) { Pixel p; const float x=u*size[0]/64*6.2831853f,y=v*size[1]/64*6.2831853f; for(int l=0;l<4;++l) p[l]=.5f+.25f*std::sin(x*float(1+l%2)+float(map+l))+.25f*std::sin(y+float(l*2+map)); return p; }
+// indirectCoord of tev.slang in whole numbers. nudge: 1/128 texels added to what is read from a coordinate (see judge)
+inline std::array<float,2> move(const gx::TevMaterial& m,const Inputs& in,uint32_t command,uint32_t map,uint32_t coord,bool copy,std::array<int64_t,2>& previous,int nudge) {
+    const auto whole=[&](uint32_t c,uint32_t t,int l) { return int64_t(std::floor(double(in.uv[c][l])*in.size[t][l]*128))+nudge; }; const std::array<int64_t,2> at{whole(coord,map,0),whole(coord,map,1)};
+    const uint32_t which=command&3,format=command>>2&3,matrix=command>>9&15,from=m.indirect_order>>(which*6)&7,from_coord=m.indirect_order>>(which*6+3)&7,scale=in.indirect[10+which/2]>>(which%2*8);
+    std::array<float,2> read; for(int l=0;l<2;++l) read[l]=(float(whole(from_coord,from,l)>>(scale>>(l*4)&15))+.5f)/(in.size[from][l]*128); const Pixel t=wave(from,read[0],read[1],in.size[from]);
+    std::array<int64_t,3> o{byte(t[3]),byte(t[2]),byte(t[1])}; for(int l=0;l<3;++l) { if(format) o[l]>>=2+format; if(command>>(4+l)&1) o[l]+=format ? 1 : -128; }
+    std::array<int64_t,2> shift{}; if(const uint32_t id=matrix&3) {
+        const uint32_t* w=&in.indirect[(id-1)*3]; const int right=17-int((w[0]>>22&3)|(w[1]>>22&3)<<2|(w[2]>>22&3)<<4); const auto lane=[](uint32_t v) { v&=2047; return int64_t(v)-(v&1024 ? 2048 : 0); };
+        for(int l=0;l<2;++l) { int64_t v; if(matrix<4) { v=0; for(int c=0;c<3;++c) v+=lane(w[c]>>(l*11))*o[c]; v>>=3; } else v=(at[l]*o[matrix<8 ? 0 : 1])>>8; shift[l]=right>=0 ? v>>right : v*(int64_t(1)<<-right); }
+    }
+    std::array<float,2> out; for(int l=0;l<2;++l) { const uint32_t mode=command>>(13+l*3)&7; int64_t v=mode==0 ? at[l] : mode<6 ? at[l]&(0xFFFE>>mode) : 0; v+=shift[l]; if(command>>20&1) v+=previous[l]; previous[l]=v; out[l]=(float(v)+.5f)/(in.size[map][l]*128); if(copy) out[l]=1-std::abs(1-std::abs(out[l])); }
+    return out;
+}
 inline float combine(float af,float bf,float cf,float df,uint32_t env,int step=0) {
     const int a=byte(af),b=byte(bf); int c=byte(cf); const int d=std::clamp(int(std::floor(df*255.f+.5f)),-1024,1023); c+=c>>7;
     const int lerp=a*(256-c)+b*c; const uint32_t bias=env>>16&3,scale=env>>20&3; int v=(d*256)+(env>>18&1 ? -lerp : lerp)+(bias==1 ? 128*256 : bias==2 ? -128*256 : 0);
@@ -19,10 +35,10 @@ inline uint32_t packed(const std::array<float,3>& v,uint32_t mode) { uint32_t r=
 inline float limit(float v,uint32_t env) { return env>>19&1 ? std::clamp(v,0.f,1.f) : std::clamp(v,-4.f,4.f); }
 inline bool compare(uint32_t v,uint32_t r,uint32_t op) { switch(op) { case 0: return false; case 1: return v<r; case 2: return v==r; case 3: return v<=r; case 4: return v>r; case 5: return v!=r; case 6: return v>=r; default: return true; } }
 // The pixel, or nothing when the alpha test drops it. color_step, alpha_step: every stage's result is off by that many steps (see judge)
-inline std::optional<Pixel> evaluate(const uc::TevCgKey& key,const Inputs& in,int color_step=0,int alpha_step=0) {
-    auto r=in.registers; Pixel result{}; const auto& m=key.material;
+inline std::optional<Pixel> evaluate(const uc::TevCgKey& key,const Inputs& in,int color_step=0,int alpha_step=0,int nudge=0) {
+    std::array<int64_t,2> previous{}; auto r=in.registers; Pixel result{}; const auto& m=key.material;
     for(uint32_t i=0;i<m.stages;++i) {
-        const auto& s=m.stage[i]; Pixel tex{1,1,1,1},ras{}; if(s.order&64) tex=in.texel[s.order&7][s.order>>3&7]; const uint32_t channel=s.order>>7&7; if(channel<2) ras=in.color[channel];
+        const auto& s=m.stage[i]; Pixel tex{1,1,1,1},ras{}; if(s.order&64) { const uint32_t map=s.order&7,coord=s.order>>3&7; if(!in.moving) tex=in.texel[map][coord]; else { auto at=in.uv[coord]; if(s.indirect) at=move(m,in,s.indirect,map,coord,key.copies>>map&1,previous,nudge); tex=wave(map,at[0],at[1],in.size[map]); } } const uint32_t channel=s.order>>7&7; if(channel<2) ras=in.color[channel];
         const auto swap=[&](Pixel v,uint32_t table) { const uint32_t b=m.swaps[table]; return Pixel{v[b&3],v[b>>2&3],v[b>>4&3],v[b>>6&3]}; }; tex=swap(tex,s.alpha>>2&3); ras=swap(ras,s.alpha&3);
         const uint32_t kc=s.konst&31,ka=s.konst>>5&31;
         const auto color=[&](uint32_t n) -> std::array<float,3> {
@@ -60,6 +76,16 @@ inline uc::TevCgKey random_material(std::mt19937& rng) {
     constexpr uint32_t curves[]={2,4,5,6,7}; if(pick(2)) k.fog=curves[pick(5)]<<21; k.fixed_alpha=pick(4)==0;
     return k;
 }
+// The same with indirect stages, and the constants that go with them
+inline uc::TevCgKey random_moving(std::mt19937& rng) {
+    const auto pick=[&](uint32_t n) { return uint32_t(rng()%n); }; auto k=random_material(rng); k.material.indirect_order=pick(1u<<24); k.copies=pick(4) ? 0 : pick(256); constexpr uint32_t matrices[]={0,1,2,3,5,6,7,9,10,11};
+    for(uint32_t s=0;s<k.material.stages;++s) if(s==0 || pick(2)) { auto& t=k.material.stage[s]; t.order|=64; const auto wrap=[&] { return pick(3) ? 0 : pick(8); }; t.indirect=pick(4)|pick(4)<<2|pick(8)<<4|matrices[pick(3) ? 1+pick(3) : pick(10)]<<9|wrap()<<13|wrap()<<16|uint32_t(pick(3)==0)<<20; }
+    return k;
+}
+inline void random_movement(std::mt19937& rng,Inputs& in) {
+    const auto pick=[&](uint32_t n) { return uint32_t(rng()%n); }; in.moving=true; for(auto& u:in.uv) for(auto& v:u) v=float(int(pick(4001))-2000)/1000; for(auto& s:in.size) for(auto& v:s) v=float(16u<<pick(5));
+    for(int m=0;m<3;++m) { const uint32_t exponent=11+pick(8); for(int w=0;w<3;++w) in.indirect[m*3+w]=pick(1u<<22)|(exponent>>(w*2)&3)<<22; } for(int i=10;i<12;++i) in.indirect[i]=pick(5)|pick(5)<<4|pick(5)<<8|pick(5)<<12;
+}
 struct Judged { bool judged=false; int difference=0; };
 // Compares a pixel (nothing: dropped) with the exact one. A program in floats does not round after each stage, so it may be one step beside the exact value there and
 // take the other side of a compare, the alpha test or a wrap. Not judged: a pixel whose exact result changes a lot when all stages are off by one step.
@@ -68,7 +94,9 @@ inline Judged judge(const uc::TevCgKey& key,const Inputs& in,const std::optional
     const auto exact=evaluate(key,in); int spread=0;
     for(int color=-1;color<=1;++color) for(int alpha=-1;alpha<=1;++alpha) for(int input=inputs ? -1 : 0;input<=(inputs ? 1 : 0);++input) {
         auto other=in; if(input) for(auto& c:other.color) for(auto& v:c) v=std::clamp(v+input/255.f,0.f,1.f);
-        const auto b=evaluate(key,other,color,alpha); if(b.has_value()!=exact.has_value()) return {}; if(b) for(int l=0;l<4;++l) spread=std::max(spread,std::abs(byte((*b)[l])-byte((*exact)[l])));
+        for(int nudge=in.moving ? -1 : 0;nudge<=(in.moving ? 1 : 0);++nudge) {
+        const auto b=evaluate(key,other,color,alpha,nudge); if(b.has_value()!=exact.has_value()) return {}; if(b) for(int l=0;l<4;++l) spread=std::max(spread,std::abs(byte((*b)[l])-byte((*exact)[l])));
+        }
     }
     if(spread>24) return {};
     if(got.has_value()!=exact.has_value()) return {true,255};

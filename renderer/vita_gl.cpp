@@ -26,7 +26,7 @@ VitaGl::Program* VitaGl::program(const std::string& vertex,const std::string& fr
     for(int i=0;i<13;++i) if(vertex.find(names[i])!=std::string::npos) glBindAttribLocation(id,i,names[i]);
     glLinkProgram(id); GLint ok=0; glGetProgramiv(id,GL_LINK_STATUS,&ok); if(!ok) { ++stats_.failed; say_("does not link:\n%s\n%s\n",vertex.c_str(),fragment.c_str()); return nullptr; }
     p.id=id; for(const char* n:{"projection","position_rows","normal_rows","material","ambient","light_color","light_cosine","light_distance","light_position","light_direction","texture_rows","post_rows","fog_rows",
-        "reg","reg_low","konst","alpha_reference","fog_offset","fog_color","fixed_alpha","map0","map1","map2","map3","map4","map5","map6","map7","part","flip"}) p.at[n]=glGetUniformLocation(id,n);
+        "reg","reg_low","konst","alpha_reference","fog_offset","fog_color","fixed_alpha","map_size","ind_matrix","ind_scale","map0","map1","map2","map3","map4","map5","map6","map7","part","flip"}) p.at[n]=glGetUniformLocation(id,n);
     return &p;
 }
 GLuint VitaGl::texture(const std::shared_ptr<const gx::TexturePixels>& pixels) {
@@ -65,7 +65,7 @@ void VitaGl::draw(const gx::DrawPacket& d) {
     const bool indexed=d.state->descriptors[0]!=gx::Mode::none; const uint32_t row=d.transforms->current; bool normals=true;
     const auto loaded=[&](uint32_t r) { r&=31; for(uint32_t i=0;i<3;++i) if(!d.transforms->loaded_normal_rows[r+i]) return false; return true; };
     if(indexed) { for(const auto& v:vertices) if(!loaded(v.position_matrix)) { normals=false; break; } } else normals=loaded(row);
-    TevCgKey key; key.material=d.material; key.alpha=u.pixel[0]; key.fog=u.fog[3];
+    TevCgKey key; key.material=d.material; key.use_indirect(u); for(int m=0;m<8;++m) if(const auto& t=m ? d.texture_maps[m-1] : d.texture; t && t->gpu_only) key.copies|=1u<<m; key.alpha=u.pixel[0]; key.fog=u.fog[3];
     auto blend=d.blend; if(blend.mode==2) { constexpr uint8_t exact[8][2]={{0,0},{2,0},{3,0},{1,0},{0,3},{0,1},{3,3},{1,3}}; blend.source=blend.logic<8 ? exact[blend.logic][0] : 1; blend.destination=blend.logic<8 ? exact[blend.logic][1] : 0; blend.mode=1; }
     // GX can write a fixed alpha beside the blended color. The program writes it, unless the blending needs the draw's own alpha: then 0 is still possible in one pass.
     const bool fixed=(u.pixel[2]&256) && blend.alpha_write,needs_alpha=blend.mode==1 && ((blend.source&6)==4 || (blend.destination&6)==4),zero=fixed && needs_alpha && !(u.pixel[2]&255),second=fixed && needs_alpha && !zero; key.fixed_alpha=fixed && !needs_alpha;
@@ -105,6 +105,11 @@ void VitaGl::draw(const gx::DrawPacket& d) {
     if(const GLint l=p->at["fog_offset"]; l>=0) glUniform1f(l,fog_float(u.fog[3]&0xFFFFF));
     if(const GLint l=p->at["fixed_alpha"]; l>=0) glUniform1f(l,(u.pixel[2]&255)/255.f);
     if(const GLint l=p->at["fog_color"]; l>=0) glUniform3f(l,(u.fog[4]>>16&255)/255.f,(u.fog[4]>>8&255)/255.f,(u.fog[4]&255)/255.f);
+    if(fragment.indirect) {
+        const auto r=indirect_rows(u); rows("ind_matrix",r.matrix[0].data(),6); rows("ind_scale",r.scale[0].data(),4); std::array<float,16> size; size.fill(1);
+        for(int m=0;m<8;++m) if(const auto& t=m ? d.texture_maps[m-1] : d.texture; t && !t->levels.empty()) { size[m*2]=t->levels[0].width; size[m*2+1]=t->levels[0].height; }
+        if(const GLint l=p->at["map_size"]; l>=0) glUniform2fv(l,8,size.data());
+    }
     for(uint32_t m=0;m<8;++m) if(fragment.maps>>m&1) {
         const auto& pixels=m ? d.texture_maps[m-1] : d.texture; const GLuint id=texture(pixels); glActiveTexture(GL_TEXTURE0+m); glBindTexture(GL_TEXTURE_2D,id); glUniform1i(p->at["map"+std::to_string(m)],m);
         const uint32_t mode=d.texture_wrap[m]; const GLint wrap[]={GL_CLAMP_TO_EDGE,GL_REPEAT,GL_MIRRORED_REPEAT,GL_CLAMP_TO_EDGE}; const bool mips=(mode>>5&3) && pixels && !pixels->gpu_only && pixels->levels.size()>1,linear=mode&128;

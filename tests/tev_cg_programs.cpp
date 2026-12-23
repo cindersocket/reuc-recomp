@@ -4,16 +4,16 @@
 #include <string>
 int main(int argc,char** argv) {
     FILE* f=argc>1 ? std::fopen(argv[1],"w") : nullptr; if(!f) return 1;
-    std::mt19937 rng(20261223); constexpr int count=1500;
+    std::mt19937 rng(20261223); constexpr int count=1500,moving=700;
     const auto replace=[](std::string& s,const std::string& a,const std::string& b) { for(size_t at=0;(at=s.find(a,at))!=std::string::npos;at+=b.size()) s.replace(at,a.size(),b); };
     const auto constants=[](std::string& s) { for(size_t at=0;at<s.size();++at) if(s[at]=='.' && at+1<s.size() && isdigit(s[at+1])) { ++at; while(at<s.size() && isdigit(s[at])) ++at; s.insert(at,"f"); } };   // Cg's are floats
-    for(int i=0;i<count;++i) {
-        std::string s=uc::tev_cg(tev_check::random_material(rng)).source; const size_t from=s.find("float4 main("),to=s.find(") : COLOR {"); if(from==std::string::npos || to==std::string::npos) return 1;
-        s.replace(from,to+11-from,"float4 run() {\n"); replace(s,"float4(","make4("); replace(s,"float3(","make3(");
+    for(int i=0;i<count+moving;++i) {   // the last ones have indirect stages
+        std::string s=uc::tev_cg(i<count ? tev_check::random_material(rng) : tev_check::random_moving(rng)).source; const size_t from=s.find("float4 main("),to=s.find(") : COLOR {"); if(from==std::string::npos || to==std::string::npos) return 1;
+        s.replace(from,to+11-from,"float4 run() {\n"); replace(s,"float2(","make2("); replace(s,"float4(","make4("); replace(s,"float3(","make3(");
         constants(s);
         std::fprintf(f,"namespace m%d { using namespace pixels;\n%s}\n",i,s.c_str());
     }
-    std::fprintf(f,"constexpr Program programs[]={"); for(int i=0;i<count;++i) std::fprintf(f,"m%d::run,",i); std::fprintf(f,"};\n");
+    std::fprintf(f,"constexpr Program programs[]={"); for(int i=0;i<count+moving;++i) std::fprintf(f,"m%d::run,",i); std::fprintf(f,"};\nconstexpr size_t kMoving=%d;\n",count);
     std::mt19937 shape(5),values(6); constexpr int vertices=600;
     for(int i=0;i<vertices;++i) {
         const auto setup=tev_check::random_setup(shape,values); uc::TevCg fragment; fragment.coords=shape()&255; fragment.color0=shape()%8; fragment.color1=shape()%2; fragment.fog=shape()%2;

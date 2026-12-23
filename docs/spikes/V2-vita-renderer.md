@@ -70,7 +70,9 @@ The hardware rounds after every stage; the programs calculate in floats and only
 
 The pixels that are off have a value exactly on the edge of a compare. About 0.5% of the random pixels and 2% of the recorded ones are not judged, because the exact result itself jumps when a stage is one step off.
 
-Not covered: indirect texturing (the generator returns nothing; the recording has it in some places outside the two that were counted). `tools/tev_check` also draws the programs and compares pixels, but the emulator does not give drawn pixels back, so that part has never run.
+Indirect texturing (a texture that moves the coordinate of another) is in the program too: all matrix kinds, formats, biases, wraps and the sum with the stage before. The title screen's background needs it, and the water of the shark tank uses it. 700 more random materials with such stages, checked against the hardware's whole numbers: 139,484 pixels judged, 10 off by more than 4. Nine errors put in on purpose were all found. 100 of them compile in the emulator.
+
+`tools/tev_check` also draws the programs and compares pixels, but the emulator does not give drawn pixels back, so that part has never run.
 
 ## Vertex programs
 
@@ -102,9 +104,9 @@ Rules found on the way:
 - vitaGL forgets the depth of a frame buffer between scenes unless `vglSetFramebufferStoreLoadMode` asks for it. Every picture copy ends a scene.
 - 1,610 of the 2,184 draws write a fixed alpha beside a blended color. All fit into one pass: the program writes the value, or, where the blending needs the draw's own alpha, the value was always 0 and the alpha factors are zero.
 
-**The running game.** With `-DUC_VITA_DRAW=ON` the speed test hands each frame to this renderer instead of dropping it. In the emulator the recorded game went from the start through the menus into the train fight: 1,020 frames, 115,659 draws, 131 not drawn (all before frame 540, not looked into), 70 programs, no graphics error. Seven pictures were looked at, none compared with the desktop's. The run was cut off after 7 minutes, early in the fight. Drawing with a scene for every draw took about 0.7 s a frame there, which says nothing about a console. Textures and copies the game has dropped are freed once a frame.
+**The running game.** With `-DUC_VITA_DRAW=ON` the speed test hands each frame to this renderer instead of dropping it. In the emulator the recorded game went from the start through the menus into the train fight: 1,020 frames, 115,659 draws, 131 not drawn (the background of the title screen, one draw a frame, which needs indirect texturing), 70 programs, no graphics error. With that added, a title frame differs from the desktop by 0.26 of 255 on average, and no draw of it is left out. The water has not been drawn yet: the recording does not go there. Seven pictures were looked at, none compared with the desktop's. The run was cut off after 7 minutes, early in the fight. Drawing with a scene for every draw took about 0.7 s a frame there, which says nothing about a console. Textures and copies the game has dropped are freed once a frame.
 
-Not drawn: indirect texturing, texture matrices by vertex, prompts. Slow on purpose: a new vertex buffer for every draw, uncompressed textures, programs found by their source.
+Not drawn: texture matrices by vertex, prompts. Slow on purpose: a new vertex buffer for every draw, uncompressed textures, programs found by their source.
 
 ## Benchmark, ready for the console
 

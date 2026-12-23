@@ -59,7 +59,7 @@ int main() {
         // vertex programs, and the fragment programs that go with their projected coordinates
         constexpr int kVertices=200; std::mt19937 shape(5),values(6); size_t longest=0;
         for(int i=0;i<kVertices;++i) {
-            const auto setup=tev_check::random_setup(shape,values); auto key=tev_check::random_material(rng); const auto plain=uc::tev_cg(key); const auto v=uc::vertex_cg(uc::vertex_cg_key(setup.uniforms,plain,i%2,true)); key.projected=v.projected; const auto f=uc::tev_cg(key); longest=std::max(longest,v.source.size());
+            const auto setup=tev_check::random_setup(shape,values); auto key=i%2 ? tev_check::random_moving(rng) : tev_check::random_material(rng); const auto plain=uc::tev_cg(key); const auto v=uc::vertex_cg(uc::vertex_cg_key(setup.uniforms,plain,i%2,true)); key.projected=v.projected; const auto f=uc::tev_cg(key); longest=std::max(longest,v.source.size());
             const GLuint vs=compile(GL_CG_VERTEX_SHADER_EXT,v.source),fs=compile(GL_CG_FRAGMENT_SHADER_EXT,f.source); if(!vs||!fs) { ++bad; say("pair %d did not compile\n%s\n%s\n",i,v.source.c_str(),f.source.c_str()); }
             else { const GLuint p=glCreateProgram(); glAttachShader(p,vs); glAttachShader(p,fs); glLinkProgram(p); GLint ok=0; glGetProgramiv(p,GL_LINK_STATUS,&ok); if(!ok) { ++bad; say("pair %d did not link\n",i); } glDeleteProgram(p); }
             if(vs) glDeleteShader(vs); if(fs) glDeleteShader(fs);
