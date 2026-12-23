@@ -211,7 +211,13 @@ def emit_hybrid(address, name, items, raw):
               "    extern bool matrix_array(ppc::Ctx&);",
               "    if (matrix_array(c)) return;",
               "#endif"]
-    L.append("    ppc::Ctx lc; lc.mem = c.mem;")
+    # This mask test reads one word. Keep the registers local and read through the caller's map.
+    mask_test = address == "8003EDD0"
+    if mask_test:
+        allowed = {"lwz", "cmpl", "addi", "cmpi", "rlwinm", "slw", "and", "neg", "or"}
+        if any(it[0] == "op" and it[1] not in allowed for it in items):
+            raise ValueError("unexpected mask test operation")
+    L.append("    ppc::Ctx lc;" if mask_test else "    ppc::Ctx lc; lc.mem = c.mem;")
     for b, ops in sorted(specialised.items()):
         L.append("    uint8_t* const P%d = ppc::hp(c, c.r[%d]); bool stamped%d = false;" % (b, b, b))
     copy_in, copy_out, flush = [], [], []
@@ -271,7 +277,11 @@ def emit_hybrid(address, name, items, raw):
             roles = ROLES[name_].split()
             vals = [int(x) if re.fullmatch(r"-?\d+", x) else x for x in args]
             base = vals[1] if len(vals) > 1 and roles[1] == "Ib" else None
-            if name_ in SPEC_LOAD | SPEC_STORE and base in specialised:
+            if mask_test and name_ == "lwz":
+                if vals != [0, 3, 4]:
+                    raise ValueError("unexpected mask test load")
+                L.append("    lc.r[0] = ppc::rd32(c, lc.r[3] + 4);")
+            elif name_ in SPEC_LOAD | SPEC_STORE and base in specialised:
                 d = vals[2]; P = "(P%d + (%d))" % (base, d)
                 if name_ == "lwz": L.append("    lc.r[%d] = ld32(%s);" % (vals[0], P))
                 elif name_ == "lbz": L.append("    lc.r[%d] = *%s;" % (vals[0], P))

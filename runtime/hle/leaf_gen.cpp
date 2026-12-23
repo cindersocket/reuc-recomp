@@ -1558,7 +1558,7 @@ void slow_Leaf_8003EDD0(ppc::Ctx& c) {
 }  // namespace
 static void fast_Leaf_8003EDD0(ppc::Ctx& c) {   // fn_8003EDD0
     if (leaf_off(0x8003EDD0)) { slow_Leaf_8003EDD0(c); return; }
-    ppc::Ctx lc; lc.mem = c.mem;
+    ppc::Ctx lc;
     lc.r[0] = c.r[0];
     lc.r[3] = c.r[3];
     lc.r[4] = c.r[4];
@@ -1568,7 +1568,7 @@ static void fast_Leaf_8003EDD0(ppc::Ctx& c) {   // fn_8003EDD0
     lc.cr[0] = c.cr[0];
     lc.xer_so = c.xer_so; lc.xer_ca = c.xer_ca; lc.xer_ov = c.xer_ov;
 L_8003EDD0:;
-    ppc::op_lwz(lc, 0, 3, 4);
+    lc.r[0] = ppc::rd32(c, lc.r[3] + 4);
     ppc::op_cmpl(lc, 0, 4, 0);
     if (ppc::crbit(lc, 2) == false) goto L_8003EDE4;
     ppc::op_addi(lc, 3, 0, 1);

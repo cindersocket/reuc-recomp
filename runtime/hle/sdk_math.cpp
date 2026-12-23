@@ -209,6 +209,9 @@ void hle_PSMTXCopy(ppc::Ctx& c) {
 #if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)
 // The whole loop of 802647AC (one matrix times an array of them), for finite inputs in memory the loop can reach without a check.
 namespace {
+#if defined(__vita__) && defined(__ARM_NEON) && defined(UC_RELAXED_FMA)
+#include "concat_vfp.h"
+#endif
 using RowBytes = PPC_VECTOR(uint8_t,16);
 using Row = PPC_VECTOR(float,4);
 
@@ -246,7 +249,7 @@ SDK_INLINE bool bounded(PS k) {
     return std::fabs(k.p0) <= 0x1p62f && std::fabs(k.p1) <= 0x1p62f;
 }
 
-SDK_INLINE Row concat_row(Row a, const Matrix34& b, PS k) {
+template<bool unit> SDK_INLINE Row concat_row(Row a, const Matrix34& b, PS k) {
     Row r;
     #pragma GCC unroll 4
     for (unsigned col = 0; col < 4; ++col) {
@@ -255,14 +258,20 @@ SDK_INLINE Row concat_row(Row a, const Matrix34& b, PS k) {
         r[col] = float(ppc::fused(b.rows[2][col],a[2],v));
     }
     // The final ps_madd uses both lanes. Even k[0] = 0 can change signed zero.
+    if constexpr(unit) {
+        // The signed product with +0 still matters when the accumulated value is -0.
+        r[2] += std::copysign(0.0f,a[2]);
+        r[3] += a[3];
+        return r;
+    }
     r[2] = float(ppc::fused(k.p0,a[2],r[2]));
     r[3] = float(ppc::fused(k.p1,a[3],r[3]));
     return r;
 }
-SDK_INLINE void concat_matrix(const Matrix34& a, const Matrix34& b, uint8_t* dst, PS k) {
+template<bool unit> SDK_INLINE void concat_matrix(const Matrix34& a, const Matrix34& b, uint8_t* dst, PS k) {
     #pragma GCC unroll 3
     for (unsigned row = 0; row < 3; ++row)
-        store_row(dst+16*row,concat_row(a.rows[row],b,k));
+        store_row(dst+16*row,concat_row<unit>(a.rows[row],b,k));
 }
 }
 
@@ -287,33 +296,83 @@ bool matrix_array(ppc::Ctx& c) {
     for (unsigned j = 0; j < size; j += 48)
         if (!bounded(Matrix34(in+j))) return false;
 
-    ppc::op_stwu(c,1,1,-96);
-    for (int i = 31; i >= 27; --i) {
-        ppc::op_stfd(c,i,1,16*(i-26));
-        ppc::op_psq_st(c,i,1,16*(i-26)+8,0,0);
-    }
+    // Same-binary comparison with the previous native loop, including its register spills.
+#ifdef UC_VITA_CODE
+    static const bool baseline = std::getenv("UC_MATRIX_OFF") != nullptr;
+#else
+    constexpr bool baseline = false;
+#endif
     auto* out = ppc::hp(c,dst);
-    gx::note_write_range(dst,size);
-    for (unsigned j = 0; j < size; j += 48)
-        concat_matrix(a,Matrix34(in+j),out+j,k);
-
+    if (baseline) {
+        ppc::op_stwu(c,1,1,-96);
+        for (int i = 31; i >= 27; --i) {
+            ppc::op_stfd(c,i,1,16*(i-26));
+            ppc::op_psq_st(c,i,1,16*(i-26)+8,0,0);
+        }
+        gx::note_write_range(dst,size);
+        for (unsigned j = 0; j < size; j += 48)
+            concat_matrix<false>(a,Matrix34(in+j),out+j,k);
+    } else {
+        // GQR0 is zero. Keep the guest spills but avoid rechecking the pair format on every access.
+        uc::rollback_note_range(sp,96);
+        auto* frame = ppc::hp(c,sp);
+        const uint32_t back = _byteswap_ulong(c.r[1]);
+        std::memcpy(frame,&back,4);
+        for (int i = 31; i >= 27; --i) {
+            auto* slot = frame+16*(i-26);
+            const uint64_t bits = _byteswap_uint64(std::bit_cast<uint64_t>(c.f[i]));
+            std::memcpy(slot,&bits,8);
+            const PS pair(c.f[i],c.ps1[i]);
+            put_pair(slot+8,pair);
+            // lfd restores the original double, while ps1 retains its round trip through float.
+            c.ps1[i] = pair.p1;
+        }
+        gx::note_write_range(dst,size);
+        if (std::bit_cast<uint32_t>(k.p0)==0 && k.p1==1) {
+#if defined(__vita__) && defined(__ARM_NEON) && defined(UC_RELAXED_FMA)
+            static const bool vfp_off = std::getenv("UC_ARRAY_VFP_OFF") != nullptr;
+            if (!vfp_off) concat_vfp(ppc::hp(c,left),in,out,n);
+            else
+#endif
+            {
+                for (unsigned j = 0; j < size; j += 48)
+                    concat_matrix<true>(a,Matrix34(in+j),out+j,k);
+            }
+        } else {
+            for (unsigned j = 0; j < size; j += 48)
+                concat_matrix<false>(a,Matrix34(in+j),out+j,k);
+        }
+    }
     c.r[0] = n-1;
     c.r[4] += size-48;
     c.r[5] += size-48;
     c.r[6] = constant;
     c.ctr = 0;
     c.poll_count += n-2;
-    for (int i = 0; i < 6; ++i) {
-        ppc::op_psq_l(c,i,3,i*8,0,0);
-        ppc::op_psq_l(c,i+6,4,i*8,0,0);
+    if (baseline) {
+        for (int i = 0; i < 6; ++i) {
+            ppc::op_psq_l(c,i,3,i*8,0,0);
+            ppc::op_psq_l(c,i+6,4,i*8,0,0);
+        }
+        ppc::op_psq_l(c,12,5,0,0,0);
+        ppc::op_psq_l(c,13,5,8,0,0);
+        for (int i = 31; i >= 27; --i) {
+            ppc::op_psq_l(c,i,1,16*(i-26)+8,0,0);
+            ppc::op_lfd(c,i,1,16*(i-26));
+        }
+        c.r[1] += 96;
+        return true;
     }
-    ppc::op_psq_l(c,12,5,0,0,0);
-    ppc::op_psq_l(c,13,5,8,0,0);
-    for (int i = 31; i >= 27; --i) {
-        ppc::op_psq_l(c,i,1,16*(i-26)+8,0,0);
-        ppc::op_lfd(c,i,1,16*(i-26));
-    }
-    c.r[1] += 96;
+    const auto restore = [&](int first, const uint8_t* p, unsigned count) {
+        for (unsigned i = 0; i < count; ++i) {
+            const auto pair = read_pair(p+8*i);
+            c.f[first+i] = pair.p0;
+            c.ps1[first+i] = pair.p1;
+        }
+    };
+    restore(0,ppc::hp(c,left),6);
+    restore(6,in+size-48,6);
+    restore(12,out+size-48,2);
     return true;
 }
 #endif
@@ -654,6 +713,9 @@ void collision_loop_continue(ppc::Ctx& c) {
 void hle_SegmentTriangleHit(ppc::Ctx& c) {
     if (!segment_triangle_hit(c) && c.lr == kCollisionLoopReturn) collision_loop_continue(c);
 }
+#ifdef UC_VITA_CODE
+#include "collision_native.h"
+#endif
 
 // Two tiny routines of the game's collision code that run thousands of times a frame (together ~7% of the heavy window), written on host memory.
 // 801316C8: initialises the 40-byte bounds record at r3 (six floats f1, one float f0, two zero words). 800462E8: the constructor of the 3.6 KB hit

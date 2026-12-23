@@ -31,6 +31,22 @@ inline void put(uint8_t* dst,double value) {
     bits=_byteswap_ulong(bits); std::memcpy(dst,&bits,4);
 }
 #ifndef UC_TRACE_MEM
+inline void write_euler(Ctx& c,uint32_t out,const double* values,double zero) {
+    const double a=values[0],b=values[1],d=values[2],e=values[3],f=values[4],g=values[5];
+    const double ga=rounded(g*a),fb=rounded(f*b),fa=rounded(f*a),gb=rounded(g*b);
+    const double result=rounded(fa+rounded(gb*e));
+    // This bounded core has no guest safe point and writes the complete matrix.
+    gx::note_write_range(out,48);
+    auto* dst=ppc::hp(c,out);
+    put(dst+32,-e); put(dst,rounded(a*d)); put(dst+16,rounded(b*d));
+    put(dst+36,rounded(d*g)); put(dst+40,rounded(d*f));
+    put(dst+4,rounded(rounded(ga*e)-fb)); put(dst+24,rounded(rounded(fb*e)-ga));
+    put(dst+8,rounded(gb+rounded(fa*e)));
+    put(dst+12,zero); put(dst+28,zero); put(dst+44,zero); put(dst+20,result);
+    c.r[3]=out;
+    const double regs[6]={zero,result,gb,b,g,fa};
+    for(unsigned i=0;i<6;++i) c.f[i]=c.ps1[i]=regs[i];
+}
 bool euler_fast(Ctx& c) {
     const uint32_t out=c.r[31],sp=c.r[1],constant=c.r[2]-4888;
     if(euler_off || !ram(out,48) || !ram(sp,88) || !ram(constant,4)
@@ -45,21 +61,7 @@ bool euler_fast(Ctx& c) {
         if((bits&0x7FFFFFFFu)>0x3F800000u) return false;
         float value; std::memcpy(&value,&bits,4); values[i]=value;
     }
-    const double a=values[0],b=values[1],d=values[2],e=values[3],f=values[4],g=values[5];
-    const double zero=number(c,constant);
-    const double ga=rounded(g*a),fb=rounded(f*b),fa=rounded(f*a),gb=rounded(g*b);
-    const double result=rounded(fa+rounded(gb*e));
-    // This bounded core has no guest safe point and writes the complete matrix.
-    gx::note_write_range(out,48);
-    auto* dst=ppc::hp(c,out);
-    put(dst+32,-e); put(dst,rounded(a*d)); put(dst+16,rounded(b*d));
-    put(dst+36,rounded(d*g)); put(dst+40,rounded(d*f));
-    put(dst+4,rounded(rounded(ga*e)-fb)); put(dst+24,rounded(rounded(fb*e)-ga));
-    put(dst+8,rounded(gb+rounded(fa*e)));
-    put(dst+12,zero); put(dst+28,zero); put(dst+44,zero); put(dst+20,result);
-    c.r[3]=out;
-    const double regs[6]={zero,result,gb,b,g,fa};
-    for(unsigned i=0;i<6;++i) c.f[i]=c.ps1[i]=regs[i];
+    write_euler(c,out,values,number(c,constant));
     return true;
 }
 bool sincos_bounded(Ctx& c) {
@@ -294,3 +296,84 @@ void hle_SkeletonBox(Ctx& c) {
 #endif
     skeleton_original(c);
 }
+
+#ifdef UC_VITA_CODE
+#include "euler_fused.h"
+#include "list_arrays.h"
+#include "axis_matrix.h"
+#ifdef UC_AXIS_TEST
+#include "../../tools/vita_profile/test_axis_matrix.h"
+#endif
+void hle_AxisMatrix(ppc::Ctx& c) {
+#ifdef UC_AXIS_TEST
+    static bool tested = false;
+    if (!tested) {
+        tested = true;
+        axis_test::verify(c);
+    }
+#endif
+#ifndef UC_TRACE_MEM
+    static const bool off = std::getenv("UC_AXIS_OFF") != nullptr;
+    if (!off && axis_matrix::run(c)) return;
+#endif
+    ppc::op_stwu(c,1,1,-352);
+    uc::call_indirect(c,0x800581AC);
+}
+#endif
+
+#ifdef UC_VITA_CODE
+#include "joint_step.h"
+void hle_JointStep(ppc::Ctx& c) {
+#ifndef UC_TRACE_MEM
+    static const bool off = std::getenv("UC_JOINT_OFF") != nullptr;
+    if (!off && joint_step::run(c)) return;
+#endif
+    ppc::op_stwu(c,1,1,-288);
+    uc::call_indirect(c,0x8017FF00);
+}
+#endif
+
+#ifdef UC_VITA_CODE
+#include "joint_basis.h"
+void hle_JointBasis(ppc::Ctx& c) {
+#ifndef UC_TRACE_MEM
+    static const bool off = std::getenv("UC_BASIS_OFF") != nullptr;
+    if (!off && joint_basis::run(c)) return;
+#endif
+    ppc::op_stwu(c,1,1,-864);
+    uc::call_indirect(c,0x8018010C);
+}
+#endif
+
+#ifdef UC_VITA_CODE
+#include "joint_weights.h"
+void hle_JointWeights(ppc::Ctx& c) {
+#ifndef UC_TRACE_MEM
+    static const bool off = std::getenv("UC_WEIGHTS_OFF") != nullptr;
+    if (!off && joint_weights::run(c)) return;
+#endif
+    ppc::op_stwu(c,1,1,-96);
+    uc::call_indirect(c,0x8017F240);
+}
+#endif
+
+#ifdef UC_VITA_CODE
+#include "sample_curve.h"
+#include "animation_sample.h"
+void hle_SampleCurve(ppc::Ctx& c) {
+#ifndef UC_TRACE_MEM
+    static const bool off = std::getenv("UC_CURVE_OFF") != nullptr;
+    if (!off && sample_curve::run(c)) return;
+#endif
+    ppc::op_stwu(c,1,1,-32);
+    uc::call_indirect(c,0x80369E6C);
+}
+void hle_AnimationSample(ppc::Ctx& c) {
+#ifndef UC_TRACE_MEM
+    static const bool off = std::getenv("UC_SAMPLE_OFF") != nullptr;
+    if (!off && animation_sample::run(c)) return;
+#endif
+    ppc::op_stwu(c,1,1,-608);
+    uc::call_indirect(c,0x80163DC8);
+}
+#endif

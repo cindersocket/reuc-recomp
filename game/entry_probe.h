@@ -31,5 +31,18 @@ PictureProbeStats picture_probe_stats();
 #ifdef UC_TRACE
 #define UC_ENTER(a) UC_FN_COUNT_HOOK(a) UC_MT_SCOPE(a) auto uc_prompt_scope=uc::prompt_scope<a>(c); auto uc_audio_scope=uc::audio_start_scope<a>(c); auto uc_post_scope=uc::mods::post_scope<a>(c); do { if constexpr((a)==0x80049D64u)uc::audio_wait_ready(c); ppc::trace_enter(a); uc::gx_audit_enter(a,c); if constexpr((a)==0x80068DD8u)uc::audio_gap_audit_request(c); if constexpr((a)==0x802E3C10u || (a)==0x802E3C94u)uc::audio_gap_audit_wpad(c,a); if constexpr((a)==0x800676A0u)uc::game_event_probe(c); if constexpr((a)==0x8038BC60u || (a)==0x803CFA84u)uc::picture_entry_probe(c,a); if constexpr((a)==0x8038AEB0u)uc::layout_entry_probe(c); if (uc::mods::hook_enter<a>(c)) return; } while(0)
 #else
-#define UC_ENTER(a) UC_FN_COUNT_HOOK(a) UC_MT_SCOPE(a) auto uc_prompt_scope=uc::prompt_scope<a>(c); auto uc_audio_scope=uc::audio_start_scope<a>(c); auto uc_post_scope=uc::mods::post_scope<a>(c); do { if constexpr((a)==0x80049D64u)uc::audio_wait_ready(c); if constexpr((a)==0x80068DD8u)uc::audio_gap_audit_request(c); if constexpr((a)==0x802E3C10u || (a)==0x802E3C94u)uc::audio_gap_audit_wpad(c,a); if constexpr((a)==0x800676A0u)uc::game_event_probe(c); if constexpr((a)==0x8038BC60u || (a)==0x803CFA84u)uc::picture_entry_probe(c,a); if constexpr((a)==0x8038AEB0u)uc::layout_entry_probe(c); if (uc::mods::hook_enter<a>(c)) return; } while(0)
+#if defined(UC_VITA_CODE) && !defined(UC_TRACE_MEM)
+#ifdef UC_GX_STREAM
+bool vita_list_array(ppc::Ctx&,bool);
+#define UC_ARRAY_ENTRY(a) if constexpr ((a)==0x80289B34u || (a)==0x80289C2Cu) { if (vita_list_array(c,(a)==0x80289C2Cu)) return; }
+#else
+#define UC_ARRAY_ENTRY(a)
+#endif
+bool vita_euler_matrix(ppc::Ctx&);
+#define UC_EULER_ENTRY(a) if constexpr ((a)==0x803949B8u) { if (vita_euler_matrix(c)) return; }
+#else
+#define UC_EULER_ENTRY(a)
+#define UC_ARRAY_ENTRY(a)
+#endif
+#define UC_ENTER(a) UC_FN_COUNT_HOOK(a) UC_MT_SCOPE(a) auto uc_prompt_scope=uc::prompt_scope<a>(c); auto uc_audio_scope=uc::audio_start_scope<a>(c); auto uc_post_scope=uc::mods::post_scope<a>(c); do { if constexpr((a)==0x80049D64u)uc::audio_wait_ready(c); if constexpr((a)==0x80068DD8u)uc::audio_gap_audit_request(c); if constexpr((a)==0x802E3C10u || (a)==0x802E3C94u)uc::audio_gap_audit_wpad(c,a); if constexpr((a)==0x800676A0u)uc::game_event_probe(c); if constexpr((a)==0x8038BC60u || (a)==0x803CFA84u)uc::picture_entry_probe(c,a); if constexpr((a)==0x8038AEB0u)uc::layout_entry_probe(c); if (uc::mods::hook_enter<a>(c)) return; UC_EULER_ENTRY(a) UC_ARRAY_ENTRY(a) } while(0)
 #endif
