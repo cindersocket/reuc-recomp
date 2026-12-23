@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <pthread.h>
+#include <utility>
 #ifdef __vita__
 #include "../vita_cores.h"
 #endif
