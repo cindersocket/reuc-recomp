@@ -193,4 +193,67 @@ Vita TV, 500 MHz, mean of the last four checkpoints (retrace 1260 to 1440), one 
 - They are spread over about 100 functions, the largest 3.5%. Many only write starting values into buffers used in between (collision records, constructors): those cannot be left out, only made cheaper, and the largest are natives already.
 - So no second case like the skeleton box is left in the game's code, and the rest of the frame has to come from elsewhere.
 
-**The main thread now (211 ms):** translated game code 59 ms, graphics front end about 80 ms plus most of the 14 ms in `malloc`, native replacements of game functions the rest. Comparing (`memcmp`) takes 13 ms and copying (`memcpy`) 17 ms, nearly all in the front end.
+**The main thread at that point (211 ms):** translated game code 59 ms, graphics front end about 80 ms plus most of the 14 ms in `malloc`, native replacements of game functions the rest. Comparing (`memcmp`) takes 13 ms and copying (`memcpy`) 17 ms, nearly all in the front end.
+
+
+**The next steps**, same method:
+
+| Step | Frame | Main thread |
+|---|---|---|
+| Start of this table | 226.1 ms | 211.3 ms |
+| Matrix products of a model as one batch (802647AC), smaller checks in helpers | 224.6 | 209.9 |
+| Matrix loads keep the material of the next draw, repeated draws share a state block | 215.0 | 200.1 |
+| Display lists remember what they derived; draws are built in the queue | 204.4 | 189.5 |
+| Guest copies at once (80235294), triangle loop, scheduler counters without text | 201.8 | 187.0 |
+| The same with a profile-guided build (`scripts/vita/pgo.sh`) | 189.8 | 176.6 |
+
+- **Profile-guided build.** The gain is instruction cache misses, not fewer instructions. The profile fits only the sources, options and compiler it was made with, so it is never committed. The toolchain's library has no value counters here: branch counts only.
+- **Dropped: keeping decoded vertices of recorded lists.** In the fight 270 of 270 such draws are recorded again in every frame.
+
+## The graphics front end beside the game: the raw command stream (2026-12-22)
+
+Until here the natives of the graphics library built the draws on the game's thread. On the console a second processor does that: the library writes command bytes and the graphics chip reads them, together with display lists, vertices, matrices and textures in memory. `UC_GX_STREAM` (CMake option, needs code translated with `project/gx-stream.cfg` as well) goes back to that split.
+
+| Part | Where |
+|---|---|
+| The game's library translated again; `guest <address>` in a cfg takes back an `hle` line | `project/gx-stream.cfg`, `common/analyzer/config.cpp` |
+| Bytes stored to 0xCC008000 go to a buffer of two halves | `runtime/gx_stream.h`, `runtime/hle/gx_stream.cpp` |
+| The command processor: registers, lists, arrays, textures in, draw packets out | `renderer/gx_command.cpp` |
+| Its thread, the draw-done signal, the end of a batch | `StreamReader` in `runtime/hle/gx.cpp` |
+
+**Who owns what.** The guest's thread writes bytes and never reads the processor's state. The reader owns all registers and kept meshes, and only reads guest memory. Packets are published in order through the queue the renderer had before.
+
+**When the game may go on.** It waits for draw-done before it reuses memory. The signal comes when the batch of the request *before* has been read: the game keeps two sets of lists, matrices and vertices and changes a set only a frame later. `UC_GX_STREAM_STRICT=1` signals only when the renderer is done with everything before the request. The film player is the exception, it reuses a picture without waiting: while its decoder is alive (state other than 99 at 801426D4), the guest waits for the reader.
+
+**What marks a change.** Stores mark no pages in this mode. The real chip does not see a store either until the game flushes the range from the cache (DCFlushRange, DCStoreRange, `dcbf`, `dcbst`), so the flush marks it; disc reads, locked-cache transfers and recorded lists mark their own range. A stamp is taken before the bytes are read, because the guest runs meanwhile.
+
+**Evidence**, recorded fight, 1184 frames and 24 memory marks, Mac: equal with the reader inline (latest moment), on its thread, and slowed by 0.3, 3 and 6 ms a job; `UC_GX_CACHE_VERIFY=1` decodes everything that was kept again and finds nothing out of date; 120 runs stopped at different moments end cleanly. That covers this recording, not every scene of the game.
+
+**Differences from the front end it replaces** (`packet_compare --meaning`): geometry, matrices and textures equal in all compared frames. The cull mode of 34 shapes and a material colour of 302 effect shapes differ in the two fight frames looked at. The original code (80373D00) writes these registers to the chip and not to the library's shadow copy, which the old front end reads. The stream is therefore probably right and the other ports wrong, but no picture has been compared yet. The flags for the late aim of the reticle are missing in the stream.
+
+**Vita TV, 500 MHz**
+
+| Build | Frame | Main thread | |
+|---|---|---|---|
+| Before | 201.8 ms | 187.0 ms | |
+| Stream thrown away | 125.2 | 110.8 | the game without graphics |
+| Read on the game's thread | 171.5 | 157.3 | the reader costs about 46 ms |
+| Read on core 1 | 158.9 | 144.6 | the game waits for the reader |
+| Reader may be one batch behind, but the film rule was always on | 159.5 | 144.6 | the film player's update runs in every frame |
+| Film rule only while a decoder is alive, stores mark no pages | **116.9** | **102.8** | second run 117.2 / 103.1 |
+| The same as a profile-guided build | **110.4** | **97.7** | one run |
+
+**The three kinds of graphics work.** Removed: the page marks of all stores and the shadow bookkeeping. Moved to another core: decoding, state, textures, packets, about 46 ms. Left on the game's thread: the library writing its bytes and waiting for the signal. The library's functions are translated code and part of the 56 ms below.
+
+**The game's thread now (about 101 ms):** translated code 56 ms in 421 functions (the ten largest 11 ms), native replacements of game functions about 33 ms, waiting for other guest threads 12 ms. By call tree (Mac, share of the work without waiting): actors and logic 8003D1AC 27%, effects and draw calls 8003D2F4 22%, model animation with its hit tests 8003A864 21%, views and draw lists 8003A46C 15%, the rest 15%.
+
+**What could run beside the game next.** A survey of guest memory on the Mac, from retrace 1200: six animation passes (8003A864) with 576 model steps (80383200), stack and locked cache left out.
+- Model steps of one pass share written memory in four small regions only: 806A5600..806A5FE3 (sparse), 806AB600..806AB753, 806C3A90..93 and 806C3C68..6F. A split by model needs its own copy of these, of the stack and of the locked cache for each worker, and the outer passes stay in order. The addresses are observed reuse in one scene, not a proof for all.
+- Drawing (8003A46C) and the next frame's logic (8003D1AC) share hundreds of written bytes in every frame, some of them as real input. Whole phases must not overlap.
+
+**Other guest threads (12.7 ms a frame).** Mostly the decoder of the streamed music (802FCE2C and below) and the sound thread (800F72BC). They take turns with the game thread.
+
+**Open**
+- The input of a frame can be a batch older when the game runs ahead of the reader. Measure trigger to picture with a live renderer before choosing between this and `UC_GX_STREAM_STRICT`.
+- Two of the first four full runs on the console did not end by themselves after the last checkpoint. Not reproduced on the Mac.
+- Never measured: 444 MHz, a real renderer on core 2.
