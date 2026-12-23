@@ -21,7 +21,7 @@ void hle_GXCopyDisp(Ctx&);
 void gx_take_aim(); void gx_stream_wait_present();   // gx.cpp
 void views_wait(Ctx&, uint32_t);
 namespace views_split {
-constexpr uint32_t kViews = 0x8003A46Cu, kParticles = 0x801CC230u, kTopLayer = 0x802160F8u, kCopy = 0x80285838u, kSoundUpdate = 0x8004A3CCu, kTimeStep = 0x804D331Cu, kView = 0x8043A720u;
+constexpr uint32_t kViews = 0x8003A46Cu, kParticles = 0x801CC230u, kDisplay = 0x80215CD8u, kTopLayer = 0x802160F8u, kCopy = 0x80285838u, kSoundUpdate = 0x8004A3CCu, kTimeStep = 0x804D331Cu, kView = 0x8043A720u;
 using Time = std::chrono::steady_clock::time_point;
 bool timing() { static const bool on = std::getenv("UC_VIEWS_TIME") != nullptr; return on; }
 double since(Time start) { return timing() ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() : 0; }
@@ -29,9 +29,11 @@ Time now() { return timing() ? std::chrono::steady_clock::now() : Time{}; }
 // The worker's steps, in the order of their commands: the particles of a frame and the top layer of its screen display (the last things its effects draw), the copy of the finished picture, the next frame's views.
 struct Step { Ctx ctx{}; uint32_t entry = 0; };
 struct Split {
-    Step steps[8];              // a ring: posted counts the ones handed over, finished the ones done
+    Step steps[16];             // a ring: posted counts the ones handed over, finished the ones done
     uint32_t posted = 0; std::atomic<uint32_t> finished{0};
     Step* views = nullptr;      // the views' step, if they have been handed over
+    uint32_t world = 0;         // the object lists of the frame function
+    uint32_t display = 0;       // posted after the screen display was handed over; 0: it was not, or it is done
     bool copied = false;        // the picture's copy is the worker's; the draw-done request after it is left out
     uc::GxStreamOut out;        // where its commands go: the command buffer
     const Ctx* game = nullptr;
@@ -70,7 +72,7 @@ void measure(Split& s, uint32_t at, Time asked) {
 }
 void run(Split& s) {   // the next step
     const uint32_t index = s.finished.load(std::memory_order_relaxed);
-    Step& step = s.steps[index & 7]; const Time start = now();
+    Step& step = s.steps[index & 15]; const Time start = now();
     if (step.entry == kViews) s.woke = now();
     try {
         if (s.error) {}
@@ -97,7 +99,7 @@ void* thread(void*) {
     return nullptr;
 }
 Step& prepare(Split& s, const Ctx& c, uint32_t entry) {
-    Step& step = s.steps[s.posted & 7];
+    Step& step = s.steps[s.posted & 15];
     step.ctx = c; step.ctx.r[1] = uc::kViewsStackTop - 16; step.ctx.gx = &s.out; step.ctx.poll_count = 0; step.entry = entry;
     return step;
 }
@@ -192,7 +194,7 @@ void lists(Ctx& c) {
 }
 }   // namespace views_split
 
-bool views_thread(const Ctx& c) { for (const auto& step : views_split::state.steps) if (&c == &step.ctx) return true; return false; }
+bool views_thread(const Ctx& c) { const auto& steps = views_split::state.steps; const auto at = reinterpret_cast<uintptr_t>(&c); return at >= reinterpret_cast<uintptr_t>(steps) && at < reinterpret_cast<uintptr_t>(steps + std::size(steps)); }
 // Draw-done and the sound update of the views: the game's thread does them. The time step (801582C8) too: every part of the logic sets it again.
 bool views_draw_done(Ctx& c) { if (!views_thread(c)) return false; views_split::state.draw_done = true; return true; }
 void views_wait(Ctx& c, uint32_t at) {
@@ -250,23 +252,43 @@ void views_read(Ctx& c, uint32_t at) {
         wait = ppc::rd32(c, ppc::rd32(c, ppc::rd32(c, c.r[13] - 27768) + 4) + c.r[4] * 68) & 4;
     if (wait) views_wait(c, at);
 }
-// 801CC230, the particles, is the last thing the effects draw: the worker does it, and the game goes on with the end of the frame and the next one's logic.
-bool views_particles(Ctx& c) {
+// What 8003D2F4 is going to draw: true if it is the effects of a level and the top layer, in this order, and nothing else.
+bool views_level_only(Ctx& c, uint32_t world) {
+    static constexpr uint32_t kDraws[] = {0x80066A9Cu, views_split::kTopLayer};
+    unsigned found = 0;
+    for (uint32_t i = 0; i < 64; ++i) for (uint32_t o = ppc::rd32(c, world + 4 * i + 4); o; o = ppc::rd32(c, o + 24)) {
+        if (ppc::rd32(c, o + 4) || ppc::rd32(c, o) == 1) continue;
+        if (found == 2 || ppc::rd32(c, ppc::rd32(c, o + 292) + 16) != kDraws[found]) return false;
+        ++found;
+    }
+    return found == 2;
+}
+// The parts of the effects 80066A9C, in their order. From one of them on the worker draws them, and the game goes on with the end of the frame and the next one's logic.
+bool views_effects(Ctx& c, uint32_t at) {
     using namespace views_split;
     Split& s = state;
+    static constexpr std::pair<uint32_t, uint32_t> kParts[] = {{0x8003A900u, 0x8003F818u}, {0x800F323Cu, 0x80066AF0u}, {0x801AEF8Cu, 0x80066AFCu}, {0x800503D0u, 0x80066B04u}, {kDisplay, 0x80066B08u}, {kParticles, 0x80066B0Cu}};   // function, return address
     static const bool on = [] { const char* text = std::getenv("UC_PARTICLES_SPLIT"); return !text || std::atoi(text) != 0; }();   // UC_PARTICLES_SPLIT=0: only the views
-    if (!on || !mode() || views_thread(c) || s.open || c.lr != 0x80066B0Cu || uc::gx_stream_out.list || uc::rollback_memory_base) return false;
-    if (ppc::rd32(c, kTimeStep) != ppc::rd32(c, kTimeStep + 4)) return false;   // slow motion, see settled()
-    // A running fade (two at +136 and +1128 of 8044A8E8, running: +32; a third kind if +23 is set) or a timed filter (its length +1496) moves on when it is drawn, and the input and the scripts look at it.
-    constexpr uint32_t kFilters = 0x8044A8E8u;
-    if (ppc::rd8(c, kFilters + 136 + 32) || ppc::rd8(c, kFilters + 1128 + 32) || ppc::rd8(c, kFilters + 23) || ppc::rd32(c, kFilters + 1496)) return false;
-    static Ctx look; look = c; prepare_camera(look, kView);
-    // The particles publish the camera (8013D35C), and the input aims with it at the end of the frame: the same values now.
-    const uint32_t slot = look.r[1] + 16;
-    for (const auto& [get, to] : {std::pair{0x8037D32Cu, 0x8044B4E0u}, {0x8037D38Cu, 0x8044B510u}, {0x8037CE54u, 0x8044B590u}}) { look.r[4] = to; call(look, get, 0x8013D3D8u, slot); }
-    open(s, c, mode() == 2);
-    ++s.particles; s.opened = now(); prepare(s, c, kParticles);
-    post(s);
+    static const int from = [] { const char* text = std::getenv("UC_EFFECTS_FROM"); return text ? std::atoi(text) : 4; }();   // the first part, 0 to 4
+    if (!on || !mode() || views_thread(c)) return false;
+    const int part = int(std::find_if(std::begin(kParts), std::end(kParts), [&](const auto& p) { return p.first == at; }) - std::begin(kParts)) - 1;
+    if (part < from || c.lr != kParts[part + 1].second) return false;
+    if (part < 0 && !views_level_only(c, s.world)) return false;
+    if (!s.open) {
+        if (uc::gx_stream_out.list || uc::rollback_memory_base) return false;
+        if (ppc::rd32(c, kTimeStep) != ppc::rd32(c, kTimeStep + 4)) return false;   // slow motion, see settled()
+        // A running fade (two at +136 and +1128 of 8044A8E8, running: +32; a third kind if +23 is set) or a timed filter (its length +1496) moves on when it is drawn, and the input and the scripts look at it.
+        constexpr uint32_t kFilters = 0x8044A8E8u;
+        if (ppc::rd8(c, kFilters + 136 + 32) || ppc::rd8(c, kFilters + 1128 + 32) || ppc::rd8(c, kFilters + 23) || ppc::rd32(c, kFilters + 1496)) return false;
+        static Ctx look; look = c; prepare_camera(look, kView);
+        // The particles publish the camera (8013D35C), and the input aims with it at the end of the frame: the same values now.
+        const uint32_t slot = look.r[1] + 16;
+        for (const auto& [get, to] : {std::pair{0x8037D32Cu, 0x8044B4E0u}, {0x8037D38Cu, 0x8044B510u}, {0x8037CE54u, 0x8044B590u}}) { look.r[4] = to; call(look, get, 0x8013D3D8u, slot); }
+        open(s, c, mode() == 2); s.opened = now();
+    } else if (s.views || s.copied || c.gx->at != s.side) { views_wait(c, at); return false; }   // something was drawn between two parts
+    s.particles += at == kParticles;
+    prepare(s, c, at); post(s);
+    if (at == kDisplay) s.display = s.posted;
     return true;
 }
 bool views_top_layer(Ctx& c) {   // 802160F8, after the particles
@@ -292,6 +314,16 @@ bool views_no_draw_done(Ctx& c) {   // GXDrawDone
     if (state.copied && !state.views && c.lr == 0x8003A6F0u) return true;
     views_wait(c, 0x80284990u); return false;
 }
+// 8003C6C4 reads the controllers at the end of the frame and moves the sight, which the screen display draws: the display's step comes first.
+void views_before_input(Ctx& c) {
+    using namespace views_split;
+    Split& s = state;
+    if (!s.display || views_thread(c)) return;
+    const auto due = [&] { return int32_t(s.finished.load(std::memory_order_acquire) - s.display) < 0; };
+    if (s.threaded) for (unsigned turns = 0; due();) model_split::pause(turns);
+    else while (due()) run(s);
+    s.display = 0;
+}
 // 80158208 sets the time step from the retraces of the last frame (r3, at most 5). The particles read it: when it changes, they come first. One retrace is
 // a measured step (game_pacing.cpp), which always changes.
 void views_new_step(Ctx& c) {
@@ -310,6 +342,7 @@ bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set 
     if (s.open && s.views) throw std::logic_error("the frame function was entered twice");
     const uint32_t clock = c.r[22] - 22884, pads = c.r[20] - 22504, world = c.r[21] + 4344, view = c.r[25] - 22752;
     if (view != kView) throw std::logic_error("the views are elsewhere");
+    s.world = world;
     c.r[4] = 4; call(c, 0x80029CF4, 0x8003F67C, clock);
     const uint32_t first = c.r[3];
     call(c, 0x800A8108, 0x8003F688, c.r[23] - 8088);

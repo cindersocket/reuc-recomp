@@ -30,20 +30,36 @@ constexpr int kDefault = 0;
 constexpr uint32_t kNone = 0xFFFFFFFFu, kSmall = 8;   // a group with fewer children stays on one core
 int mode = 0;   // read at the first group: the console sets its options in main()
 
-struct Split {
-    Ctx ctx{};                               // the worker's registers
-    const Ctx* game = nullptr;               // those of the game's thread, which computes the group
+constexpr int kWorkers = 2;
+struct Worker {
+    Ctx ctx{};                               // its registers
+    uint32_t scratch = 0, stack = 0;         // its scratch memory and the top of its guest stack
     float scratch_float = 0; uint32_t scratch_object[2] = {};
-    bool active = false, threaded = false, serving = false;   // written by the game's thread while the worker is idle or waits for it
-    uint32_t children = 0, count = 0, pass = 0, r5 = 0, r6 = 0, lr = 0;   // of the group; r5, r6: what every child is called with
-    std::atomic<uint32_t> next{0}, at[2] = {kNone, kNone};   // the child each core works on (never above the real one), kNone: none
-    std::atomic<uint32_t> asked{0};          // guest function the worker wants the game's thread to run with the worker's registers; 0: none
-    std::atomic<bool> stop{false}, failed{false}, busy{false};
+    std::atomic<uint32_t> asked{0};          // guest function that the game's thread is to run with these registers; 0: none
+    std::atomic<bool> busy{false};
     std::exception_ptr error;
     uc::Doorbell bell; bool started = false;
 };
-Split& state = *new Split;   // never destroyed: the worker may still wait on it when the program ends
+struct Split {
+    Worker workers[kWorkers];
+    int helpers = 1;                         // how many of them work: UC_MODEL_WORKERS
+    const Ctx* game = nullptr;               // the registers of the game's thread, which computes the group
+    bool active = false, threaded = false;   // written by the game's thread while the workers are idle
+    std::atomic<const Worker*> serving{nullptr};   // whose function the game's thread runs now
+    uint32_t children = 0, count = 0, pass = 0, r5 = 0, r6 = 0, lr = 0;   // of the group; r5, r6: what every child is called with
+    std::atomic<uint32_t> next{0}, at[1 + kWorkers] = {kNone, kNone, kNone};   // the child each core (0: the game's, 1 and 2: the workers') works on (never above the real one), kNone: none
+    std::atomic<bool> stop{false}, failed{false};
+    Split() { workers[0].scratch = uc::kModelScratch; workers[0].stack = uc::kModelStackTop; workers[1].scratch = uc::kModelScratch2; workers[1].stack = uc::kModelStackTop2; }
+};
+Split& state = *new Split;   // never destroyed: a worker may still wait on it when the program ends
 struct Stopped {};
+Worker* worker_of(const Ctx& c) { for (Worker& w : state.workers) if (&c == &w.ctx) return &w; return nullptr; }
+// True if no other core works on a child before the one of this core.
+bool first(const Split& s, int core) {
+    const uint32_t mine = s.at[core].load();
+    for (int i = 0; i <= s.helpers; ++i) if (i != core && s.at[i].load() < mine) return false;
+    return true;
+}
 
 inline void pause(unsigned& turns) {
     if (++turns < 64) return;
@@ -71,57 +87,62 @@ uint32_t take(Split& s, int core) {
     s.at[core] = index < s.count ? index : kNone;
     return index < s.count ? index : kNone;
 }
-// The game's thread: runs what the worker has asked for, as soon as no earlier child is unfinished here.
+// The game's thread: runs what the workers have asked for, as soon as no earlier child is unfinished.
 void serve(Split& s) {
-    const uint32_t function = s.asked.load(std::memory_order_acquire);
-    if (!function || s.at[1].load() > s.at[0].load()) return;
-    struct Serving { Split& s; ~Serving() { s.serving = false; } } serving{s};
-    s.serving = true;
-    uc::call_translated(s.ctx, function);
-    s.serving = false;
-    s.asked.store(0, std::memory_order_release);
+    for (int i = 0; i < s.helpers; ++i) {
+        Worker& w = s.workers[i];
+        const uint32_t function = w.asked.load(std::memory_order_acquire);
+        if (!function || !first(s, i + 1)) continue;
+        struct Serving { Split& s; ~Serving() { s.serving = nullptr; } };
+        { Serving serving{s}; s.serving = &w; uc::call_translated(w.ctx, function); }
+        w.asked.store(0, std::memory_order_release);
+    }
 }
-void work(Split& s) {
+bool busy(const Split& s) { for (const Worker& w : s.workers) if (w.busy.load(std::memory_order_acquire)) return true; return false; }
+void work(Split& s, int index) {
+    Worker& w = s.workers[index];
     try {
-        for (uint32_t i; !s.stop && (i = take(s, 1)) != kNone;) child(s.ctx, s, i, nullptr);
+        for (uint32_t i; !s.stop && (i = take(s, index + 1)) != kNone;) child(w.ctx, s, i, nullptr);
     } catch (const Stopped&) {
-    } catch (...) { s.error = std::current_exception(); s.failed = true; }
-    s.at[1] = kNone;
-    s.busy.store(false, std::memory_order_release);
+    } catch (...) { w.error = std::current_exception(); s.failed = true; }
+    s.at[index + 1] = kNone;
+    w.busy.store(false, std::memory_order_release);
 }
-void* thread(void*) {
-    Split& s = state;
+void* thread(void* argument) {
+    Split& s = state; const int index = int(reinterpret_cast<intptr_t>(argument));
 #ifdef __vita__
-    const char* const text = std::getenv("UC_MODEL_CORE");
-    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), uc::vita_core_mask(text && text[0] >= '0' && text[0] <= '2' ? text[0] - '0' : 2));
+    const char* const text = std::getenv(index ? "UC_MODEL_CORE2" : "UC_MODEL_CORE");
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), uc::vita_core_mask(text && text[0] >= '0' && text[0] <= '2' ? text[0] - '0' : 2 - index));
     uc::vita_short_jobs_first();   // the views may be drawing on the same core (views_split.h), at the end of a frame for 7 ms
 #endif
 #ifdef UC_MODEL_AUDIT
     uc::model_thread = true;
 #endif
-    for (;;) { s.bell.wait(); work(s); }
+    for (;;) { s.workers[index].bell.wait(); work(s, index); }
     return nullptr;
 }
-void start(Split& s) {
-    if (!s.started) {
+void start(Split& s, int index) {
+    Worker& w = s.workers[index];
+    if (!w.started) {
         pthread_attr_t attributes; pthread_attr_init(&attributes); pthread_attr_setstacksize(&attributes, 1 << 20);
 #ifdef __APPLE__
         pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
         pthread_t id;
-        if (pthread_create(&id, &attributes, thread, nullptr)) throw std::runtime_error("cannot start the model thread");
-        pthread_attr_destroy(&attributes); pthread_detach(id); s.started = true;
+        if (pthread_create(&id, &attributes, thread, reinterpret_cast<void*>(intptr_t(index)))) throw std::runtime_error("cannot start the model thread");
+        pthread_attr_destroy(&attributes); pthread_detach(id); w.started = true;
     }
-    s.busy = true;
-    s.bell.ring();
+    w.busy = true;
+    w.bell.ring();
 }
-// The end of a group, also when an exception leaves it: the worker is idle afterwards.
+// The end of a group, also when an exception leaves it: the workers are idle afterwards.
 struct Finish {
     Split& s; bool ok = false;
     ~Finish() {
         if (!ok) s.stop = true;
-        for (unsigned turns = 0; s.busy.load(std::memory_order_acquire);) pause(turns);
-        s.stop = false; s.active = false; s.asked = 0; s.at[0] = s.at[1] = kNone;
+        for (unsigned turns = 0; busy(s);) pause(turns);
+        s.stop = false; s.active = false; for (Worker& w : s.workers) w.asked = 0;
+        for (auto& at : s.at) at = kNone;
     }
 };
 }   // namespace model_split
@@ -131,26 +152,32 @@ bool model_gate(Ctx& c, uint32_t function) {
     using namespace model_split;
     if (!mode) return false;
     Split& s = state;
-    if (&c == &s.ctx) {
-        if (!s.threaded || s.serving) return false;
-        s.asked.store(function, std::memory_order_release);
-        for (unsigned turns = 0; s.asked.load(std::memory_order_acquire);) { if (s.stop) throw Stopped{}; pause(turns); }
+    if (Worker* const w = worker_of(c)) {
+        if (!s.threaded || s.serving == w) return false;
+        w->asked.store(function, std::memory_order_release);
+        for (unsigned turns = 0; w->asked.load(std::memory_order_acquire);) { if (s.stop) throw Stopped{}; pause(turns); }
         return true;
     }
     if (!s.active || !s.threaded || &c != s.game || s.serving) return false;   // also an interrupt handler or another guest thread: not a model, nothing to wait for
-    for (unsigned turns = 0; s.at[1].load() < s.at[0].load() && !s.failed;) { serve(s); pause(turns); }
+    for (unsigned turns = 0; !first(s, 0) && !s.failed;) { serve(s); pause(turns); }
     return false;
 }
-bool model_no_locked_cache(Ctx& c) { if (!model_split::state.active) return false; c.r[3] = 0; return true; }
+bool views_thread(const Ctx&);
+bool model_no_locked_cache(Ctx& c) { if (!model_split::state.active && !views_thread(c)) return false; c.r[3] = 0; return true; }
 // The accessors of the shared scratch memory, for the worker's registers.
 bool model_scratch(Ctx& c, uint32_t function) {
     using namespace model_split;
+    if (views_thread(c)) {   // skinning uses the first of them
+        if (function < 0x8037A580u) throw std::logic_error("shared scratch memory on the views' thread");
+        c.r[3] = uc::kViewsScratch + (function == 0x8037A58Cu ? 0x6000u : 0); return true;
+    }
     if (!mode) return false;
-    Split& s = state;
-    if (&c != &s.ctx) return false;
+    Worker* const w = worker_of(c);
+    if (!w) return false;
+    Worker& s = *w;
     switch (function) {
-    case 0x8037A580u: case 0x8037A59Cu: case 0x8037A5A8u: case 0x8037A5B4u: case 0x8037A5C0u: c.r[3] = uc::kModelScratch; return true;
-    case 0x8037A58Cu: c.r[3] = uc::kModelScratch + 0x6000u; return true;
+    case 0x8037A580u: case 0x8037A59Cu: case 0x8037A5A8u: case 0x8037A5B4u: case 0x8037A5C0u: c.r[3] = s.scratch; return true;
+    case 0x8037A58Cu: c.r[3] = s.scratch + 0x6000u; return true;
     case 0x80056360u: s.scratch_float = float(c.f[1]); return true;
     case 0x80056368u: c.f[1] = c.ps1[1] = s.scratch_float; return true;
     case 0x80137A60u: s.scratch_object[1] = s.scratch_object[0]; s.scratch_object[0] = c.r[3]; return true;
@@ -162,14 +189,17 @@ bool model_scratch(Ctx& c, uint32_t function) {
 }
 // 8013939C (r3: to) and 8013932C (r4: from) copy a rotation.
 void model_rotation(Ctx& c, int pointer) {
-    if (c.r[pointer] == uc::kModelRotation && model_split::mode && &c == &model_split::state.ctx) c.r[pointer] = uc::kModelScratch + 0x7000u;
+    if (c.r[pointer] == uc::kModelRotation && views_thread(c)) c.r[pointer] = uc::kViewsScratch + 0x7000u;
+    if (c.r[pointer] == uc::kModelRotation && model_split::mode) if (const auto* w = model_split::worker_of(c)) c.r[pointer] = w->scratch + 0x7000u;
 }
 bool views_thread(const Ctx& c);   // runtime/hle/views_split.h
 // ppc::poll_slow. A group can also belong to the views, beside which the game's thread goes on and keeps its safe points.
-bool model_poll_held(Ctx& c) { return views_thread(c) || (model_split::state.active && (&c == model_split::state.game || &c == &model_split::state.ctx)); }
+bool model_poll_held(Ctx& c) { return views_thread(c) || (model_split::state.active && (&c == model_split::state.game || model_split::worker_of(c))); }
 bool vita_model_group(Ctx& c) {
     using namespace model_split;
+    if (views_thread(c)) return false;   // skinning on the views' thread: the helper belongs to the game's
     static const bool on = (mode = [] { const char* text = std::getenv("UC_MODEL_SPLIT"); wipe = std::getenv("UC_MODEL_WIPE") != nullptr; return text ? std::atoi(text) : kDefault; }()) != 0;
+    static const int helpers = [] { const char* text = std::getenv("UC_MODEL_WORKERS"); return text && text[0] == '2' ? 2 : 1; }();
     const uint32_t pass = c.r[4];
     static const uint32_t passes = [] { const char* text = std::getenv("UC_MODEL_PASSES"); return text ? uint32_t(std::strtoul(text, nullptr, 0)) : 0x16u; }();   // bit n: pass n (test)
     if (!on || (pass != 1 && pass != 2 && pass != 4) || !(passes >> pass & 1) || uc::rollback_memory_base) return false;
@@ -190,18 +220,19 @@ bool vita_model_group(Ctx& c) {
         hle_PSMTXConcat(c);
     }
     s.count = ppc::rd32(c, group + 228); s.children = ppc::rd32(c, group + 220); s.pass = pass;
-    s.game = &c; s.ctx = c; s.ctx.r[1] = uc::kModelStackTop - 16; ppc::wr32(s.ctx, s.ctx.r[1], 0);
+    s.game = &c; s.helpers = helpers;
+    for (int i = 0; i < helpers; ++i) { Worker& w = s.workers[i]; w.ctx = c; w.ctx.r[1] = w.stack - 16; ppc::wr32(w.ctx, w.ctx.r[1], 0); }
     const uint32_t polls = c.poll_count;
-    s.next = 0; s.at[0] = s.at[1] = 0; s.threaded = mode == 2; s.active = true;
+    s.next = 0; for (int i = 0; i <= helpers; ++i) s.at[i] = 0; s.threaded = mode == 2; s.active = true;
 
     {
         Finish finish{s};
         if (s.threaded) {
-            start(s);
+            for (int i = 0; i < helpers; ++i) start(s, i);
             for (uint32_t i; !s.failed && (i = take(s, 0)) != kNone;) { child(c, s, i, kept); s.at[0] = kNone; serve(s); }
             s.at[0] = kNone;
-            for (unsigned turns = 0; s.busy.load(std::memory_order_acquire);) { serve(s); pause(turns); }
-        } else for (uint32_t i = 0; i < s.count; ++i) child(i & 1 ? s.ctx : c, s, i, i & 1 ? nullptr : kept);
+            for (unsigned turns = 0; busy(s);) { serve(s); pause(turns); }
+        } else for (uint32_t i = 0; i < s.count; ++i) { const uint32_t core = i % (helpers + 1); child(core ? s.workers[core - 1].ctx : c, s, i, core ? nullptr : kept); }
         finish.ok = true;
     }
     if (wipe) [[unlikely]] {
@@ -209,10 +240,11 @@ bool vita_model_group(Ctx& c) {
         std::memset(ppc::hp(c, 0x806A5600u), 0xA5, 0x618C); std::memset(ppc::hp(c, uc::kModelRotation), 0xA5, 16);
         std::memset(ppc::hp(c, 0x806C3A90u), 0xA5, 4); std::memset(ppc::hp(c, 0x806C3C68u), 0xA5, 8);
     }
-    if (s.failed) { s.failed = false; std::rethrow_exception(std::exchange(s.error, nullptr)); }
+    if (s.failed) { s.failed = false; std::exception_ptr error; for (Worker& w : s.workers) if (auto e = std::exchange(w.error, nullptr)) error = e; std::rethrow_exception(error); }
     if (ppc::rd32(c, group + 228) != s.count) throw std::logic_error("a model changed its group");
     std::memcpy(c.r + 13, kept + 13, 19 * sizeof(uint32_t)); c.r[1] = sp + 48; c.lr = back;
-    const uint32_t total = (c.poll_count - polls) + (s.ctx.poll_count - polls), due = ((polls & 0x7FFu) + total) >> 11;
+    uint32_t total = c.poll_count - polls; for (int i = 0; i < helpers; ++i) total += s.workers[i].ctx.poll_count - polls;
+    const uint32_t due = ((polls & 0x7FFu) + total) >> 11;
     c.poll_count = polls + total;
     for (uint32_t i = 0; i < due; ++i) ppc::poll_slow(c);
     return true;

@@ -447,9 +447,24 @@ Full recording on the Mac, 2,924 frames: split off, one thread and two threads g
 Both workers are now woken by a kernel semaphore on the console (`runtime/doorbell.h`) instead of a condition variable.
 Before that, two of about ten console runs did not end properly after the last checkpoint: in one, with the particles on the game's thread, that thread still stood in a group of models. Since then 19 runs in a row have ended by themselves. This fits a lost wake-up, but the cause was not seen directly.
 
-**Open: a stalled sanitizer run.** The last ThreadSanitizer run of this step made no progress for 60 s at retrace 1154, after 19 of 82 marks, while other builds ran on the same computer. Not yet known whether it is a deadlock or only slowness. No run without the sanitizer has stalled there, on the Mac or on the console. Up to that point it reported writes of values that do not change (camera, time step, model flags), the effect flags that the waits above are for, and the known reference count of a packet.
+**ThreadSanitizer.** The full recording ends properly with all 82 marks and equal frames. It reports writes of values that do not change (camera, time step, model flags), the effect flags that the waits above are for, and the known reference count of a packet. An earlier run made no progress for 60 s at retrace 1154 while other builds ran on the same computer. That did not happen again in one run on an idle computer; most likely the computer was overloaded, but no thread stacks were taken then.
 
 Not checked: slow motion and scenes outside the recording, a real renderer, 444 MHz.
+
+**Skinning and all effects on the worker, not timed yet** (`UC_EFFECTS_FROM`: the first part that the worker does; -1: the skinning matrices 8003A900, 0: 800F323C, 1: 801AEF8C, 2: 800503D0, 3: the screen display 80215CD8, 4: the particles, the default until the console has been measured). Each part is a step of its own in the worker's queue.
+- The controllers are read at the end of the frame (8003C6C4) and move the sight, which the screen display draws: the game waits there until the display's step is done. Without that wait the last draw of 414 frames had moved when the steps ran as late as possible; with two threads on the Mac the worker always won that race and nothing showed.
+- Skinning goes to the worker only if the frame draws the effects of a level and the top layer and nothing else (`views_level_only`): on other screens other objects draw, and record display lists, while the command buffer is the worker's.
+- On the worker skinning runs without the model worker, which belongs to the game's thread, and with scratch memory of its own (`kViewsScratch`).
+
+Full recording on the Mac, starts 0 and -1: one and two threads, with and without the model worker, equal the original order in all digests of all 2,924 frames (with the empty batch kept for the test). One and two threads have equal live memory at all 82 marks without the model worker, and with it if leftover bytes are wiped (`UC_MODEL_WIPE=1`). Without wiping, two runs of the same setting differ too, also with the views split off: which core took which model shows in bytes that are never read. With start 4 and wiping one word differs at 5 marks, an old address in the stack of one core or the other.
+
+ThreadSanitizer, full recording: nothing new for start 0. For start -1 one more report: 803669B0 writes texture palette addresses into the display list of a material while the reader reads it. This happens when an effect is made. Counted over the recording, 39 of about 100 bindings (80364F00) changed bytes, each time the first one of a newly loaded resource, which nothing has drawn yet; every later one writes the same bytes again.
+
+The time on the console is open. The parts before the particles take about 7 ms there and skinning 3.1 ms with the model worker's help, so more on one core; core 2 also has the models. It may be that a later start is the fastest.
+
+**Models on three cores, not timed yet** (`UC_MODEL_WORKERS=2`, default 1; `UC_MODEL_CORE2`: the second worker's core, 1 if not set). 8003A864 takes 14.5 ms of samples a frame and 13.4 of them are inside the children of its groups, so a third core can save at most about 4 ms. The second worker has registers, stack and scratch memory of its own (93F10000 to 93F30000). A sound event or random number of a child still runs on the game's thread, and only when no core has an earlier child left.
+
+Full recording on the Mac: three cores, the same steps on one, and three cores together with skinning and all effects on the views' worker give the original draws in all 2,924 frames. Live memory with leftovers wiped: equal between one and three threads except one word at 5 marks, the address in a worker's stack described above. ThreadSanitizer with everything on: nothing new. On the console core 1 also has the command reader and the sound mixer.
 
 **Rejected: a cache of the texture matrices already loaded.** Console, three rounds: 70.84 / 71.14 / 70.69 ms off, 71.60 / 71.14 / 71.01 on. The comparison costs what the skipped loads save.
 
