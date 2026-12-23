@@ -1,6 +1,6 @@
 #pragma once
-// The models of a group on two cores (docs/spikes/V1-vita-cpu-and-translator.md, "The loop to split"). 80380EC8 with r4 = 1 computes a group's own matrix (virtual function at
-// +48) and then every child of the group (virtual function at +12). Both cores take the children in order from one list. What the children share, and what happens to it here:
+// The models of a group on two cores (docs/spikes/V1-vita-cpu-and-translator.md, "The loop to split"). 80380EC8 runs one pass (r4) over a group:
+// something for the group itself, then every child (virtual function at +12). Pass 1 computes the poses, 2 and 4 what drawing needs from them. Both cores take the children in order from one list. What the children share, and what happens to it here:
 //   scratch memory behind accessor functions  the worker has its own (model_scratch); nothing depends on what an earlier child left in it
 //   80538508, a rotation                      80198EB8 hands it to 8018DD4C in static memory; the worker has its own (model_rotation)
 //   the locked cache                          not used while the split is on (model_no_locked_cache): the game then works in ordinary memory, as it does when the cache is taken
@@ -20,6 +20,7 @@
 #ifdef UC_MODEL_AUDIT
 namespace uc { extern thread_local bool model_thread; }
 #endif
+void hle_PSMTXConcat(Ctx&);
 namespace model_split {
 #ifdef __vita__
 constexpr int kDefault = 2;
@@ -34,7 +35,7 @@ struct Split {
     const Ctx* game = nullptr;               // those of the game's thread, which computes the group
     float scratch_float = 0; uint32_t scratch_object[2] = {};
     bool active = false, threaded = false, serving = false;   // written by the game's thread while the worker is idle or waits for it
-    uint32_t group = 0, children = 0, count = 0, r5 = 0;
+    uint32_t children = 0, count = 0, pass = 0, r5 = 0, r6 = 0, lr = 0;   // of the group; r5, r6: what every child is called with
     std::atomic<uint32_t> next{0}, at[2] = {kNone, kNone};   // the child each core works on (never above the real one), kNone: none
     std::atomic<uint32_t> asked{0};          // guest function the worker wants the game's thread to run with the worker's registers; 0: none
     std::atomic<bool> stop{false}, failed{false}, busy{false};
@@ -59,7 +60,7 @@ void child(Ctx& c, const Split& s, uint32_t index, const uint32_t* kept) {
     if (wipe) [[unlikely]] { if (kept) c.r[1] = uc::kModelScratch + 0xFFF0u; wipe_stack(c); }
     if (kept) std::memcpy(c.r + 14, kept + 14, 18 * sizeof(uint32_t));
     const uint32_t object = ppc::rd32(c, s.children + 4 * index);
-    c.r[3] = object; c.r[4] = 1; c.r[5] = s.r5; c.r[6] = s.group + 60; c.lr = 0x80381040u;
+    c.r[3] = object; c.r[4] = s.pass; c.r[5] = s.r5; c.r[6] = s.r6; c.lr = s.lr;
     c.r[12] = c.ctr = ppc::rd32(c, ppc::rd32(c, object) + 12);
     uc::call_indirect(c, c.ctr);
     c.r[1] = sp;
@@ -151,7 +152,7 @@ bool model_scratch(Ctx& c, uint32_t function) {
     Split& s = state;
     if (&c != &s.ctx) return false;
     switch (function) {
-    case 0x8037A580u: case 0x8037A5A8u: c.r[3] = uc::kModelScratch; return true;
+    case 0x8037A580u: case 0x8037A59Cu: case 0x8037A5A8u: case 0x8037A5B4u: case 0x8037A5C0u: c.r[3] = uc::kModelScratch; return true;
     case 0x8037A58Cu: c.r[3] = uc::kModelScratch + 0x6000u; return true;
     case 0x80056360u: s.scratch_float = float(c.f[1]); return true;
     case 0x80056368u: c.f[1] = c.ps1[1] = s.scratch_float; return true;
@@ -160,7 +161,7 @@ bool model_scratch(Ctx& c, uint32_t function) {
     case 0x80137A80u: c.r[3] = s.scratch_object[0] = s.scratch_object[1]; s.scratch_object[1] = 0; return true;
     case 0x80137A94u: case 0x80137AA0u: c.r[4] = c.r[3]; c.r[3] = s.scratch_object[0]; uc::call_translated(c, 0x802A703Cu); return true;
     }
-    throw std::logic_error("a model on the second core uses scratch memory it has no copy of");   // 8037A59C, 8037A5B4, 8037A5C0: never seen
+    return false;
 }
 // 8013939C (r3: to) and 8013932C (r4: from) copy a rotation.
 void model_rotation(Ctx& c, int pointer) {
@@ -170,17 +171,26 @@ bool model_poll_held() { return model_split::state.active; }   // ppc::poll_slow
 bool vita_model_group(Ctx& c) {
     using namespace model_split;
     static const bool on = (mode = [] { const char* text = std::getenv("UC_MODEL_SPLIT"); wipe = std::getenv("UC_MODEL_WIPE") != nullptr; return text ? std::atoi(text) : kDefault; }()) != 0;
-    if (!on || c.r[4] != 1 || uc::rollback_memory_base) return false;
+    const uint32_t pass = c.r[4];
+    static const uint32_t passes = [] { const char* text = std::getenv("UC_MODEL_PASSES"); return text ? uint32_t(std::strtoul(text, nullptr, 0)) : 0x16u; }();   // bit n: pass n (test)
+    if (!on || (pass != 1 && pass != 2 && pass != 4) || !(passes >> pass & 1) || uc::rollback_memory_base) return false;
     Split& s = state;
     const uint32_t group = c.r[3], parent = c.r[5], r6 = c.r[6], back = c.lr;
     if (s.active || ppc::rd32(c, group + 228) < kSmall) return false;                      // a group inside a child, or a small one: the original function
-    if (ppc::rd32(c, group + 212) && (ppc::rd16(c, group + 218) & 1)) return false;   // the group has a callback
+    if (ppc::rd32(c, group + 212) && (ppc::rd16(c, group + 218) & pass)) return false;   // the group has a callback for this pass
     uint32_t kept[32]; std::memcpy(kept, c.r, sizeof kept);
     const uint32_t sp = c.r[1] - 48;
     ppc::wr32(c, sp, c.r[1]); ppc::wr32(c, sp + 52, back); ppc::wr32(c, sp + 8, parent); c.r[1] = sp;
-    c.r[4] = r6; c.r[5] = sp + 8; c.lr = 0x80380FC8u; c.r[12] = c.ctr = ppc::rd32(c, ppc::rd32(c, group) + 48);
-    uc::call_indirect(c, c.ctr);
-    s.group = group; s.count = ppc::rd32(c, group + 228); s.children = ppc::rd32(c, group + 220); s.r5 = ppc::rd32(c, sp + 8);
+    s.r5 = parent; s.r6 = r6; s.lr = pass == 2 ? 0x80381114u : 0x8038123Cu;
+    if (pass == 1) {   // the group's own matrix
+        c.r[4] = r6; c.r[5] = sp + 8; c.lr = 0x80380FC8u; c.r[12] = c.ctr = ppc::rd32(c, ppc::rd32(c, group) + 48);
+        uc::call_indirect(c, c.ctr);
+        s.r5 = ppc::rd32(c, sp + 8); s.r6 = group + 60; s.lr = 0x80381040u;
+    } else if (pass == 4) {   // the same as the camera sees it
+        c.r[3] = r6; c.r[4] = group + 60; c.r[5] = group + 108; c.lr = 0x803811C8u;
+        hle_PSMTXConcat(c);
+    }
+    s.count = ppc::rd32(c, group + 228); s.children = ppc::rd32(c, group + 220); s.pass = pass;
     s.game = &c; s.ctx = c; s.ctx.r[1] = uc::kModelStackTop - 16; ppc::wr32(s.ctx, s.ctx.r[1], 0);
     const uint32_t polls = c.poll_count;
     s.next = 0; s.at[0] = s.at[1] = 0; s.threaded = mode == 2; s.active = true;
