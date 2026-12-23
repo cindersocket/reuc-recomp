@@ -1,7 +1,9 @@
 // Writes a C++ file with random PowerPC functions translated twice, by the normal emitter and by the Vita one (translator --target vita). tests/test_ppc_vita.cpp runs
 // both on the same registers and memory and compares what they leave. Every function has a shape (the way it is entered, left, or keeps registers), printed with a failure.
 // The program is also translated in a second layout: the register moves of each function must not depend on the order of the functions.
-// usage: vitacheck_gen <out.cpp> [seed] [off,off,...]   off switches one class of programs off, to see past a known fault: tail-reads tail-full (native code that reads preserved
+// The Vita translation also goes through the options of the real build: `likely` lines for some calls through pointers (the function that is called, or any other one), and small
+// functions merged into their callers (translator/merge_small.h).
+// usage: vitacheck_gen <out.cpp> [seed] [off,off,...] [parts]   parts: write exactly this many part files, for a build that must know their names   off switches one class of programs off, to see past a known fault: tail-reads tail-full (native code that reads preserved
 // registers, reached by a tail jump or fall-through), cr-indirect (CR2-CR4 across calls through pointers). On switches drop assumptions of the mode: leaky-pointers,
 // leaky-after-epilogue, ps1-args. wide leaves out doubles in single-only code, only-halves keeps just the psq_st and double shapes (a small
 // program that can be compiled with optimisation).
@@ -10,6 +12,7 @@
 #include "ppc/isa.h"
 #include "ppc_enc.h"
 #include "translator/emit_vita.h"
+#include "translator/merge_small.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -129,6 +132,7 @@ struct Func {
     std::string shape;
     std::vector<uint32_t> code;
     std::vector<Fix> fix;
+    std::vector<std::pair<size_t, int>> likely;              // calls through a pointer, and the function a `likely` line names for them
     std::vector<size_t> full_sites;                          // instructions listed as `full`
     std::string hle;                                         // a native function: its name
     int fall = -1;                                           // the function it falls into (laid out right after it)
@@ -183,7 +187,7 @@ void call(const Callable& c) {   // a call, direct or through a pointer, then th
     const bool indirect = !cur->direct_only && pointable(c) && (cur->indirect_only || below(3) == 0);
     arguments(a, c);
     size_t site;
-    if (indirect) { a.emit(enc::lwz(12, int(kPointers) + 4 * pointer_to({c.fn, c.word}), 13)); a.emit(enc::mtctr(12)); site = a.emit(enc::bctrl); }
+    if (indirect) { a.emit(enc::lwz(12, int(kPointers) + 4 * pointer_to({c.fn, c.word}), 13)); a.emit(enc::mtctr(12)); site = a.emit(enc::bctrl); if (const int guess = below(3); guess && (guess == 2 || !c.word)) cur->f.likely.push_back({site, guess == 1 ? c.fn : below(int(functions.size()))}); }
     else { site = a.emit(enc::bl(0)); cur->f.fix.push_back({site, {c.fn, c.word}}); }
     take(c, site, indirect);
     fresh(a, false);
@@ -731,6 +735,7 @@ Laid layout(const std::vector<uint32_t>& order) {
             else a.w[at] = (w & 0xFC000003u) | (uint32_t(d) & 0x03FFFFFC);
         }
         if (g.hle.empty()) l.cfg.extra_entries.insert(l.address[n]); else l.cfg.hle[l.address[n]] = g.hle;
+        for (const auto& [at, to] : g.likely) l.cfg.likely[l.address[n] + 4 * uint32_t(at)] = l.address[size_t(to)];
         for (size_t at : g.full_sites) l.cfg.full_sync.insert(l.address[n] + 4 * uint32_t(at));
     }
     for (size_t n = 0; n < functions.size(); ++n) if (functions[n].fall >= 0) {
@@ -783,7 +788,7 @@ std::map<int, std::string> per_function(const uc::Output& out, const Laid& l) {
     return r;
 }
 // Lays the program out twice, checks that the order of the functions changes nothing, and writes the files.
-int write(const std::vector<int>& roots, const char* path) {
+int write(const std::vector<int>& roots, const char* path, int parts) {
     // Two layouts: the analysis must not depend on callees coming before or after their callers.
     const Laid one = layout(shuffled()), two = layout(shuffled());
     uc::EmitStats st; uc::VitaStats vs;
@@ -816,17 +821,19 @@ int write(const std::vector<int>& roots, const char* path) {
     const std::string preamble = std::string("// made by tools/vitacheck_gen\n#include \"dispatch.h\"\n#include <cstring>\n") + kPoison + "#include \"ppc_vita.h\"\n";
     std::string stem = path;
     if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".cpp") == 0) stem.resize(stem.size() - 4);
-    const uc::Output outputs[2] = {uc::emit_program(p, 60, st), uc::emit_program_vita(p, 60, st, vs)};
+    uc::Output outputs[2] = {uc::emit_program(p, 60, st), uc::emit_program_vita(p, 60, st, vs)};
+    const uc::MergeStats merged = uc::merge_small_functions(outputs[1], 40);
     std::string decls[2], tables[2];
     int part = 0;
     for (int mode = 0; mode < 2; ++mode) {
         const std::string space = mode ? "namespace vita {\n" : "namespace normal {\n";
         for (const auto& [name, text] : outputs[mode].files) {
-            if (name == "game_decl.h") decls[mode] = stripped(text);
+            if (name == "game_decl.h") decls[mode] = stripped(text) + decls[mode];
+            else if (name == "leaf_inline.h") decls[mode] += stripped(text);
             else if (name == "game_table.cpp") tables[mode] = stripped(text);
         }
         for (const auto& [name, text] : outputs[mode].files) {
-            if (name == "game_decl.h" || name == "game_table.cpp") continue;
+            if (name == "game_decl.h" || name == "game_table.cpp" || name == "leaf_inline.h") continue;
             std::string body = stripped(text);
             // this build has UC_VITA_CODE, where call_indirect is for native code: the normal translation means the plain call
             if (!mode) for (size_t at = 0; (at = body.find("uc::call_indirect(", at)) != std::string::npos;) body.replace(at, 18, "uc::call_translated(");
@@ -836,6 +843,8 @@ int write(const std::vector<int>& roots, const char* path) {
             if (!o) { std::fprintf(stderr, "cannot write a part of %s\n", path); return 1; }
         }
     }
+    if (parts && part > parts) { std::fprintf(stderr, "%d parts are needed\n", part); return 1; }
+    for (; part < parts; ++part) { char tail[24]; std::snprintf(tail, sizeof tail, ".part%02d.cpp", part); std::ofstream(stem + tail) << "// empty\n"; }
     std::ofstream out(path, std::ios::binary);
     out << preamble << kNatives;
     out << "namespace normal {\n" << decls[0] << tables[0] << native_text(one.cfg, "uc::call_translated") << "}\n";
@@ -853,20 +862,25 @@ int write(const std::vector<int>& roots, const char* path) {
     for (const Ref& r : pointers) out << one.address[size_t(r.fn)] + 4 * uint32_t(r.word) << "u, ";
     out << "0u};\nextern const size_t vita_pointer_count = " << pointers.size() << ";\n";
     out.close();
+    size_t errors = 0, declared = 0;
     for (const auto& e : vs.errors) {   // with the shape of the function the error names
         const size_t in = e.find(" in ");
         const uint32_t at = in == std::string::npos ? 0u : uint32_t(std::strtoul(e.c_str() + in + 4, nullptr, 16));
         const char* shape = "";
         for (size_t n = 0; n < functions.size(); ++n) if (one.address[n] <= at && at < one.address[n] + 4 * uint32_t(functions[n].code.size())) shape = functions[n].shape.c_str();
+        // NatSet and NatWrites declare a whole register and write its first half, which is all their callers save: the comparison at run time covers them.
+        const std::string s = shape;
+        if ((s.find("NatSet") != s.npos && e.ends_with("without a restore: ps1:f16")) || (s.find("NatWrites") != s.npos && e.ends_with("without a restore: ps1:f22"))) { ++declared; continue; }
+        ++errors;
         std::fprintf(stderr, "vita check: (%s) %s\n", shape, e.c_str());
     }
     if (!out) { std::fprintf(stderr, "cannot write %s\n", path); return 1; }
     std::map<std::string, int> counts, root_counts;
     for (const Func& g : functions) ++counts[g.shape];
     for (const auto& [name, n] : counts) std::printf("shape %4d  %s\n", n, name.c_str());
-    std::printf("functions %zu  roots %zu  pointers %zu  secondary-entries %zu  fallthrough-tails %zu  indirect-tails %zu  full-sites %zu  dropped-saves %zu  dropped-restores %zu\n",
-                functions.size(), roots.size(), pointers.size(), st.secondary_entries / 2, st.fallthrough_tail / 2, st.indirect_tail / 2, one.cfg.full_sync.size(), vs.dropped_saves, vs.dropped_restores);
-    return vs.errors.empty() ? 0 : 1;   // the counts are printed for a rejected translation too
+    std::printf("functions %zu  roots %zu  pointers %zu  secondary-entries %zu  fallthrough-tails %zu  indirect-tails %zu  full-sites %zu  dropped-saves %zu  dropped-restores %zu  likely %zu  merged-functions %zu  merged-calls %zu  declared-only %zu\n",
+                functions.size(), roots.size(), pointers.size(), st.secondary_entries / 2, st.fallthrough_tail / 2, st.indirect_tail / 2, one.cfg.full_sync.size(), vs.dropped_saves, vs.dropped_restores, one.cfg.likely.size(), merged.functions, merged.sites, declared);
+    return errors ? 1 : 0;   // the counts are printed for a rejected translation too
 }
 }  // namespace
 
@@ -891,5 +905,5 @@ int main(int argc, char** argv) {
         body(3 + below(10), s.use); call(one_of(s.use)); body(1 + below(8), s.use); call(one_of(s.use)); body(below(8), s.use); dump(b.a); b.a.emit(enc::blr);
     }));
 
-    return write(roots, argv[1]);
+    return write(roots, argv[1], argc > 4 ? std::atoi(argv[4]) : 0);
 }

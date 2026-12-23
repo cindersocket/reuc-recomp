@@ -2,6 +2,8 @@
 #include "dol_builder.h"
 #include "ppc_enc.h"
 #include "translator/emit.h"
+#include "translator/emit_vita.h"
+#include "translator/merge_small.h"
 #include <cstdio>
 using namespace enc;
 
@@ -159,6 +161,52 @@ int main() {
         for (const auto& [name,source]:emitted.files)
             if(name=="game_table.cpp") registered=source.find("{0x80003104u, fn_80003100_80003104}")!=std::string::npos;
         CHECK(registered);
+    }
+    // merge_small_functions: a small function and a wrapper around it move into their callers; loops, large functions and circles stay
+    {
+        const auto fn=[](const char* at,const std::string& body) { return "void fn_"+std::string(at)+"(ppc::Ctx& c) {\n"+body+"}\n"; };
+        const std::string one="  /*80000000*/ { op(l); }\n", end="  ppc::trap(0x80000004, \"fell off the end of function X\");\n";
+        uc::Output out;
+        out.files={{"game_000.cpp","#include \"game_decl.h\"\n"+fn("80001000",one+end)+fn("80002000","  /*80002000*/ { fn_80001000(c); return; }\n"+end)
+                    +fn("80003000","  /*80003000*/ { poll(l); goto L_80003000; }\n")+fn("80004000",one+one+one+one+one+one+one)+fn("80005000","  /*80005000*/ { fn_80006000(c); }\n")
+                    +fn("80006000","  /*80006000*/ { fn_80005000(c); }\n")+fn("80007000",one+"  { uc::invoke_hle<hle_X>(c); fn_80002000(c); fn_80003000(c); fn_80004000(c); }\n")},
+                   {"game_table.cpp","{0x80001000u, fn_80001000},\n"}};
+        const auto merged=uc::merge_small_functions(out,2);
+        CHECK(merged.functions==2);
+        CHECK(merged.sites==2);
+        const std::string& code=out.files[0].second;
+        CHECK(code.starts_with("#include \"game_decl.h\"\n#include \"leaf_inline.h\"\nvoid fn_80001000"));
+        CHECK(code.find("{ il_80001000(c); return; }")!=std::string::npos);
+        CHECK(code.find("il_80002000(c); fn_80003000(c); fn_80004000(c);")!=std::string::npos);   // a loop, and seven instructions with a limit of two (up to six always merge)
+        CHECK(code.find("{ fn_80006000(c); }")!=std::string::npos && code.find("{ fn_80005000(c); }")!=std::string::npos);
+        CHECK(out.files[1].second=="{0x80001000u, fn_80001000},\n");   // the table keeps the real functions
+        CHECK(out.files.back().first=="leaf_inline.h");
+        const std::string& header=out.files.back().second;
+        CHECK(header.find("inline void il_80001000")<header.find("inline void il_80002000"));   // the callee first
+        CHECK(header.find("il_80003000")==std::string::npos && header.find("il_80005000")==std::string::npos);
+    }
+    // likely: the usual target of an indirect call is compared and called directly, any other goes through the table; a line that fits nothing is an error
+    {
+        const auto vita=[](const std::string& lines) {
+            uc::Config cfg; std::string err;
+            CHECK(uc::parse_config("entry 80003108\n"+lines,cfg,err));
+            const auto q=make_prog({0x4E800421u /* bctrl */,blr,blr},cfg);
+            uc::EmitStats es{}; uc::VitaStats vs{};
+            const uc::Output out=uc::emit_program_vita(q,150,es,vs);
+            std::string code;
+            for (const auto& [name,text]:out.files) if (name=="game_000.cpp") code=text;
+            return std::pair{code,vs.errors};
+        };
+        const auto plain=vita(""), guessed=vita("likely 80003100 80003108   # note\n"), native=vita("hle 80003108 Foo\nlikely 80003100 80003108\n");
+        CHECK(plain.second.empty() && guessed.second.empty() && native.second.empty());
+        CHECK(plain.first.find("c.lr = 0x80003104u; uc::call_translated(c, l.ctr);")!=std::string::npos);
+        CHECK(guessed.first.find("c.lr = 0x80003104u; if (l.ctr == 0x80003108u) [[likely]] { fn_80003108(c); } else { uc::call_translated(c, l.ctr); }")!=std::string::npos);
+        CHECK(native.first.find("{ uc::invoke_hle<hle_Foo>(c); } else {")!=std::string::npos);
+        CHECK(vita("likely 80003104 80003108\n").second.size()==1);   // no indirect call there
+        CHECK(vita("likely 80003100 80003104\n").second.size()==1);   // not a function
+        uc::Config cfg; std::string err;
+        CHECK(!uc::parse_config("likely 80003100\n",cfg,err));
+        CHECK(!uc::parse_config("likely 80003100 80003108\nlikely 80003100 80003108\n",cfg,err));
     }
     return 0;
 }

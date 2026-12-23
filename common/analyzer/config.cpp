@@ -35,6 +35,10 @@ bool parse_config(const std::string& text, Config& out, std::string& error) {
             if (tok.size() != 3 || !hex32(tok[1], a)) return fail("expected: hle <hex address> <Name>");
             for (char ch : tok[2]) if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_') return fail("invalid HLE name '" + tok[2] + "'");
             out.hle[a] = tok[2];
+        } else if (tok[0] == "likely") {
+            uint32_t target = 0;
+            if (tok.size() != 3 || !hex32(tok[1], a) || !hex32(tok[2], target)) return fail("expected: likely <hex address of an indirect call> <hex address of a function>");
+            if (!out.likely.emplace(a, target).second) return fail("likely " + tok[1] + ": given twice");
         } else if (tok[0] == "guest") {   // takes an earlier `hle` line back: the function runs translated
             if (tok.size() != 2 || !hex32(tok[1], a)) return fail("expected: guest <hex address>");
             if (!out.hle.erase(a)) return fail("guest " + tok[1] + ": no hle line for this address");

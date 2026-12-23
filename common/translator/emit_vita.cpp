@@ -687,6 +687,15 @@ struct Vita {
     static constexpr const char* kEarly = "@early";    // and a number: the registers put back before a jump out of the function
     std::vector<Regs*> earlies;                        // of the function being written
     static constexpr const char* kRestore = "@kept@";   // replaced once the whole function is written
+    std::set<uint32_t> likely_used;   // `likely` lines that found their call
+    // Any function through the table; the usual one of a `likely` line directly, which the C++ compiler can also merge into this one.
+    std::string indirect_call(uint32_t pc, const std::string& address) {
+        const std::string any = "uc::call_translated(c, " + address + ");";
+        const auto usual = p.cfg.likely.find(pc);
+        if (usual == p.cfg.likely.end() || !p.an.is_entry(usual->second)) return any;
+        likely_used.insert(pc);
+        return "if (" + address + " == 0x" + hex8(usual->second) + "u) [[likely]] { " + callee(p, usual->second) + "(c); } else { " + any + " }";
+    }
     std::string call_text(Fn& fn, size_t i, const Callee& c, const std::string& invoke) {
         Node& nd = fn.nodes[i];
         const uint32_t pc = at(fn, i);
@@ -748,11 +757,11 @@ struct Vita {
             }
             case Kind::BCLR: {
                 const std::string cond = condition(ppc::bo(w), ppc::bi(w), pre);
-                return guarded(cond, pre, ppc::lk(w) ? "{ const uint32_t t_ = c.lr; " + call_text(fn, i, fn.flow[i].call, "uc::call_translated(c, t_);") + "}" : leave_text(fn, nd, nd.dirty | (nd.fx.def & ~kThrough)));
+                return guarded(cond, pre, ppc::lk(w) ? "{ const uint32_t t_ = c.lr; " + call_text(fn, i, fn.flow[i].call, indirect_call(pc, "t_")) + "}" : leave_text(fn, nd, nd.dirty | (nd.fx.def & ~kThrough)));
             }
             case Kind::BCCTR: {
                 const std::string cond = condition(ppc::bo(w) | 4, ppc::bi(w), pre);
-                if (ppc::lk(w)) return guarded(cond, pre, call_text(fn, i, fn.flow[i].call, "uc::call_translated(c, l.ctr);"));
+                if (ppc::lk(w)) return guarded(cond, pre, call_text(fn, i, fn.flow[i].call, indirect_call(pc, "l.ctr")));
                 for (const auto& jt : p.an.jump_tables) {
                     if (jt.bctr_addr != pc) continue;
                     std::set<uint32_t> seen;
@@ -925,6 +934,8 @@ Output emit_program_vita(const Program& p, size_t shard, EmitStats& st, VitaStat
     Output out = emit_files(p, shard, "#include \"ppc_vita.h\"\n", [&](const Function& f) { return vita.function_text(vita.fns[vita.index.at(f.entry)]); });
     CheckResult checked = vita.check_moves();
     vs.errors = std::move(checked.errors); vs.reads_undefined = checked.reads_undefined;
+    for (const auto& [site, target] : p.cfg.likely) if (!vita.likely_used.count(site))
+        vs.errors.push_back("likely " + hex8(site) + " " + hex8(target) + (p.an.is_entry(target) ? ": no indirect call at this address" : ": the target is not a function"));
     return out;
 }
 }  // namespace uc
