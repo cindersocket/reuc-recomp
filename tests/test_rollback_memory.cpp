@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <thread>
 #include <utility>
+void hle_HitBufferConstruct(ppc::Ctx&);
+void hle_SegmentTriangleHit(ppc::Ctx&);
 void hle_Leaf_80137BC4(ppc::Ctx&);
 void hle_Leaf_80394B04(ppc::Ctx&);
 void hle_Leaf_80394CE4(ppc::Ctx&);
@@ -116,6 +118,47 @@ int main() {
         memory.restore(*before);
         CHECK(uc::RollbackMemory::difference(*before,*memory.capture(true)).empty());
     }
+    // A miss writes the callee frame on both sides of a page boundary.
+    // Its caller copies more vertices at sp+76, which can be on a third page
+    // across the two alignments. These writes are visible to rollback only.
+    for (uint32_t sp : {0x80032000u,0x80032FC0u}) {
+        memory.restore(*initial);
+        auto& c = f.c;
+        c.r[1] = sp; c.r[2] = 0x80050000; c.gqr[0] = 0;
+        c.lr = 0x800A49E8;
+        c.r[22] = 0x80041000; c.r[23] = 0x80042000;
+        c.r[24] = c.r[25] = 0x80043000;
+        c.r[27] = c.r[28] = c.r[30] = 0;
+        c.r[31] = 0x80044000;
+        for (int i = 3; i <= 8; ++i) c.r[i] = c.r[24];
+        c.poll_count = 0;
+        ppc::wr32(c,c.r[2]-32296,0x3F800000);
+        ppc::wr32(c,c.r[23]+28,6);
+        ppc::wr32(c,c.r[22],0x3F800000);
+        const auto before = memory.capture(true);
+        const auto stamp = gx::watch_stamp();
+        hle_SegmentTriangleHit(c);
+        CHECK(c.r[3] == 0 && c.poll_count == 1);
+        CHECK(uc::rollback_dirty[((sp-144)&0x3FFFFFFFu)>>12]);
+        CHECK(uc::rollback_dirty[((sp+100)&0x3FFFFFFFu)>>12]);
+        CHECK(!gx::written_since(sp-144,256,stamp));
+        CHECK(!uc::RollbackMemory::difference(*before,*memory.capture(true)).empty());
+        memory.restore(*before);
+        CHECK(uc::RollbackMemory::difference(*before,*memory.capture(true)).empty());
+    }
+    // Constructor spills are outside the output object and need their own tracking.
+    memory.restore(*initial);
+    f.c.r[1] = 0x80032000;
+    f.c.r[2] = 0x80050000;
+    f.c.r[3] = 0x80060000;
+    f.c.lr = 0x80040300;
+    const auto before_construct = memory.capture(true);
+    hle_HitBufferConstruct(f.c);
+    CHECK(uc::rollback_dirty[0x31] && uc::rollback_dirty[0x32] && uc::rollback_dirty[0x60]);
+    CHECK(!uc::RollbackMemory::difference(*before_construct,*memory.capture(true)).empty());
+    memory.restore(*before_construct);
+    CHECK(uc::RollbackMemory::difference(*before_construct,*memory.capture(true)).empty());
+
     // Native matrix outputs and spills cross pages; tracking must cover both without invalidating GPU caches for stack-only writes.
     for(uint32_t output : {0x80041FE0u,0x90041FE0u,0x80031FF0u}) {
         memory.restore(*initial);

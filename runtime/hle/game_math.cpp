@@ -26,18 +26,22 @@ inline double number(Ctx& c,uint32_t address) {
     const uint32_t bits=ppc::rd32_ram(c,address); float value; std::memcpy(&value,&bits,4); return value;
 }
 inline double rounded(double value) { return ppc::rnd_s(value); }
-inline void put(Ctx& c,uint32_t address,double value) {
+inline void put(uint8_t* dst,double value) {
     const float f=float(value); uint32_t bits; std::memcpy(&bits,&f,4);
-    bits=_byteswap_ulong(bits); std::memcpy(ppc::hp(c,address),&bits,4);
+    bits=_byteswap_ulong(bits); std::memcpy(dst,&bits,4);
 }
 #ifndef UC_TRACE_MEM
 bool euler_fast(Ctx& c) {
     const uint32_t out=c.r[31],sp=c.r[1],constant=c.r[2]-4888;
     if(euler_off || !ram(out,48) || !ram(sp,88) || !ram(constant,4)
         || (out<sp+88 && sp<out+48)) return false;
+    const auto* angles=ppc::hp(c,sp+8);
     double values[6];
+    #pragma GCC unroll 6
     for(unsigned i=0;i<6;++i) {
-        const uint32_t bits=ppc::rd32_ram(c,sp+8+4*i);
+        uint32_t bytes;
+        std::memcpy(&bytes,angles+4*i,4);
+        const uint32_t bits=_byteswap_ulong(bytes);
         if((bits&0x7FFFFFFFu)>0x3F800000u) return false;
         float value; std::memcpy(&value,&bits,4); values[i]=value;
     }
@@ -47,11 +51,12 @@ bool euler_fast(Ctx& c) {
     const double result=rounded(fa+rounded(gb*e));
     // This bounded core has no guest safe point and writes the complete matrix.
     gx::note_write_range(out,48);
-    put(c,out+32,-e); put(c,out,rounded(a*d)); put(c,out+16,rounded(b*d));
-    put(c,out+36,rounded(d*g)); put(c,out+40,rounded(d*f));
-    put(c,out+4,rounded(rounded(ga*e)-fb)); put(c,out+24,rounded(rounded(fb*e)-ga));
-    put(c,out+8,rounded(gb+rounded(fa*e)));
-    put(c,out+12,zero); put(c,out+28,zero); put(c,out+44,zero); put(c,out+20,result);
+    auto* dst=ppc::hp(c,out);
+    put(dst+32,-e); put(dst,rounded(a*d)); put(dst+16,rounded(b*d));
+    put(dst+36,rounded(d*g)); put(dst+40,rounded(d*f));
+    put(dst+4,rounded(rounded(ga*e)-fb)); put(dst+24,rounded(rounded(fb*e)-ga));
+    put(dst+8,rounded(gb+rounded(fa*e)));
+    put(dst+12,zero); put(dst+28,zero); put(dst+44,zero); put(dst+20,result);
     c.r[3]=out;
     const double regs[6]={zero,result,gb,b,g,fa};
     for(unsigned i=0;i<6;++i) c.f[i]=c.ps1[i]=regs[i];
@@ -67,9 +72,13 @@ bool sincos_bounded(Ctx& c) {
     const uint16_t index=uint16_t(magnitude);
     const uint32_t offset=(index&255u)*16,table=0x80435E38u+offset;
     if(sp<table+16 && table<sp+16) return false;
+    const auto* row=ppc::hp(c,table);
     double values[4];
+    #pragma GCC unroll 4
     for(unsigned i=0;i<4;++i) {
-        const uint32_t bits=ppc::rd32_ram(c,table+4*i);
+        uint32_t bytes;
+        std::memcpy(&bytes,row+4*i,4);
+        const uint32_t bits=_byteswap_ulong(bytes);
         if((bits&0x7FFFFFFFu)>0x3F800000u) return false;
         float value; std::memcpy(&value,&bits,4); values[i]=value;
     }
@@ -77,7 +86,12 @@ bool sincos_bounded(Ctx& c) {
     const double sine_part=rounded(fraction*values[2]),cosine_part=rounded(fraction*values[3]);
     const double sine=rounded(values[0]+sine_part),cosine=rounded(values[1]+cosine_part);
     ppc::op_stwu(c,1,1,-16);
-    ppc::wr16(c,sp+12,index); ppc::wr16(c,sp+8,index);
+    // The two halfwords span at most two pages. Preserve the gap between them.
+    gx::note_write_range(sp+8,6);
+    const uint16_t encoded=_byteswap_ushort(index);
+    auto* stack=ppc::hp(c,sp);
+    std::memcpy(stack+12,&encoded,2);
+    std::memcpy(stack+8,&encoded,2);
     c.f[0]=zero; ppc::op_fcmpo(c,0,1,0);
     c.r[0]=offset; c.r[5]=table; c.r[6]=0x80435E38u;
     c.f[0]=c.ps1[0]=cosine; c.f[1]=c.ps1[1]=cosine_part;

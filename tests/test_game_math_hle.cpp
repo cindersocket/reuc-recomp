@@ -153,6 +153,23 @@ int main() {
         CHECK(!std::memcmp(wanted1.data(),hp(initial,0x80010000),wanted1.size()));
         CHECK(!std::memcmp(wanted2.data(),hp(initial,0x90010000),wanted2.size()));
     }
+    // Place the page boundary inside each halfword and in the gap.
+    for (unsigned offset=1;offset<6;++offset) {
+        auto& c=f.c;
+        c.r[1]=0x80014000+8-offset;
+        c.r[2]=0x80017000; c.r[3]=0x90011000; c.r[4]=0x90011004;
+        c.gqr[3]=0x00050005; c.f[1]=-7.25;
+        const uint32_t first=c.r[1]-8;
+        wr32(c,c.r[2]-4936,0x43800000); wr32(c,c.r[2]-4932,0);
+        for (unsigned i=0;i<16;i+=4) wr32(c,0x80435E38+7*16+i,0x3F000000);
+        std::memset(hp(c,first),0xA5,8);
+        uc::RollbackMemory memory(c.mem);
+        const auto stamp=gx::watch_stamp();
+        hle_SinCosFIdx(c);
+        CHECK(gx::written_since(first,1,stamp) && gx::written_since(first+5,1,stamp));
+        CHECK(uc::rollback_dirty[0x13] && uc::rollback_dirty[0x14]);
+        CHECK(rd32(c,first)==0x0007A5A5 && rd32(c,first+4)==0x0007A5A5);
+    }
     {
         uc::RollbackMemory memory(f.c.mem);
         f.c.r[1]=0x80014060; f.c.r[2]=0x80017000;

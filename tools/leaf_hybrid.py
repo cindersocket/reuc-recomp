@@ -169,6 +169,48 @@ def emit_hybrid(address, name, items, raw):
     if any(n in ("psq_l", "psq_st") for n in [it[1] for it in items if it[0] == "op"]):
         cond.append("float_gqr0(c)")
     L.append("    if (leaf_off(0x%s)%s) { slow_%s(c); return; }" % (address, (" || !(%s)" % " && ".join(cond)) if cond else "", name))
+    if address == "80235294":
+        L += """#if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)
+    // Only the aligned, disjoint word path. A slow poll could expose a
+    // partial copy or change its arguments, so leave that to the guest loop.
+    const uint32_t dst = c.r[3], src = c.r[4], bytes = c.r[5];
+    if (bytes >= 32 && bytes <= 16384 && !((dst | src | bytes) & 3)) {
+        const uint32_t tail = (bytes >> 2) & 7;
+        const uint32_t polls = (bytes >> 5) - 1 + (tail ? tail - 1 : 0);
+        const auto mapped = [bytes](uint32_t p) {
+            return p-0x80000000u <= 0x01800000u-bytes || p-0x90000000u <= 0x04000000u-bytes
+                || p-0xE0000000u <= 0x4000u-bytes;
+        };
+        if ((c.poll_count & 2047) + polls < 2048 && mapped(src) && mapped(dst)
+            && (dst + bytes <= src || src + bytes <= dst)) {
+            const auto* in = ppc::hp(c,src);
+            auto* out = ppc::hp(c,dst);
+            gx::note_write_range(dst,bytes);
+            unsigned i = 0;
+            for (; i + 16 <= bytes; i += 16) {
+                PPC_VECTOR(uint8_t,16) block;
+                std::memcpy(&block,in+i,16);
+                std::memcpy(out+i,&block,16);
+            }
+            for (; i < bytes; i += 4) std::memcpy(out+i,in+i,4);
+            c.r[0] = 0u - bytes;
+            c.r[4] = src + bytes;
+            c.r[5] = 0;
+            c.r[6] = ppc::rd32_ram(c,src + bytes - 4);
+            c.r[7] = tail;
+            c.r[8] = dst + bytes;
+            c.ctr = 0;
+            ppc::op_cmpi(c,0,5,0);
+            c.poll_count += polls;
+            return;
+        }
+    }
+#endif""".splitlines()
+    if address == "802647AC":
+        L += ["#if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)",
+              "    extern bool matrix_array(ppc::Ctx&);",
+              "    if (matrix_array(c)) return;",
+              "#endif"]
     L.append("    ppc::Ctx lc; lc.mem = c.mem;")
     for b, ops in sorted(specialised.items()):
         L.append("    uint8_t* const P%d = ppc::hp(c, c.r[%d]); bool stamped%d = false;" % (b, b, b))

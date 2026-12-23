@@ -28,12 +28,13 @@ void float_gqr(const Ctx& c) {
 // The vectors and matrices live in RAM, so these skip the MMIO test and read or write a float pair with one 8-byte access.
 #define SDK_INLINE __attribute__((always_inline)) inline
 SDK_INLINE double f32_at(Ctx& c, uint32_t ea) { const uint32_t bits = ppc::rd32_ram(c, ea); float f; std::memcpy(&f, &bits, 4); return f; }
-SDK_INLINE PS ld(Ctx& c, uint32_t ea) {   // psq_l ..., 0, 0
-    BytePair bytes; std::memcpy(&bytes,ppc::hp(c,ea),8);
+SDK_INLINE PS read_pair(const uint8_t* at) {
+    BytePair bytes; std::memcpy(&bytes,at,8);
     bytes=__builtin_shufflevector(bytes,bytes,3,2,1,0,7,6,5,4);
     const auto values=__builtin_bit_cast(FloatPair,bytes);
     return {values[0],values[1]};
 }
+SDK_INLINE PS ld(Ctx& c, uint32_t ea) { return read_pair(ppc::hp(c,ea)); }
 SDK_INLINE PS ld1(Ctx& c, uint32_t ea) { return {f32_at(c, ea), 1.0}; }           // psq_l ..., 1, 0: one element, ps1 = 1.0
 SDK_INLINE PS ls(Ctx& c, uint32_t ea) { const double v = f32_at(c, ea); return {v, v}; }   // lfs
 SDK_INLINE void put_pair(uint8_t* at, PS v) {
@@ -48,22 +49,6 @@ SDK_INLINE void st(Ctx& c, uint32_t ea, PS v) {
     st_unwatched(c,ea,v);
 }
 SDK_INLINE void st1(Ctx& c, uint32_t ea, PS v) { const float x = float(v.p0); uint32_t bits; std::memcpy(&bits, &x, 4); ppc::wr32_ram(c, ea, bits); }
-// A matrix write has no safe point. Stamp the 48-byte range once, including
-// a possible page crossing, and keep each routine's original load/store order.
-struct MatrixOut {
-#ifndef UC_TRACE_MEM
-    uint8_t* out;
-    MatrixOut(Ctx& c, uint32_t dst) : out(ppc::hp(c,dst)) { gx::note_write_range(dst,48); }
-    void operator()(unsigned offset, PS pair) const { put_pair(out + offset,pair); }
-#else
-    Ctx& c;
-    uint32_t dst;
-    MatrixOut(Ctx& c, uint32_t dst) : c(c), dst(dst) {}
-    void operator()(unsigned offset, PS pair) const { st(c,dst + offset,pair); }
-#endif
-};
-
-
 SDK_INLINE DoublePair pair(PS v) { return DoublePair{v.p0,v.p1}; }
 // FMA and scalar multiplication retain the PPC double intermediate.
 SDK_INLINE PS rounded(DoublePair v) {
@@ -88,11 +73,31 @@ PS neg(PS a) { return {-a.p0, -a.p1}; }
 PS frsp(double v) { const double r = rs(v); return {r, r}; }
 void ret1(Ctx& c, PS v) { c.f[1] = v.p0; c.ps1[1] = v.p1; }
 // The stack frames of the translated bodies are dead after the return, but the game reads stale stack slots (uninitialised locals), so the natives that
-// replace functions with a frame write the same bytes the instruction sequence would (no write barrier: nothing on the stack feeds the GPU).
-SDK_INLINE bool in_ram(uint32_t ea, uint32_t size) { return (ea >= 0x80000000u && ea + size <= 0x81800000u) || (ea >= 0x90000000u && ea + size <= 0x94000000u); }
+// replace functions with a frame write the same bytes the instruction sequence would (track these for rollback without invalidating GPU caches).
+SDK_INLINE bool in_ram(uint32_t ea, uint32_t size) { return ea-0x80000000u <= 0x01800000u-size || ea-0x90000000u <= 0x04000000u-size; }
 SDK_INLINE void put32(uint8_t* p, uint32_t v) { v = _byteswap_ulong(v); std::memcpy(p, &v, 4); }
 SDK_INLINE void put_f32(uint8_t* p, double v) { const float f = float(v); uint32_t b; std::memcpy(&b, &f, 4); put32(p, b); }   // stfs / one half of psq_st
 SDK_INLINE void put_f64(uint8_t* p, double v) { uint64_t b; std::memcpy(&b, &v, 8); b = _byteswap_uint64(b); std::memcpy(p, &b, 8); }   // stfd
+
+// No safe point within these SDK writes. Keep load/store order for partial
+// overlaps and stamp every touched GX and rollback page once.
+template<unsigned Size>
+struct BlockOut {
+#ifndef UC_TRACE_MEM
+    uint8_t* out;
+    BlockOut(Ctx& c, uint32_t dst) : out(ppc::hp(c,dst)) { gx::note_write_range(dst,Size); }
+    void operator()(unsigned offset, PS pair) const { put_pair(out+offset,pair); }
+    void scalar(unsigned offset, PS v) const { put_f32(out+offset,v.p0); }
+#else
+    Ctx& c;
+    uint32_t dst;
+    BlockOut(Ctx& c, uint32_t dst) : c(c), dst(dst) {}
+    void operator()(unsigned offset, PS pair) const { st(c,dst+offset,pair); }
+    void scalar(unsigned offset, PS v) const { st1(c,dst+offset,v); }
+#endif
+};
+using MatrixOut = BlockOut<48>;
+using VectorOut = BlockOut<12>;
 }  // namespace
 
 
@@ -201,48 +206,163 @@ void hle_PSMTXCopy(ppc::Ctx& c) {
 #endif
 }
 
+#if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)
+// The whole loop of 802647AC (one matrix times an array of them), for finite inputs in memory the loop can reach without a check.
+namespace {
+using RowBytes = PPC_VECTOR(uint8_t,16);
+using Row = PPC_VECTOR(float,4);
+
+// Integer shuffles become NEON VREV32.8. The arithmetic needs VFP's double
+// intermediates and the guest's float rounding after each paired instruction.
+SDK_INLINE RowBytes swap_row(RowBytes bytes) {
+    return __builtin_shufflevector(bytes,bytes,3,2,1,0,7,6,5,4,11,10,9,8,15,14,13,12);
+}
+SDK_INLINE Row load_row(const uint8_t* p) {
+    RowBytes bytes;
+    std::memcpy(&bytes,p,16);
+    return __builtin_bit_cast(Row,swap_row(bytes));
+}
+SDK_INLINE void store_row(uint8_t* p, Row row) {
+    const auto bytes = swap_row(__builtin_bit_cast(RowBytes,row));
+    std::memcpy(p,&bytes,16);
+}
+struct Matrix34 {
+    Row rows[3];
+    explicit Matrix34(const uint8_t* p) : rows{load_row(p),load_row(p+16),load_row(p+32)} {}
+};
+
+// Check before any writes. Different ARM instruction schedules can propagate
+// different NaN payloads. The bound also keeps all intermediate products finite.
+using UInt4 = PPC_VECTOR(uint32_t,4);
+using Int4 = PPC_VECTOR(int32_t,4);
+SDK_INLINE Int4 outside(Row row) {
+    return (__builtin_bit_cast(UInt4,row) & 0x7FFFFFFFu) > 0x5E800000u; // |x| > 2^62
+}
+SDK_INLINE bool bounded(const Matrix34& m) {
+    const auto v = outside(m.rows[0]) | outside(m.rows[1]) | outside(m.rows[2]);
+    return !(v[0] | v[1] | v[2] | v[3]);
+}
+SDK_INLINE bool bounded(PS k) {
+    return std::fabs(k.p0) <= 0x1p62f && std::fabs(k.p1) <= 0x1p62f;
+}
+
+SDK_INLINE Row concat_row(Row a, const Matrix34& b, PS k) {
+    Row r;
+    #pragma GCC unroll 4
+    for (unsigned col = 0; col < 4; ++col) {
+        float v = float(double(b.rows[0][col])*a[0]);
+        v = float(ppc::fused(b.rows[1][col],a[1],v));
+        r[col] = float(ppc::fused(b.rows[2][col],a[2],v));
+    }
+    // The final ps_madd uses both lanes. Even k[0] = 0 can change signed zero.
+    r[2] = float(ppc::fused(k.p0,a[2],r[2]));
+    r[3] = float(ppc::fused(k.p1,a[3],r[3]));
+    return r;
+}
+SDK_INLINE void concat_matrix(const Matrix34& a, const Matrix34& b, uint8_t* dst, PS k) {
+    #pragma GCC unroll 3
+    for (unsigned row = 0; row < 3; ++row)
+        store_row(dst+16*row,concat_row(a.rows[row],b,k));
+}
+}
+
+bool matrix_array(ppc::Ctx& c) {
+    const uint32_t n = c.r[6], left = c.r[3], src = c.r[4], dst = c.r[5];
+    // The first product is primed before the loop. Only n-2 back edges poll.
+    if (n < 2 || n > 40 || (c.poll_count & 2047) + (n - 2) >= 2048 || c.gqr[0]) return false;
+    const uint32_t size = 48*n, sp = c.r[1]-96, constant = c.r[13]-29160;
+    const auto ram = [](uint32_t p, uint32_t len) {
+        return p-0x80000000u <= 0x01800000u-len || p-0x90000000u <= 0x04000000u-len;
+    };
+    const auto cache = [](uint32_t p, uint32_t len) { return p-0xE0000000u <= 0x4000u-len; };
+    if (!ram(sp,96) || !ram(left,48) || !ram(constant,8) || !cache(dst,size)
+        || (!ram(src,size) && !cache(src,size)) || (src < dst+size && dst < src+size)) return false;
+
+    const auto aliases_frame = [sp](uint32_t p, uint32_t len) { return sp < p+len && p < sp+96; };
+    if (aliases_frame(left,48) || aliases_frame(src,size) || aliases_frame(constant,8)) return false;
+    const Matrix34 a(ppc::hp(c,left));
+    const PS k = ld(c,constant);
+    const auto* in = ppc::hp(c,src);
+    if (!bounded(a) || !bounded(k)) return false;
+    for (unsigned j = 0; j < size; j += 48)
+        if (!bounded(Matrix34(in+j))) return false;
+
+    ppc::op_stwu(c,1,1,-96);
+    for (int i = 31; i >= 27; --i) {
+        ppc::op_stfd(c,i,1,16*(i-26));
+        ppc::op_psq_st(c,i,1,16*(i-26)+8,0,0);
+    }
+    auto* out = ppc::hp(c,dst);
+    gx::note_write_range(dst,size);
+    for (unsigned j = 0; j < size; j += 48)
+        concat_matrix(a,Matrix34(in+j),out+j,k);
+
+    c.r[0] = n-1;
+    c.r[4] += size-48;
+    c.r[5] += size-48;
+    c.r[6] = constant;
+    c.ctr = 0;
+    c.poll_count += n-2;
+    for (int i = 0; i < 6; ++i) {
+        ppc::op_psq_l(c,i,3,i*8,0,0);
+        ppc::op_psq_l(c,i+6,4,i*8,0,0);
+    }
+    ppc::op_psq_l(c,12,5,0,0,0);
+    ppc::op_psq_l(c,13,5,8,0,0);
+    for (int i = 31; i >= 27; --i) {
+        ppc::op_psq_l(c,i,1,16*(i-26)+8,0,0);
+        ppc::op_lfd(c,i,1,16*(i-26));
+    }
+    c.r[1] += 96;
+    return true;
+}
+#endif
+
 // void PSMTXConcat(Mtx a, Mtx b, Mtx ab)             r3, r4, r5
 void hle_PSMTXConcat(ppc::Ctx& c) {
     float_gqr(c);
     const uint32_t a = c.r[3], b = c.r[4], ab = c.r[5];
     const uint32_t k = (uint32_t(int32_t(-32660)) << 16) + 13368u;   // a constant (0, 1) pair in the game's data
-    const PS a0 = ld(c, a + 0), b0 = ld(c, b + 0), b1 = ld(c, b + 8), b2 = ld(c, b + 16), a2 = ld(c, a + 16), kk = ld(c, k), b3 = ld(c, b + 24);
-    const PS a1 = ld(c, a + 8), a3 = ld(c, a + 24), b4 = ld(c, b + 32), b5 = ld(c, b + 40), a4 = ld(c, a + 32), a5 = ld(c, a + 40);
+    const auto* left = ppc::hp(c,a);
+    const auto* right = ppc::hp(c,b);
+    auto* out = ppc::hp(c,ab);
+    const PS a0 = read_pair(left + 0), b0 = read_pair(right + 0), b1 = read_pair(right + 8), b2 = read_pair(right + 16), a2 = read_pair(left + 16), kk = ld(c, k), b3 = read_pair(right + 24);
+    const PS a1 = read_pair(left + 8), a3 = read_pair(left + 24), b4 = read_pair(right + 32), b5 = read_pair(right + 40), a4 = read_pair(left + 32), a5 = read_pair(left + 40);
     PS r12 = muls0(b0, a0.p0), r13 = muls0(b1, a0.p0), r14 = muls0(b0, a2.p0), r15 = muls0(b1, a2.p0);
     r12 = madds1(b2, a0, r12); r14 = madds1(b2, a2, r14); r13 = madds1(b3, a0, r13); r15 = madds1(b3, a2, r15);
     r12 = madds0(b4, a1, r12); r13 = madds0(b5, a1, r13); r14 = madds0(b4, a3, r14); r15 = madds0(b5, a3, r15);
     // No guest safe point between these stores: one barrier covers the complete matrix.
     gx::note_write_range(ab,48);
-    st_unwatched(c, ab + 0, r12);
+    put_pair(out + 0, r12);
     PS r2 = muls0(b0, a4.p0);
     r13 = madds1(kk, a1, r13);
     PS r0 = muls0(b1, a4.p0);
-    st_unwatched(c, ab + 16, r14);
+    put_pair(out + 16, r14);
     r15 = madds1(kk, a3, r15);
-    st_unwatched(c, ab + 8, r13);
+    put_pair(out + 8, r13);
     r2 = madds1(b2, a4, r2);
     r0 = madds1(b3, a4, r0);
     r2 = madds0(b4, a5, r2);
-    st_unwatched(c, ab + 24, r15);
+    put_pair(out + 24, r15);
     r0 = madds0(b5, a5, r0);
-    st_unwatched(c, ab + 32, r2);
+    put_pair(out + 32, r2);
     r0 = madds1(kk, a5, r0);
-    st_unwatched(c, ab + 40, r0);
+    put_pair(out + 40, r0);
 }
 
 // void PSMTXTransApply(Mtx src, Mtx dst, f32 x, f32 y, f32 z)   r3, r4, f1..f3
 void hle_PSMTXTransApply(ppc::Ctx& c) {
     float_gqr(c);
-    const uint32_t src = c.r[3];
+    const auto* src = ppc::hp(c,c.r[3]);
     const MatrixOut store(c,c.r[4]);
     const PS tx = frsp(c.f[1]), ty = frsp(c.f[2]), tz = frsp(c.f[3]);
-    const PS r4 = ld(c, src + 0), r5 = ld(c, src + 8), r7 = ld(c, src + 24), r8 = ld(c, src + 40);
+    const PS r4 = read_pair(src + 0), r5 = read_pair(src + 8), r7 = read_pair(src + 24), r8 = read_pair(src + 40);
     store(0, r4);
     const PS o5 = sum1(tx, r5, r5);
-    const PS r6 = ld(c, src + 16);
+    const PS r6 = read_pair(src + 16);
     store(8, o5);
     const PS o7 = sum1(ty, r7, r7);
-    const PS r9 = ld(c, src + 32);
+    const PS r9 = read_pair(src + 32);
     store(16, r6);
     const PS o8 = sum1(tz, r8, r8);
     store(24, o7); store(32, r9); store(40, o8);
@@ -251,19 +371,19 @@ void hle_PSMTXTransApply(ppc::Ctx& c) {
 // void PSMTXScaleApply(Mtx src, Mtx dst, f32 x, f32 y, f32 z)   r3, r4, f1..f3
 void hle_PSMTXScaleApply(ppc::Ctx& c) {
     float_gqr(c);
-    const uint32_t src = c.r[3];
+    const auto* src = ppc::hp(c,c.r[3]);
     const MatrixOut store(c,c.r[4]);
     const PS sx = frsp(c.f[1]), sy = frsp(c.f[2]), sz = frsp(c.f[3]);
-    PS r4 = ld(c, src + 0), r5 = ld(c, src + 8);
+    PS r4 = read_pair(src + 0), r5 = read_pair(src + 8);
     r4 = muls0(r4, sx.p0);
-    PS r6 = ld(c, src + 16);
+    PS r6 = read_pair(src + 16);
     r5 = muls0(r5, sx.p0);
-    PS r7 = ld(c, src + 24);
+    PS r7 = read_pair(src + 24);
     r6 = muls0(r6, sy.p0);
-    PS r8 = ld(c, src + 32);
+    PS r8 = read_pair(src + 32);
     store(0, r4);
     r7 = muls0(r7, sy.p0);
-    PS r2 = ld(c, src + 40);
+    PS r2 = read_pair(src + 40);
     store(8, r5);
     r8 = muls0(r8, sz.p0);
     store(16, r6);
@@ -274,46 +394,50 @@ void hle_PSMTXScaleApply(ppc::Ctx& c) {
 // void PSMTXMultVec(Mtx m, Vec* src, Vec* dst)       r3, r4, r5
 void hle_PSMTXMultVec(ppc::Ctx& c) {
     float_gqr(c);
-    const uint32_t m = c.r[3], dst = c.r[5];
+    const auto* m = ppc::hp(c,c.r[3]);
+    const VectorOut store(c,c.r[5]);
     const PS v0 = ld(c, c.r[4] + 0), v1 = ld1(c, c.r[4] + 8);
     const PS none{0, 0};   // the dead half of the sum0 destinations is never stored
-    PS t = mul(ld(c, m + 0), v0);
-    t = madd(ld(c, m + 8), v1, t);
+    PS t = mul(read_pair(m + 0), v0);
+    t = madd(read_pair(m + 8), v1, t);
     const PS x = sum0(t, t, none);
-    PS u = mul(ld(c, m + 16), v0);
-    st1(c, dst + 0, x);
-    u = madd(ld(c, m + 24), v1, u);
+    PS u = mul(read_pair(m + 16), v0);
+    store.scalar(0, x);
+    u = madd(read_pair(m + 24), v1, u);
     const PS y = sum0(u, u, none);
-    PS w = mul(ld(c, m + 32), v0);
-    st1(c, dst + 4, y);
-    w = madd(ld(c, m + 40), v1, w);
+    PS w = mul(read_pair(m + 32), v0);
+    store.scalar(4, y);
+    w = madd(read_pair(m + 40), v1, w);
     const PS z = sum0(w, w, none);
-    st1(c, dst + 8, z);
+    store.scalar(8, z);
 }
 
 // void PSVECAdd(Vec* a, Vec* b, Vec* ab)             r3, r4, r5
 void hle_PSVECAdd(ppc::Ctx& c) {
     float_gqr(c);
+    const VectorOut store(c,c.r[5]);
     const PS xy = add(ld(c, c.r[3] + 0), ld(c, c.r[4] + 0));
-    st(c, c.r[5] + 0, xy);
-    st1(c, c.r[5] + 8, add(ld1(c, c.r[3] + 8), ld1(c, c.r[4] + 8)));
+    store(0, xy);
+    store.scalar(8, add(ld1(c, c.r[3] + 8), ld1(c, c.r[4] + 8)));
 }
 
 // void PSVECSubtract(Vec* a, Vec* b, Vec* a_b)       r3, r4, r5
 void hle_PSVECSubtract(ppc::Ctx& c) {
     float_gqr(c);
+    const VectorOut store(c,c.r[5]);
     const PS xy = sub(ld(c, c.r[3] + 0), ld(c, c.r[4] + 0));
-    st(c, c.r[5] + 0, xy);
-    st1(c, c.r[5] + 8, sub(ld1(c, c.r[3] + 8), ld1(c, c.r[4] + 8)));
+    store(0, xy);
+    store.scalar(8, sub(ld1(c, c.r[3] + 8), ld1(c, c.r[4] + 8)));
 }
 
 // void PSVECScale(Vec* src, Vec* dst, f32 scale)     r3, r4, f1
 void hle_PSVECScale(ppc::Ctx& c) {
     float_gqr(c);
+    const VectorOut store(c,c.r[4]);
     const PS xy = ld(c, c.r[3] + 0), z = ld1(c, c.r[3] + 8);
     const double s = c.f[1];
-    st(c, c.r[4] + 0, muls0(xy, s));
-    st1(c, c.r[4] + 8, muls0(z, s));
+    store(0, muls0(xy, s));
+    store.scalar(8, muls0(z, s));
 }
 
 // void PSVECNormalize(Vec* src, Vec* dst)            r3, r4
@@ -327,7 +451,7 @@ void hle_PSVECNormalize(ppc::Ctx& c) {
     const double estimate = 1.0 / std::sqrt(double(len2.p0));               // frsqrte (the emulation computes it exactly)
     double t = rs(estimate * estimate);
     const double h = rs(estimate * half);
-    t = rs(-std::fma(t, len2.p0, -three));                                   // fnmsubs: three - t * len2
+    t = rs(-ppc::fused(t, len2.p0, -three));                                   // fnmsubs: three - t * len2
     const double scale = rs(t * h);
     st(c, c.r[4] + 0, muls0(xy, scale));
     st1(c, c.r[4] + 8, muls0(z, scale));
@@ -354,7 +478,7 @@ void hle_PSVECMag(ppc::Ctx& c) {
     const double estimate = 1.0 / std::sqrt(double(len2.p0));
     double t = rs(estimate * estimate);
     const double h = rs(estimate * half);
-    t = rs(-std::fma(t, len2.p0, -three));
+    t = rs(-ppc::fused(t, len2.p0, -three));
     const double scale = rs(t * h);
     const double mag = rs(len2.p0 * scale);
     ret1(c, {mag, mag});
@@ -363,10 +487,12 @@ void hle_PSVECMag(ppc::Ctx& c) {
 // f32 PSQUATDotProduct(Quaternion* p, Quaternion* q) r3, r4 -> f1
 void hle_PSQUATDotProduct(ppc::Ctx& c) {
     float_gqr(c);
-    PS hi = ld(c, c.r[3] + 4);
-    const PS qhi = ld(c, c.r[4] + 4);
+    const auto* a = ppc::hp(c,c.r[3]);
+    const auto* b = ppc::hp(c,c.r[4]);
+    PS hi = read_pair(a + 4);
+    const PS qhi = read_pair(b + 4);
     hi = mul(hi, qhi);
-    const PS plo = ld(c, c.r[3] + 0), qlo = ld(c, c.r[4] + 0);
+    const PS plo = read_pair(a), qlo = read_pair(b);
     ret1(c, sum0(madd(plo, qlo, hi), hi, hi));
 }
 
@@ -391,7 +517,7 @@ void hle_PSVECCrossProduct(ppc::Ctx& c) {
 // int SegmentTriangleHit(Vec* hit, Vec* p0, Vec* p1, Vec* v0, Vec* v1, Vec* v2)  r3..r8 -> r3
 // The game's collision test at 800460A0 (a Moller-Trumbore segment p0->p1 against the triangle v0 v1 v2; the hit point goes to *hit). The translated
 // function is eight calls of the routines above on stack temporaries; this runs the same operations on locals: identical single-precision
-// rounding, identical comparisons (a NaN fails every comparison like fcmpo), only the dead stack temporaries are not written.
+// rounding, identical comparisons (a NaN fails every comparison like fcmpo), including the stack temporaries reached before each early exit.
 // The thresholds are small-data constants (eps, 0, 1). tests/test_sdk_math_hle.cpp runs the original instruction sequence against it.
 namespace {
 struct V3 { FloatPair xy; float z; };
@@ -413,7 +539,8 @@ SDK_INLINE V3 vcross(const V3& a, const V3& b) {   // PSVECCrossProduct on local
 }
 SDK_INLINE double vdot(const V3& a, const V3& b) {   // the "PSQUATDotProduct" the SDK data labels it: x*x' + y*y' + z*z' with the paired-single rounding
     const FloatPair hi = FloatPair{a.xy[1],a.z} * FloatPair{b.xy[1],b.z};
-    const float x = float(std::fma(double(a.xy[0]),double(b.xy[0]),double(hi[0])));
+    // Each operand is a float. Their product fits exactly in a double.
+    const float x = float(ppc::fused(double(a.xy[0]),double(b.xy[0]),double(hi[0])));
     return x + hi[1];
 }
 }  // namespace
@@ -432,6 +559,7 @@ static bool segment_triangle_hit(ppc::Ctx& c) {   // true: a hit (r3 = 1)
     uint8_t* const fr = in_ram(entry - 144, 152) ? ppc::hp(c, entry - 144) : nullptr;
     auto temp = [fr](uint32_t at, const V3& v) { if (fr) { put_pair(fr + at, wide(v.xy)); put_f32(fr + at + 8, v.z); } };
     if (fr) {
+        uc::rollback_note_range(entry-144,152);
         put32(fr, entry); put32(fr + 148, c.lr);
         put_f64(fr + 128, c.f[31]); put_pair(fr + 136, {c.f[31],c.ps1[31]});
         put_f64(fr + 112, c.f[30]); put_pair(fr + 120, {c.f[30],c.ps1[30]});
@@ -468,32 +596,53 @@ void collision_loop_continue(ppc::Ctx& c) {
     const uint32_t sp = c.r[1];
     if (!in_ram(sp, 200)) return;
     for (;;) {
+        // Let the translated caller perform any poll that can run guest code.
+        // It reads indices after the poll, so prefetching them here would be stale.
+        if ((c.poll_count & 2047) == 2047) return;
         const uint32_t mesh = c.r[23], vertices = c.r[22];
         if (!in_ram(mesh + 28, 4)) return;
         const uint32_t count = ppc::rd32_ram(c, mesh + 28);
         const uint32_t next_index = c.r[31] + 12, next_vertex = c.r[28] + 3, next_offset = c.r[30] + 4, next_triangle = c.r[27] + 1;
         if (!(next_vertex < count)) return;   // the triangles ended: the translated bookkeeping finds that out itself
         if (!in_ram(next_index, 12)) return;
+        // The three index loads are interleaved with the vertex stores.
+        if (next_index < sp + 112 && sp + 76 < next_index + 12) return;
+        const auto* indices = ppc::hp(c,next_index);
         uint32_t offsets[3]; uint32_t where[3];
+        #pragma GCC unroll 3
         for (int i = 0; i < 3; ++i) {
-            offsets[i] = ppc::rd32_ram(c, next_index + 4 * i) * 12u;
+            UC_MT_READ(next_index+4*i,4);
+            uint32_t index;
+            std::memcpy(&index,indices+4*i,4);
+            offsets[i] = _byteswap_ulong(index) * 12u;
             where[i] = vertices + offsets[i];
             if (!in_ram(where[i], 12)) return;
         }
         // Committed from here: what the translated code leaves at the back edge (r0 holds the count it just loaded), then the poll, then the body.
         c.r[31] = next_index; c.r[28] = next_vertex; c.r[30] = next_offset; c.r[27] = next_triangle; c.r[0] = count;
-        ppc::poll(c);
+        ppc::op_cmpl(c,0,28,0);
+        ++c.poll_count;
+        uc::rollback_note_range(sp+76,36);
         const uint32_t at[3] = {sp + 100, sp + 88, sp + 76};   // v0, v1, v2 copies on the frame
+        // The range checks above cover all three words. Keep the word order in
+        // case the vertex aliases its destination in the caller's frame.
         double last = 0;
+        auto* frame = ppc::hp(c,sp);
+        #pragma GCC unroll 3
         for (int i = 0; i < 3; ++i) {
-            for (int k = 0; k < 3; ++k) {   // lfs/lfsx then stfs: single -> double -> single, bit for bit
-                const uint32_t bits = ppc::rd32_ram(c, where[i] + 4 * k);
+            const auto* src = ppc::hp(c,where[i]);
+            #pragma GCC unroll 3
+            for (int k = 0; k < 3; ++k) {
+                UC_MT_READ(where[i]+4*k,4);
+                uint32_t word_in;
+                std::memcpy(&word_in,src+4*k,4);
+                const uint32_t bits = _byteswap_ulong(word_in);
                 float f; std::memcpy(&f, &bits, 4);
                 last = f;
                 const float back = float(last);
                 uint32_t out; std::memcpy(&out, &back, 4);
                 const uint32_t word = _byteswap_ulong(out);
-                std::memcpy(ppc::hp(c, at[i] + 4 * k), &word, 4);
+                std::memcpy(frame + (100-12*i) + 4*k, &word, 4);
             }
         }
         c.r[0] = offsets[2]; c.r[9] = where[2]; c.f[0] = c.ps1[0] = last;
@@ -532,6 +681,7 @@ void hle_HitBufferConstruct(ppc::Ctx& c) {
     // Dead frames of the translated bodies: this constructor's (-32: back chain, link register, r29..r31) and __construct_array's (80289B34, -48:
     // r28..r31, its arguments and the element counter, which ends at 32), 88 bytes below the caller's stack pointer in all.
     if (const uint32_t entry = c.r[1]; in_ram(entry - 80, 88)) {
+        uc::rollback_note_range(entry-80,88);
         uint8_t* const f = ppc::hp(c, entry - 80);
         put32(f, entry - 32); put32(f + 8, ea + 8); put32(f + 12, 108); put32(f + 16, 32); put32(f + 20, 0x80131688u); put32(f + 24, 32);
         put32(f + 32, c.r[28]); put32(f + 36, ea); put32(f + 40, c.r[30]); put32(f + 44, c.r[31]); put32(f + 52, 0x80046330u);

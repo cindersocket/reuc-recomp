@@ -268,22 +268,22 @@ def emit_native(address, name, ops, raw):
         elif name_ == "fmuls":
             L.append("    %sf%d = rs(f%d * f%d); %sp%d = f%d;" % (df(n[0]), n[0], n[1], n[2], dp(n[0]), n[0], n[0])); written_p.add(n[0])
         elif name_ == "fmadds":   # op_fmadds(t, a, b, cc): fma(f[a], f[cc], f[b])
-            L.append("    %sf%d = rs(std::fma(f%d, f%d, f%d)); %sp%d = f%d;" % (df(n[0]), n[0], n[1], n[3], n[2], dp(n[0]), n[0], n[0])); written_p.add(n[0])
+            L.append("    %sf%d = rs(ppc::fused(f%d, f%d, f%d)); %sp%d = f%d;" % (df(n[0]), n[0], n[1], n[3], n[2], dp(n[0]), n[0], n[0])); written_p.add(n[0])
         elif name_ == "fmsubs":
-            L.append("    %sf%d = rs(std::fma(f%d, f%d, -f%d)); %sp%d = f%d;" % (df(n[0]), n[0], n[1], n[3], n[2], dp(n[0]), n[0], n[0])); written_p.add(n[0])
+            L.append("    %sf%d = rs(ppc::fused(f%d, f%d, -f%d)); %sp%d = f%d;" % (df(n[0]), n[0], n[1], n[3], n[2], dp(n[0]), n[0], n[0])); written_p.add(n[0])
         elif name_ == "fneg":
             L.append("    %sf%d = -f%d;" % (df(n[0]), n[0], n[1]))
         elif name_ == "fmr":
             L.append("    %sf%d = f%d;" % (df(n[0]), n[0], n[1]))
         elif name_ == "fabs":
             L.append("    %sf%d = std::fabs(f%d);" % (df(n[0]), n[0], n[1]))
-    # write back the volatile registers the function modified (callee-saved ones are restored by the epilogue)
+    # Integer writeback for the translated leaf.
     for r in sorted(int_written):
         if r == 0 or 3 <= r <= 12:
             L.append("    c.r[%d] = r%d;" % (r, r))
+    # The epilogue may reload overwritten stack slots and rounds the paired lane.
     for r in sorted(f_written):
-        if r <= 13:
-            L.append("    c.f[%d] = f%d;%s" % (r, r, (" c.ps1[%d] = p%d;" % (r, r)) if r in written_p else ""))
+        L.append("    c.f[%d] = f%d;%s" % (r, r, (" c.ps1[%d] = p%d;" % (r, r)) if r in written_p else ""))
     L.append("}")
     return "\n".join(L)
 

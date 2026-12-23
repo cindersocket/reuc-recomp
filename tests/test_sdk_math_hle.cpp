@@ -477,6 +477,31 @@ void native_collision_loop(Ctx& c) {
         if (c.r[3] != 0) return;
     } while (loop_continues(c));
 }
+// A slow poll can replace the index buffer. An index aliasing the frame can
+// change when the first vertex is stored. Let the caller run both cases.
+void collision_loop_boundary() {
+    Fix f;
+    auto& c = f.c;
+    const uint32_t sp = kBase + 0x3000;
+    for (bool slow : {false,true}) {
+        c.r[1] = sp; c.r[2] = kSda; c.gqr[0] = 0;
+        c.lr = 0x800A49E8;
+        c.r[22] = kBase + 0x100; c.r[23] = kBase + 0x40;
+        c.r[24] = c.r[25] = kBase + 0x10;
+        c.r[27] = c.r[28] = c.r[30] = 0;
+        c.r[31] = slow ? kBase + 0x800 : sp+96-12;
+        for (int i = 3; i <= 8; ++i) c.r[i] = c.r[24];
+        c.poll_count = slow ? 2047 : 0;
+        wr32(c,kSda-32296,0x3F800000);
+        wr32(c,c.r[23]+28,6);
+        for (unsigned i = 0; i < 12; i += 4) {
+            wr32(c,c.r[24]+i,0);
+            wr32(c,c.r[31]+12+i,0);
+        }
+        hle_SegmentTriangleHit(c);
+        CHECK(c.r[3] == 0 && c.r[28] == 0 && c.poll_count == (slow ? 2047u : 0u));
+    }
+}
 void compare_collision_loop(int iterations = 6000) {
     constexpr uint32_t mesh = kBase + 0x40, verts = kBase + 0x100, index = kBase + 0x800, p0 = kBase + 0x10, p1 = kBase + 0x20, sp = kBase + 0x3000;
     int mismatches = 0, hits = 0, ended = 0, long_runs = 0;
@@ -564,5 +589,6 @@ int main() {
     compare_hit_buffer();
     compare_hit_buffer_destruct();
     compare_collision_loop();
+    collision_loop_boundary();
     return 0;
 }

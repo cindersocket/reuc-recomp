@@ -2292,16 +2292,29 @@ void compare(const char* name, void (*hle)(Ctx&), void (*ref)(Ctx&), const std::
             if (n % 8 == 0) ptr[1] = ptr[0];
             if (n % 8 == 1) ptr[1] = ptr[0] + 4;
             if (n % 8 == 2) ptr[0] = ptr[1] + 4;
+            // Exercise every word count through 512 in both directions.
+            if (n >= 1539) {
+                ptr[0] = kBase + (n & 1 ? 0x104 : 0x900);
+                ptr[1] = kBase + (n & 1 ? 0x900 : 0x104);
+                ptr[2] = 4 * ((n / 2) % 129);
+            }
         }
         if (ref == ref_Leaf_802647AC) ptr[3] = 2 + uint32_t(n % 7);
         if (ref == ref_Leaf_80374210) ptr[2] = uint32_t(n % 9) * 32;
         uint32_t ints[32]; for (auto& v : ints) v = loops ? uint32_t(rng() % 64) : uint32_t(rng());   // a function with a loop gets small counts and sane constants: random ones can make the original loop forever
         double fl[64]; for (auto& v : fl) v = loops ? std::uniform_real_distribution<double>(-50, 50)(rng) : random_double();
         for (int i = 32; i < 64; ++i) fl[i] = double(float(fl[i]));   // the second halves always hold single-precision values (psq_l after psq_st would round them)
+        // A paired spill rounds the upper lane even when the double is restored.
+        // Matrix output can also overwrite the spill before the epilogue reads it.
+        if (ref == ref_Leaf_80137BC4 || ref == ref_Leaf_80394CE4 || ref == ref_Leaf_800AFCD8) {
+            for (int i = 14; i < 32; ++i) fl[32+i] = i + 1.0/3;
+            if (ref == ref_Leaf_80137BC4 && n%4 == 0) ptr[0] = kStack - 288 + 16*((n/4)%15);
+        }
         std::vector<std::pair<uint32_t, uint32_t>> sda; for (int off : sda_offsets) { float k = float(std::uniform_real_distribution<double>(0.5, 10)(rng)); uint32_t kb; std::memcpy(&kb, &k, 4); sda.push_back({kSda + uint32_t(off), loops ? kb : random_float_bits()}); }
         const uint32_t lr = uint32_t(rng());
         const State want = run(ref, words, ptr, ints, fl, lr, sda), have = run(hle, words, ptr, ints, fl, lr, sda);
         if (ref == ref_Leaf_80235294 || ref == ref_Leaf_802647AC || ref == ref_Leaf_80374210) CHECK(!want.faulted && !have.faulted);
+        if (ref == ref_Leaf_80235294) CHECK(want.memory == have.memory);
         std::string why;
         if (!same_state(want, have, why) && ++mismatches <= 3) std::printf("%s differs at iteration %d: %s\n", name, n, why.c_str());
     }

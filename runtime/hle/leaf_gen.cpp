@@ -365,50 +365,50 @@ void hle_Leaf_80137BC4(ppc::Ctx& c) {   // fn_80137BC4
     f2 = rs(f0 * f9); p2 = f2;
     double f4 = rs(f0 * f13); double p4 = f4;
     double f12 = ldf((P4 + (8))); double p12 = f12;
-    f17 = rs(std::fma(f14, f29, f10)); p17 = f17;
+    f17 = rs(ppc::fused(f14, f29, f10)); p17 = f17;
     double f5 = ldf((P3 + (32))); double p5 = f5;
     f0 = rs(f15 * f24); p0 = f0;
-    f19 = rs(std::fma(f14, f25, f11)); p19 = f19;
-    f10 = rs(std::fma(f14, f12, f7)); p10 = f10;
+    f19 = rs(ppc::fused(f14, f25, f11)); p19 = f19;
+    f10 = rs(ppc::fused(f14, f12, f7)); p10 = f10;
     f18 = ldf((P3 + (8))); p18 = f18;
     f30 = ldf((P4 + (36))); p30 = f30;
-    f6 = rs(std::fma(f14, f8, f6)); p6 = f6;
-    f16 = rs(std::fma(f20, f25, f1)); p16 = f16;
-    f14 = rs(std::fma(f20, f12, f4)); p14 = f14;
-    f23 = rs(std::fma(f5, f25, f0)); p23 = f23;
+    f6 = rs(ppc::fused(f14, f8, f6)); p6 = f6;
+    f16 = rs(ppc::fused(f20, f25, f1)); p16 = f16;
+    f14 = rs(ppc::fused(f20, f12, f4)); p14 = f14;
+    f23 = rs(ppc::fused(f5, f25, f0)); p23 = f23;
     f26 = ldf((P4 + (32))); p26 = f26;
-    f21 = rs(std::fma(f18, f30, f17)); p21 = f21;
+    f21 = rs(ppc::fused(f18, f30, f17)); p21 = f21;
     f11 = ldf((P4 + (40))); p11 = f11;
     f1 = ldf((P3 + (24))); p1 = f1;
-    f3 = rs(std::fma(f20, f29, f3)); p3 = f3;
-    f2 = rs(std::fma(f20, f8, f2)); p2 = f2;
+    f3 = rs(ppc::fused(f20, f29, f3)); p3 = f3;
+    f2 = rs(ppc::fused(f20, f8, f2)); p2 = f2;
     f7 = ldf((P4 + (44))); p7 = f7;
-    f22 = rs(std::fma(f18, f26, f19)); p22 = f22;
+    f22 = rs(ppc::fused(f18, f26, f19)); p22 = f22;
     f4 = ldf((P3 + (40))); p4 = f4;
-    f20 = rs(std::fma(f18, f11, f10)); p20 = f20;
-    f19 = rs(std::fma(f18, f7, f6)); p19 = f19;
-    f18 = rs(std::fma(f1, f26, f16)); p18 = f18;
+    f20 = rs(ppc::fused(f18, f11, f10)); p20 = f20;
+    f19 = rs(ppc::fused(f18, f7, f6)); p19 = f19;
+    f18 = rs(ppc::fused(f1, f26, f16)); p18 = f18;
     f0 = ldf((P3 + (12))); p0 = f0;
     f31 = ldf((P4 + (52))); p31 = f31;
-    f16 = rs(std::fma(f1, f30, f3)); p16 = f16;
-    f14 = rs(std::fma(f1, f11, f14)); p14 = f14;
-    f2 = rs(std::fma(f1, f7, f2)); p2 = f2;
-    f21 = rs(std::fma(f0, f31, f21)); p21 = f21;
+    f16 = rs(ppc::fused(f1, f30, f3)); p16 = f16;
+    f14 = rs(ppc::fused(f1, f11, f14)); p14 = f14;
+    f2 = rs(ppc::fused(f1, f7, f2)); p2 = f2;
+    f21 = rs(ppc::fused(f0, f31, f21)); p21 = f21;
     f27 = ldf((P4 + (48))); p27 = f27;
-    f1 = rs(std::fma(f4, f26, f23)); p1 = f1;
+    f1 = rs(ppc::fused(f4, f26, f23)); p1 = f1;
     f10 = ldf((P4 + (56))); p10 = f10;
-    f23 = rs(std::fma(f0, f27, f22)); p23 = f23;
+    f23 = rs(ppc::fused(f0, f27, f22)); p23 = f23;
     f6 = ldf((P4 + (60))); p6 = f6;
     stf((sp + 8), f21);
-    f22 = rs(std::fma(f0, f10, f20)); p22 = f22;
+    f22 = rs(ppc::fused(f0, f10, f20)); p22 = f22;
     f17 = ldf((P3 + (28))); p17 = f17;
-    f21 = rs(std::fma(f0, f6, f19)); p21 = f21;
+    f21 = rs(ppc::fused(f0, f6, f19)); p21 = f21;
     f3 = ldf((P3 + (44))); p3 = f3;
-    f20 = rs(std::fma(f17, f27, f18)); p20 = f20;
-    f19 = rs(std::fma(f17, f31, f16)); p19 = f19;
-    f18 = rs(std::fma(f17, f10, f14)); p18 = f18;
-    f17 = rs(std::fma(f17, f6, f2)); p17 = f17;
-    f16 = rs(std::fma(f3, f27, f1)); p16 = f16;
+    f20 = rs(ppc::fused(f17, f27, f18)); p20 = f20;
+    f19 = rs(ppc::fused(f17, f31, f16)); p19 = f19;
+    f18 = rs(ppc::fused(f17, f10, f14)); p18 = f18;
+    f17 = rs(ppc::fused(f17, f6, f2)); p17 = f17;
+    f16 = rs(ppc::fused(f3, f27, f1)); p16 = f16;
     f0 = ldf((P3 + (52))); p0 = f0;
     f2 = rs(f15 * f28); p2 = f2;
     f1 = rs(f15 * f13); p1 = f1;
@@ -416,7 +416,7 @@ void hle_Leaf_80137BC4(ppc::Ctx& c) {   // fn_80137BC4
     f15 = rs(f15 * f9); p15 = f15;
     f14 = ldf((P3 + (48))); p14 = f14;
     f13 = rs(f0 * f13); p13 = f13;
-    f23 = rs(std::fma(f5, f12, f1)); p23 = f23;
+    f23 = rs(ppc::fused(f5, f12, f1)); p23 = f23;
     std_((sp + 16), f15);
     f24 = rs(f0 * f24); p24 = f24;
     f28 = rs(f0 * f28); p28 = f28;
@@ -424,37 +424,37 @@ void hle_Leaf_80137BC4(ppc::Ctx& c) {   // fn_80137BC4
     std_((sp + 24), f13);
     f9 = rs(f0 * f9); p9 = f9;
     f1 = ldd((sp + 16));
-    f0 = rs(std::fma(f5, f29, f2)); p0 = f0;
-    f2 = rs(std::fma(f5, f8, f1)); p2 = f2;
+    f0 = rs(ppc::fused(f5, f29, f2)); p0 = f0;
+    f2 = rs(ppc::fused(f5, f8, f1)); p2 = f2;
     f1 = ldf((sp + 8)); p1 = f1;
     f5 = ldd((sp + 24));
     stf((P3 + (4)), f1);
-    f1 = rs(std::fma(f14, f25, f24)); p1 = f1;
-    f12 = rs(std::fma(f14, f12, f5)); p12 = f12;
-    f5 = rs(std::fma(f14, f8, f9)); p5 = f5;
+    f1 = rs(ppc::fused(f14, f25, f24)); p1 = f1;
+    f12 = rs(ppc::fused(f14, f12, f5)); p12 = f12;
+    f5 = rs(ppc::fused(f14, f8, f9)); p5 = f5;
     f13 = ldf((P3 + (60))); p13 = f13;
-    f24 = rs(std::fma(f14, f29, f28)); p24 = f24;
+    f24 = rs(ppc::fused(f14, f29, f28)); p24 = f24;
     stf((P3 + (8)), f22);
-    f14 = rs(std::fma(f4, f30, f0)); p14 = f14;
-    f0 = rs(std::fma(f15, f7, f5)); p0 = f0;
-    f8 = rs(std::fma(f4, f7, f2)); p8 = f8;
+    f14 = rs(ppc::fused(f4, f30, f0)); p14 = f14;
+    f0 = rs(ppc::fused(f15, f7, f5)); p0 = f0;
+    f8 = rs(ppc::fused(f4, f7, f2)); p8 = f8;
     stf((P3 + (12)), f21);
-    f9 = rs(std::fma(f4, f11, f23)); p9 = f9;
-    f4 = rs(std::fma(f15, f26, f1)); p4 = f4;
+    f9 = rs(ppc::fused(f4, f11, f23)); p9 = f9;
+    f4 = rs(ppc::fused(f15, f26, f1)); p4 = f4;
     stf((P3 + (16)), f20);
-    f2 = rs(std::fma(f15, f30, f24)); p2 = f2;
-    f1 = rs(std::fma(f15, f11, f12)); p1 = f1;
+    f2 = rs(ppc::fused(f15, f30, f24)); p2 = f2;
+    f1 = rs(ppc::fused(f15, f11, f12)); p1 = f1;
     stf((P3 + (20)), f19);
-    f5 = rs(std::fma(f3, f31, f14)); p5 = f5;
-    f7 = rs(std::fma(f3, f10, f9)); p7 = f7;
+    f5 = rs(ppc::fused(f3, f31, f14)); p5 = f5;
+    f7 = rs(ppc::fused(f3, f10, f9)); p7 = f7;
     stf((P3 + (24)), f18);
-    f3 = rs(std::fma(f3, f6, f8)); p3 = f3;
-    f4 = rs(std::fma(f13, f27, f4)); p4 = f4;
+    f3 = rs(ppc::fused(f3, f6, f8)); p3 = f3;
+    f4 = rs(ppc::fused(f13, f27, f4)); p4 = f4;
     stf((P3 + (28)), f17);
-    f2 = rs(std::fma(f13, f31, f2)); p2 = f2;
-    f1 = rs(std::fma(f13, f10, f1)); p1 = f1;
+    f2 = rs(ppc::fused(f13, f31, f2)); p2 = f2;
+    f1 = rs(ppc::fused(f13, f10, f1)); p1 = f1;
     stf((P3 + (32)), f16);
-    f0 = rs(std::fma(f13, f6, f0)); p0 = f0;
+    f0 = rs(ppc::fused(f13, f6, f0)); p0 = f0;
     stf((P3 + (36)), f5);
     stf((P3 + (40)), f7);
     stf((P3 + (44)), f3);
@@ -512,6 +512,24 @@ void hle_Leaf_80137BC4(ppc::Ctx& c) {   // fn_80137BC4
     c.f[11] = f11; c.ps1[11] = p11;
     c.f[12] = f12; c.ps1[12] = p12;
     c.f[13] = f13; c.ps1[13] = p13;
+    c.f[14] = f14; c.ps1[14] = p14;
+    c.f[15] = f15; c.ps1[15] = p15;
+    c.f[16] = f16; c.ps1[16] = p16;
+    c.f[17] = f17; c.ps1[17] = p17;
+    c.f[18] = f18; c.ps1[18] = p18;
+    c.f[19] = f19; c.ps1[19] = p19;
+    c.f[20] = f20; c.ps1[20] = p20;
+    c.f[21] = f21; c.ps1[21] = p21;
+    c.f[22] = f22; c.ps1[22] = p22;
+    c.f[23] = f23; c.ps1[23] = p23;
+    c.f[24] = f24; c.ps1[24] = p24;
+    c.f[25] = f25; c.ps1[25] = p25;
+    c.f[26] = f26; c.ps1[26] = p26;
+    c.f[27] = f27; c.ps1[27] = p27;
+    c.f[28] = f28; c.ps1[28] = p28;
+    c.f[29] = f29; c.ps1[29] = p29;
+    c.f[30] = f30; c.ps1[30] = p30;
+    c.f[31] = f31; c.ps1[31] = p31;
 }
 
 namespace {
@@ -1178,6 +1196,8 @@ void hle_Leaf_80394CE4(ppc::Ctx& c) {   // fn_80394CE4
     c.f[11] = f11; c.ps1[11] = p11;
     c.f[12] = f12; c.ps1[12] = p12;
     c.f[13] = f13; c.ps1[13] = p13;
+    c.f[30] = f30; c.ps1[30] = p30;
+    c.f[31] = f31; c.ps1[31] = p31;
 }
 
 namespace {
@@ -1243,8 +1263,8 @@ void hle_Leaf_80139610(ppc::Ctx& c) {   // fn_80139610
     double f2 = ldf((P5 + (4))); double p2 = f2;
     f1 = ldf((P4 + (8))); p1 = f1;
     f0 = ldf((P5 + (8))); p0 = f0;
-    f4 = rs(std::fma(f3, f2, f4)); p4 = f4;
-    f4 = rs(std::fma(f1, f0, f4)); p4 = f4;
+    f4 = rs(ppc::fused(f3, f2, f4)); p4 = f4;
+    f4 = rs(ppc::fused(f1, f0, f4)); p4 = f4;
     stf((P3 + (0)), f4);
     stf((P3 + (4)), f4);
     stf((P3 + (8)), f4);
@@ -1378,6 +1398,8 @@ void hle_Leaf_800AFCD8(ppc::Ctx& c) {   // fn_800AFCD8
     c.f[11] = f11; c.ps1[11] = p11;
     c.f[12] = f12; c.ps1[12] = p12;
     c.f[13] = f13; c.ps1[13] = p13;
+    c.f[30] = f30; c.ps1[30] = p30;
+    c.f[31] = f31; c.ps1[31] = p31;
 }
 
 namespace {
@@ -4982,6 +5004,42 @@ void slow_Leaf_80235294(ppc::Ctx& c) {
 }  // namespace
 static void fast_Leaf_80235294(ppc::Ctx& c) {   // fn_80235294
     if (leaf_off(0x80235294)) { slow_Leaf_80235294(c); return; }
+#if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)
+    // Only the aligned, disjoint word path. A slow poll could expose a
+    // partial copy or change its arguments, so leave that to the guest loop.
+    const uint32_t dst = c.r[3], src = c.r[4], bytes = c.r[5];
+    if (bytes >= 32 && bytes <= 16384 && !((dst | src | bytes) & 3)) {
+        const uint32_t tail = (bytes >> 2) & 7;
+        const uint32_t polls = (bytes >> 5) - 1 + (tail ? tail - 1 : 0);
+        const auto mapped = [bytes](uint32_t p) {
+            return p-0x80000000u <= 0x01800000u-bytes || p-0x90000000u <= 0x04000000u-bytes
+                || p-0xE0000000u <= 0x4000u-bytes;
+        };
+        if ((c.poll_count & 2047) + polls < 2048 && mapped(src) && mapped(dst)
+            && (dst + bytes <= src || src + bytes <= dst)) {
+            const auto* in = ppc::hp(c,src);
+            auto* out = ppc::hp(c,dst);
+            gx::note_write_range(dst,bytes);
+            unsigned i = 0;
+            for (; i + 16 <= bytes; i += 16) {
+                PPC_VECTOR(uint8_t,16) block;
+                std::memcpy(&block,in+i,16);
+                std::memcpy(out+i,&block,16);
+            }
+            for (; i < bytes; i += 4) std::memcpy(out+i,in+i,4);
+            c.r[0] = 0u - bytes;
+            c.r[4] = src + bytes;
+            c.r[5] = 0;
+            c.r[6] = ppc::rd32_ram(c,src + bytes - 4);
+            c.r[7] = tail;
+            c.r[8] = dst + bytes;
+            c.ctr = 0;
+            ppc::op_cmpi(c,0,5,0);
+            c.poll_count += polls;
+            return;
+        }
+    }
+#endif
     ppc::Ctx lc; lc.mem = c.mem;
     lc.r[0] = c.r[0];
     lc.r[3] = c.r[3];
@@ -5268,6 +5326,10 @@ void slow_Leaf_802647AC(ppc::Ctx& c) {
 }  // namespace
 static void fast_Leaf_802647AC(ppc::Ctx& c) {   // fn_802647AC
     if (leaf_off(0x802647AC) || !(float_gqr0(c))) { slow_Leaf_802647AC(c); return; }
+#if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)
+    extern bool matrix_array(ppc::Ctx&);
+    if (matrix_array(c)) return;
+#endif
     ppc::Ctx lc; lc.mem = c.mem;
     lc.r[0] = c.r[0];
     lc.r[1] = c.r[1];
