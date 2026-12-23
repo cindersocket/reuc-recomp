@@ -481,10 +481,18 @@ std::string Sched::dump_threads() const {
 }
 
 std::string Sched::switch_report(size_t limit) {
-    std::map<std::string, uint64_t> taken;
+    std::map<SwitchKey, uint64_t> taken;
     { std::lock_guard<std::mutex> lg(idle_report_m_); taken.swap(switch_pairs_); }
     std::vector<std::pair<uint64_t, std::string>> order;
-    for (const auto& [key, count] : taken) order.emplace_back(count, key);
+    std::map<std::string, uint64_t> named;   // several states share a text
+    for (const auto& [key, count] : taken) {
+        const auto [self, next, state, wait_key] = key;
+        char text[64];
+        if (state == Thread::State::Waiting) std::snprintf(text, sizeof text, "#%d->#%d blocked on %08X", self, next, wait_key);
+        else std::snprintf(text, sizeof text, "#%d->#%d %s", self, next, state == Thread::State::Ready ? "preempted/yield" : state == Thread::State::Dead ? "finished" : "suspended");
+        named[text] += count;
+    }
+    for (const auto& [key, count] : named) order.emplace_back(count, key);
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     std::string s;
     for (size_t i = 0; i < order.size() && i < limit; ++i) { s += "; "; s += std::to_string(order[i].first); s += "x "; s += order[i].second; }
@@ -602,12 +610,9 @@ void Sched::handoff(Thread* self, Thread* next) {
     if (self->id < 32 && run_started_ns_) run_ns_[self->id] += now - run_started_ns_;
     if (self->id < 32 && cycle_started_) run_cycles_[self->id] += thread_cycles() - cycle_started_;
     ++switches_; notified_ns_ = now;
-    {   // what left the baton and why (read by switch_report; a map insert per switch, about a thousand a second)
-        char key[64];
-        if (self->state == Thread::State::Waiting) std::snprintf(key, sizeof key, "#%d->#%d blocked on %08X", self->id, next->id, self->wait_key);
-        else std::snprintf(key, sizeof key, "#%d->#%d %s", self->id, next->id, self->state == Thread::State::Ready ? "preempted/yield" : self->state == Thread::State::Dead ? "finished" : "suspended");
+    {   // what left the baton and why (switch_report writes the text): about a thousand a second
         std::lock_guard<std::mutex> lg(idle_report_m_);
-        ++switch_pairs_[key];
+        ++switch_pairs_[{self->id, next->id, self->state, self->state == Thread::State::Waiting ? self->wait_key : 0}];
     }
     const bool self_finished = self->state == Thread::State::Dead;
     next->state = Thread::State::Running;

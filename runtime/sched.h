@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace uc {
@@ -153,7 +154,8 @@ private:
     struct IdleEvent { uint64_t end_ns, duration_ns; bool by_event; std::string key; };
     std::vector<IdleEvent> idle_events_;   // the first waits of 2 ms or more, with the time they ended
     mutable std::mutex idle_report_m_;
-    std::map<std::string, uint64_t> switch_pairs_;   // guarded by idle_report_m_
+    using SwitchKey = std::tuple<int, int, Thread::State, uint32_t>;   // from, to, why, what it waits for
+    std::map<SwitchKey, uint64_t> switch_pairs_;   // guarded by idle_report_m_
 public:
     struct SwitchStats { uint64_t switches, wake_ns; };
     SwitchStats switch_stats() const { return {switches_.load(), wake_ns_.load()}; }
