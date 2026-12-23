@@ -1,4 +1,6 @@
 #include "hle/os.h"
+#include <cstdio>
+#include <cstdlib>
 #include "dispatch.h"
 #include "hle/os_layout.h"
 #include "trace.h"
@@ -14,7 +16,12 @@ void os_hle_init(Sched& s, GuestBase guest_mem, uint32_t dummy_context_addr) {
     g_memctx.mem = guest_mem;
     s.set_switch_hook([](Thread* t) { ppc::wr32(g_memctx, layout::kCurrentThreadPtr, t->guest_addr); });   // OSGetCurrentThread() reads this word
 }
+#ifdef UC_MODEL_AUDIT   // a system call on the second core that runs models (runtime/hle/model_split.h) has missed its gate
+thread_local bool model_thread = false;
+Sched& os_sched() { if (model_thread) { std::fprintf(stderr, "[model] system call on the second core\n"); std::abort(); } return *g_sched; }
+#else
 Sched& os_sched() { return *g_sched; }
+#endif
 uint32_t os_dummy_context() { return g_dummy_ctx; }
 }  // namespace uc
 

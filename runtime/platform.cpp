@@ -22,5 +22,12 @@ void mmio_write(uint32_t ea, int size, uint32_t v) {
 }
 [[noreturn]] void trap(uint32_t addr, const char* what) { uc::fatal_guest(addr, what); }
 uint64_t timebase() { return uc::now_ticks(); }
+#if defined(UC_VITA_CODE) && !defined(UC_TRACE_MEM)
+}
+bool model_poll_held();   // runtime/hle/model_split.h: two cores run guest code, no safe point now
+namespace ppc {
+void poll_slow(Ctx&) { if (!model_poll_held()) uc::os_sched().safe_point(); }
+#else
 void poll_slow(Ctx&) { uc::os_sched().safe_point(); }
+#endif
 }  // namespace ppc

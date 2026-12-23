@@ -336,11 +336,87 @@ No function has more than 3.3 ms of its own; translated code is spread over abou
 
 So effects and the next frame's views (25 ms together) depend on the actors, but the actors hardly depend on them. What they do hand back: fields of the particle records (a byte in records of 0xBC bytes that says the transform must be computed again, cleared by 8034F0C8 and tested by 8034D96C; matrix data written by 80347C88 in records of 0x138 bytes), the book-keeping of the heap (803B50B4, 803AB348, 803A5E08 and others at 8045ECxx and 909xxxxx), six model flags (803854F4 -> 80386840) and five globals (804D331C, 806A54F8, 80B15B48, 80B15AD4, 80B9FFAC). Running the drawing half beside the next frame's logic needs its own guest stack, its own heap or a lock, these fields published at a fixed point, and a copy of what the actors overwrite meanwhile (about 13 KB). Upper bound of the gain: from 82 ms on one core to about 57.
 
+**With the writes of native functions** (difference of memory at the start and end of views and effects; a write undone inside the section is missed): effects -> actors of the next frame grows from 141 to 2,084 distinct bytes. About 1,481 of the added ones lie in particle objects at 93230000 to 93239FFF and are read by 8034D96C. Views -> actors stays at 274; effects -> next views is 4,648. The reads of native functions are still not counted. So the actors do need results of the drawing half, mostly one field of up to 12 bytes in particle records of 228 bytes. A watchpoint on one of them (932137A4, retrace 1200 to 1260, Mac) names its writers: 800A9B00 in the actors about 30 times, 800AA600 in effects about 25 times, through the memory copy 80235294; 8034D96C itself about 26 times. Read from the code: before drawing, 800A9B00 saves the 168 bytes at +32 of each particle in one of two buffers of the game and writes a blended state into the record; after drawing, 800AA600 copies the saved state back. The logged values agree: in every frame the restore writes exactly what 8034D96C had computed. A watchpoint on the save buffer (80BC0AF0) has only 800A9B00 as writer, every second frame, with the values of the update. So this is no result of the drawing. If the drawing half has its own copy of the blended records, the logic can restore the state itself, at once. Checked for one particle only; the 408 bytes read by 801456E4 are not explained.
+
+**Order instead of copies.** Of what effects hand to the next frame's actors, 2,075 of 2,084 bytes lie in particle memory (931E0000 to 9323FFFF), and of what those actors overwrite 11,934 of 13,065. The actors (8006648C) run 800F2B00 and 801AEE20 first, about 17 ms, and the particle update 801CC1E0 after them; effects take about 14 ms. So effects of frame N could run beside the start of frame N+1, with one wait before 801CC1E0, on the game's own memory. All 1,481 bytes read by 8034D96C lie inside copies made by 800AA600 in this sample. Left: 1,131 bytes that are overwritten elsewhere (896 of them by 8006D2BC, read by 8006E3B4), 9 bytes handed back elsewhere, actor code that may touch particles before the wait, the reads of native functions, and the order of the graphics commands. To be tried in order on one core first: effects held back until just before 801CC1E0.
+
+**Trial of that order on one thread** (Mac, a trial, not in the tree). `UC_DRAW_LATE=2` runs a hand-written frame function in the original order: 1,184 frames and 24 memory marks equal. `UC_DRAW_LATE=1` holds effects of frame N and views of N+1 back to just before 801CC1E0 of N+1, or to an earlier wait for draw-done; `UC_DRAW_LATE_FROM=<frame>` starts it late. The logic half writes 15 bytes of commands a frame before that point, which are kept and put after the drawing. From the start it plays into the loading of the level and then calls through a bad pointer. Held back only in the fight it runs to the end; of 27 such frames 21 have the same number and order of draws, the same matrices and textures, and differ in some vertices and material colours; 6 frames have one or two draws more or less, around the particle draws. So the early actors do touch some effects before 801CC1E0. Nothing runs in parallel yet.
+
+With 308 words saved at the start of the frame and shown to the drawing (`UC_DRAW_LATE_WORDS`; the bytes that the survey saw read by drawing and overwritten by the early actors, without shared memory lists), lights and colours are equal too: of the 27 frames 2 are equal, 19 differ in vertices only (two of them compared: at most 1e-6, near the last bit of a float), and 6 have one or two draws more or less. Showing old links of the shared lists (8045xxxx, 9099xxxx, 909Axxxx) to the drawing broke the run; those lists need one owner or a lock.
+
+**What the early actors and the held-back drawing share** (Mac, one thread, found by tracing the calls of the drawing in both orders):
+
+- Three entries by which early actors change effects: 803455E0, 80350B64, 8014CE14. The pending drawing now runs before them. All draw counts in the short recording are equal since then.
+- The byte at +3232 of a character is the result of its shot test (8006FA48 writes it without reading it, the effects in 800BA0E8 read and write it). A comparison of values cannot tell "written with the same value" from "not written", so the entry of 8006FA48 is recorded: the effects get the old byte, the test's result stays.
+- 80B15AD4 holds the bits "view (0x08) and projection (0x80) matrix computed" of the camera. Bits that the drawing sets for the old camera are taken away again afterwards.
+- Animation counters in records 0x6020 bytes apart from 81009EDC on, about 130 words a frame. Still restored with a whole range, 81000000-81200000, in a scratch build only.
+
+Result with frames held back from 1130 on: all 1,184 frames of the short recording equal (28 of them held back). Over the full recording (2,924 frames compared):
+
+| Held back | Frames that differ |
+|---|---|
+| from 3000 to the end | 0 |
+| 2000-2200 | 4 |
+| 2600-2800 | 4, then a call through a bad pointer |
+| from 1130 | from 1186 on, the run ends early |
+| 1200-1400 | from 1292 on |
+| 1400-1600 | from 1428 on, the run ends early |
+
+Memory marks are no fair test while a frame is pending, because the two runs are at different points; they do differ then (an earlier note of "24 marks equal" for the held-back order was wrong: the script printed the number of marks). The fair test is to stop holding back (`UC_DRAW_LATE_TO`) and compare the memory later: after 1130-1150 were held back, 501 words outside the main stack differ at retrace 1440, in 8060/8061, 901C/901D (sound, by their place in memory; not traced), 8045, 9099 and 909A (shared lists). None in the pages of the actors or the particles.
+
+Restoring old values around the drawing is a way to find what is shared. It cannot work with two cores: there the drawing needs copies of these values, or their writers have to wait for the drawing.
+
+**Decision (2026-12-23): the game's logic is split over cores.** One core cannot carry it: about 89 ms a frame against 33. Models first, because they stay inside the frame and hand each other almost nothing; the overlap of drawing and logic after that.
+
+**A model step can have scratch memory of its own without any copy** (Mac, one thread, scratch build). The step 80383200 and all it calls (105 functions by direct calls and the two usual callbacks) reach the shared scratch only through small accessors:
+
+| Accessor | Returns or keeps |
+|---|---|
+| 8037A580, 8037A5A8 | 806A5600 |
+| 8037A58C | 806AB600 (a table up to 806AB78B, longer than the survey above said) |
+| 80056360, 80056368 | a float at 806C3A90 |
+| 80137A60, 80137A70, 80137A80, 80137A94, 80137AA0 | an object pointer and the one before it at 806C3C68 and 806C3C6C |
+
+With these answered from other memory, filled with FF bytes and NaN before each step, the full recording is equal in all 2,924 frames, for every second step (91,276) and for every step (181,982). At retraces 1440 and 3000 all of memory is equal except for the old scratch, which is no longer written. So no step reads what another one left there. This replaces the private view of memory that made the earlier worker slow: ordinary code on the game's own memory, a few accessors that answer by core.
+
+**The loop to split** is 8038101C to 80381050 in 80380EC8 (mode 1 of a group of models): for each child, its virtual function at +12 with the matrix of the parent. All model steps of the short recording come through it, some through a second group. A native version of the loop (scratch build, private scratch in all runs, full recording, compared with the original order):
+
+| Order of the children | Frames that differ | Memory marks that differ |
+|---|---|---|
+| original | 0 of 2,924 | 0 of 82 |
+| reversed | 203 (1665 to 1867, transforms) | 65 |
+| random for every group | 0 | 65 |
+
+The order matters for two things only, found by running every child a second time from the memory at the start of its group: sound events and the random number seed (806C3590). The child of frame 1665 draws a random number after an earlier child has drawn one.
+
+**Models on two cores** (`runtime/hle/model_split.h`; `UC_MODEL_SPLIT` 0 off, 1 the same steps on one core, 2 two cores, the default on the console). Vita TV, 500 MHz, one binary, three alternated rounds, ms a frame:
+
+| | Whole frame | Main thread |
+|---|---|---|
+| off | 89.34 / 89.56 / 89.46 | 80.88 / 81.11 / 81.00 |
+| same steps, one core | 89.91 / 89.59 / 89.97 | 81.44 / 81.19 / 81.50 |
+| two cores | **79.23 / 78.88 / 78.84** | 70.70 / 70.36 / 70.36 |
+
+Both cores take the children in order from one list. What they share and how it is kept apart:
+- The scratch memory of the table above: a private copy for the second core, through the accessors.
+- 80538508, a rotation that 80198EB8 hands to 8018DD4C in static memory: a private copy. Without it one enemy got the rotation of another (204 of 1,184 frames differ). A search of the 537 functions for stores to fixed addresses shows no other case besides one-time initialisation.
+- The locked cache: not used by the models while a group is split. The game has a path for that (803B6368 returns 0) and then works in ordinary memory; the frames are equal.
+- Sound events, random numbers, the start of a sound stream, thread wake-ups: a gate. The child waits until all earlier ones are done, and the game's own thread runs the call, for the second core too, with that core's registers. An interrupt handler that runs meanwhile must pass the gate freely: it once served the waiting call a second time.
+- Interrupts and thread switches: none during a group; the safe points that came due follow after it.
+
+Checked on the Mac: the full recording with two cores, more than ten runs, 0 of 2,924 frames differ. All memory was compared too. It differs in bytes the game copies without having set them: what lies in the scratch memory and below the stack pointer depends on which core ran which child. `UC_MODEL_WIPE=1` overwrites those bytes and gives both stacks the same lower address halves. Then runs are equal at all 82 marks, except for one word in some runs that holds the address of the stack itself. A build with `UC_MODEL_AUDIT` stops at any system call on the second core; none was seen.
+
+**First step of that split** (a trial, not in the tree): views and effects run on a guest stack of their own at 93EF0000, still one after the other. All 2,924 frames of the recording are equal. 74 words outside the stacks differ at retrace 1320. 67 of them also change when the unused part of the normal stack is filled with junk (frames equal too): the game copies stack memory it never set. The other seven, 806A119C to 806A11EC, hold stack addresses and are not explained yet. On the console the separate stack costs next to nothing: 89.28 / 89.68 ms a frame.
+
 **Usual targets of indirect calls** (`likely` in `project/vita.cfg`, 27 call sites): 91.64 / 91.85 / 91.76 ms a frame against 92.40 / 92.64 / 92.28 in a build without them. Two builds, so a part can be code layout.
 
-**Sound on another core** (`UC_AX_DEFER`, two rounds): 94.77 / 94.67 ms a frame inline, 92.49 / 91.81 deferred. The sound thread still holds the game's turn 8.4 ms: half of that waits in `AxMixer::join`, because a replay starts several sound frames without a pause between them (287 working samples of thread 4). So the mixer's speed counts there; `runtime/ax_adpcm.h` decodes whole blocks of ordinary compressed voices with the CPU's two-way multiply (equal on random voices and in the full recording; `UC_AX_BLOCK_OFF=1` turns it off). The array shortcut 80289B34 / 80289C2C: 92.49 / 91.81 with it, 92.42 / 92.59 without, no clear gain.
+**Sound on another core** (`UC_AX_DEFER`, two rounds): 94.77 / 94.67 ms a frame inline, 92.49 / 91.81 deferred. The sound thread still holds the game's turn 8.4 ms: half of that waits in `AxMixer::join`, because a replay starts several sound frames without a pause between them (287 working samples of thread 4). So the mixer's speed counts there; `runtime/ax_adpcm.h` decodes whole blocks of ordinary compressed voices with the CPU's two-way multiply (equal on random voices and in the full recording; `UC_AX_BLOCK_OFF=1` turns it off): 89.06 / 89.43 ms a frame with it, 91.59 / 91.65 without, one binary. The array shortcut 80289B34 / 80289C2C: 92.49 / 91.81 with it, 92.42 / 92.59 without, no clear gain.
 
 **Rejected: a cache of recent indirect call targets.** The fight makes 25,300 indirect calls a frame and `call_translated` has 1.8 to 2.2 ms of its own time. A direct-mapped cache of 512 targets answered 98.8% of them, yet three alternated rounds gave 92.05 / 92.19 / 92.41 ms a frame with it and 92.59 / 92.18 / 92.32 without. Removed.
+
+**Rejected: the second model of a pair on another core, private writes and shared reads.** One binary, two rounds, ms a frame: off 113.29 / 113.28; on 135.61 / 135.39 with the step timers and 153.90 / 153.67 with a log line for each model instead; the same work on one core, with that log, 158.68 / 158.09. Steps a frame (120 frames, both runs alike): the four first models 7.3 ms on the game's core, the four second ones 31.1 ms on the worker, so the game waits 24.1; preparing, comparing and publishing the private memory 4.5, waking 0.2. The two halves are of similar size, so nearly all of the difference is the look-up at each access to the private memory. Even at the ordinary speed the copies would leave a gain of only about 2.5 ms (7.3 less 4.7). For the split into logic and drawing this means: the second core has to use the game's memory directly, as ordinary code does.
+
+**Rejected: a native loop for the vertex transform in 800A4434** (1.8 ms a frame of its own). One binary, three rounds: 113.31 / 113.15 / 113.27 ms a frame with it, 112.37 / 112.12 / 112.20 without. Not taken.
 
 **No gain:** the game on core 1 or 2 instead of 0 (`UC_GAME_CORE`; 95.7 to 95.9 ms a frame against 95.6 to 95.7; the same loop takes 81 to 82 ms on each core), and graphics commands handed over in pieces of 1 KB instead of 16 (`UC_GX_STREAM_CHUNK`; 95.4 and 95.5).
 

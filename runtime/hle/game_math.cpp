@@ -1,13 +1,16 @@
 // Game-specific matrix fast paths, separate from the established SDK math code.
+#include "lowmem.h"
 #include "gx_write_watch.h"
 #include "ppc_rt.h"
 #include "dispatch.h"
+#include "gx_stream.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 using ppc::Ctx;
@@ -300,6 +303,7 @@ void hle_SkeletonBox(Ctx& c) {
 #ifdef UC_VITA_CODE
 #include "euler_fused.h"
 #include "list_arrays.h"
+#include "model_split.h"
 #include "axis_matrix.h"
 #ifdef UC_AXIS_TEST
 #include "../../tools/vita_profile/test_axis_matrix.h"
