@@ -68,6 +68,8 @@ target_include_directories(test_matrix_transpose_hle PRIVATE ${CMAKE_CURRENT_SOU
 uc_linux_test(test_game_math_hle test_support)
 target_include_directories(test_game_math_hle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
+uc_linux_test(test_game_kernels test_support)
+target_include_directories(test_game_kernels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 uc_linux_test(test_device_policy uc_options)
 target_include_directories(test_device_policy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 uc_linux_test(test_frame_limit_cap uc_options uc_game_pacing test_support $<$<NOT:$<OR:$<BOOL:${APPLE}>,$<BOOL:${ANDROID}>>>:rt>)   # macOS and Android have no librt (its calls are in libSystem / Bionic)

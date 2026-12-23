@@ -48,6 +48,21 @@ SDK_INLINE void st(Ctx& c, uint32_t ea, PS v) {
     st_unwatched(c,ea,v);
 }
 SDK_INLINE void st1(Ctx& c, uint32_t ea, PS v) { const float x = float(v.p0); uint32_t bits; std::memcpy(&bits, &x, 4); ppc::wr32_ram(c, ea, bits); }
+// A matrix write has no safe point. Stamp the 48-byte range once, including
+// a possible page crossing, and keep each routine's original load/store order.
+struct MatrixOut {
+#ifndef UC_TRACE_MEM
+    uint8_t* out;
+    MatrixOut(Ctx& c, uint32_t dst) : out(ppc::hp(c,dst)) { gx::note_write_range(dst,48); }
+    void operator()(unsigned offset, PS pair) const { put_pair(out + offset,pair); }
+#else
+    Ctx& c;
+    uint32_t dst;
+    MatrixOut(Ctx& c, uint32_t dst) : c(c), dst(dst) {}
+    void operator()(unsigned offset, PS pair) const { st(c,dst + offset,pair); }
+#endif
+};
+
 
 SDK_INLINE DoublePair pair(PS v) { return DoublePair{v.p0,v.p1}; }
 // FMA and scalar multiplication retain the PPC double intermediate.
@@ -162,16 +177,28 @@ void hle_MatrixTranspose4(Ctx& c) {
 void hle_PSMTXIdentity(ppc::Ctx& c) {
     float_gqr(c);
     const PS zero = ls(c, c.r[2] - 9524), one = ls(c, c.r[2] - 9528);
-    const uint32_t m = c.r[3];
-    st(c, m + 8, zero);
+    const MatrixOut store(c,c.r[3]);
+    store(8, zero);
     const PS row0 = merge10(one, zero), row1 = merge01(zero, one);
-    st(c, m + 24, zero); st(c, m + 32, zero); st(c, m + 16, row1); st(c, m + 0, row0); st(c, m + 40, row0);
+    store(24, zero); store(32, zero); store(16, row1); store(0, row0); store(40, row0);
 }
 
 // void PSMTXCopy(Mtx src, Mtx dst)                   r3, r4
 void hle_PSMTXCopy(ppc::Ctx& c) {
     float_gqr(c);
-    for (uint32_t offset = 0; offset < 48; offset += 8) st(c, c.r[4] + offset, ld(c, c.r[3] + offset));
+    const MatrixOut store(c,c.r[4]);
+#if defined(UC_VITA_CODE) && !defined(UC_TRACE_MEM)   // other ports keep the conversion through a double, which changes the bits of a signalling NaN
+    // Copy in guest pair order, including overlapping and in-place inputs.
+    const auto* src = ppc::hp(c,c.r[3]);
+    #pragma GCC unroll 6
+    for (unsigned offset = 0; offset < 48; offset += 8) {
+        BytePair bytes;
+        std::memcpy(&bytes,src + offset,8);
+        std::memcpy(store.out + offset,&bytes,8);
+    }
+#else
+    for (unsigned offset = 0; offset < 48; offset += 8) store(offset, ld(c, c.r[3] + offset));
+#endif
 }
 
 // void PSMTXConcat(Mtx a, Mtx b, Mtx ab)             r3, r4, r5
@@ -206,24 +233,26 @@ void hle_PSMTXConcat(ppc::Ctx& c) {
 // void PSMTXTransApply(Mtx src, Mtx dst, f32 x, f32 y, f32 z)   r3, r4, f1..f3
 void hle_PSMTXTransApply(ppc::Ctx& c) {
     float_gqr(c);
-    const uint32_t src = c.r[3], dst = c.r[4];
+    const uint32_t src = c.r[3];
+    const MatrixOut store(c,c.r[4]);
     const PS tx = frsp(c.f[1]), ty = frsp(c.f[2]), tz = frsp(c.f[3]);
     const PS r4 = ld(c, src + 0), r5 = ld(c, src + 8), r7 = ld(c, src + 24), r8 = ld(c, src + 40);
-    st(c, dst + 0, r4);
+    store(0, r4);
     const PS o5 = sum1(tx, r5, r5);
     const PS r6 = ld(c, src + 16);
-    st(c, dst + 8, o5);
+    store(8, o5);
     const PS o7 = sum1(ty, r7, r7);
     const PS r9 = ld(c, src + 32);
-    st(c, dst + 16, r6);
+    store(16, r6);
     const PS o8 = sum1(tz, r8, r8);
-    st(c, dst + 24, o7); st(c, dst + 32, r9); st(c, dst + 40, o8);
+    store(24, o7); store(32, r9); store(40, o8);
 }
 
 // void PSMTXScaleApply(Mtx src, Mtx dst, f32 x, f32 y, f32 z)   r3, r4, f1..f3
 void hle_PSMTXScaleApply(ppc::Ctx& c) {
     float_gqr(c);
-    const uint32_t src = c.r[3], dst = c.r[4];
+    const uint32_t src = c.r[3];
+    const MatrixOut store(c,c.r[4]);
     const PS sx = frsp(c.f[1]), sy = frsp(c.f[2]), sz = frsp(c.f[3]);
     PS r4 = ld(c, src + 0), r5 = ld(c, src + 8);
     r4 = muls0(r4, sx.p0);
@@ -232,14 +261,14 @@ void hle_PSMTXScaleApply(ppc::Ctx& c) {
     PS r7 = ld(c, src + 24);
     r6 = muls0(r6, sy.p0);
     PS r8 = ld(c, src + 32);
-    st(c, dst + 0, r4);
+    store(0, r4);
     r7 = muls0(r7, sy.p0);
     PS r2 = ld(c, src + 40);
-    st(c, dst + 8, r5);
+    store(8, r5);
     r8 = muls0(r8, sz.p0);
-    st(c, dst + 16, r6);
+    store(16, r6);
     r2 = muls0(r2, sz.p0);
-    st(c, dst + 24, r7); st(c, dst + 32, r8); st(c, dst + 40, r2);
+    store(24, r7); store(32, r8); store(40, r2);
 }
 
 // void PSMTXMultVec(Mtx m, Vec* src, Vec* dst)       r3, r4, r5

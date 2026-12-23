@@ -203,6 +203,14 @@ def emit_hybrid(address, name, items, raw):
         elif it[0] == "return":
             L.append("    goto L_done;")
         elif it[0] == "goto":
+            if address == "8003EDD0" and it[1] == "L_8003EE00":
+                L += ["#if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)",
+                      "    // Skip failed tests only. The successful test still sets r0, r5 and CR0.",
+                      "    if (const unsigned n = std::countr_zero(lc.r[4]); (c.poll_count & 2047) + n < 2048) {",
+                      "        lc.r[7] = n;",
+                      "        c.poll_count += n;",
+                      "    }",
+                      "#endif"]
             if it[2]:
                 L.append("    if ((++c.poll_count & 0x7FFu) == 0) { %s ppc::poll_slow(c); %s }" % (" ".join(flush), " ".join(copy_in)))
             L.append("    goto %s;" % it[1])

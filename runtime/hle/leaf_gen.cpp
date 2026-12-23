@@ -9,7 +9,7 @@
 
 namespace {
 using ppc::Ctx;
-inline bool in_ram(uint32_t ea, uint32_t size) { return (ea >= 0x80000000u && ea + size <= 0x81800000u) || (ea >= 0x90000000u && ea + size <= 0x94000000u); }
+inline bool in_ram(uint32_t ea, uint32_t size) { return (ea >= 0x80000000u && ea + size <= 0x81800000u) || (ea >= 0x90000000u && ea + size <= 0x94000000u) || (ea >= 0xE0000000u && ea + size <= 0xE0004000u); }   // MEM1, MEM2, the locked cache
 inline bool float_gqr0(const Ctx& c) { return ((c.gqr[0] >> 16) & 7) < 4 && (c.gqr[0] & 7) < 4; }
 inline double rs(double v) { return ppc::rnd_s(v); }
 // UC_LEAF_OFF=80137BC4,8003EDD0 runs those functions through their translated instruction sequence again (bisecting a suspected mismatch without a rebuild).
@@ -1557,6 +1557,13 @@ L_8003EDE4:;
     ppc::op_addi(lc, 7, 0, 0);
     if (ppc::crbit(lc, 2) == true) goto L_8003EE20;
     ppc::op_addi(lc, 3, 0, 1);
+#if !defined(UC_TRACE) && !defined(UC_TRACE_MEM)
+    // Skip failed tests only. The successful test still sets r0, r5 and CR0.
+    if (const unsigned n = std::countr_zero(lc.r[4]); (c.poll_count & 2047) + n < 2048) {
+        lc.r[7] = n;
+        c.poll_count += n;
+    }
+#endif
     goto L_8003EE00;
 L_8003EDFC:;
     ppc::op_addi(lc, 7, 7, 1);
