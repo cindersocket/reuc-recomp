@@ -6,11 +6,20 @@ int main(int argc,char** argv) {
     FILE* f=argc>1 ? std::fopen(argv[1],"w") : nullptr; if(!f) return 1;
     std::mt19937 rng(20261223); constexpr int count=1500;
     const auto replace=[](std::string& s,const std::string& a,const std::string& b) { for(size_t at=0;(at=s.find(a,at))!=std::string::npos;at+=b.size()) s.replace(at,a.size(),b); };
+    const auto constants=[](std::string& s) { for(size_t at=0;at<s.size();++at) if(s[at]=='.' && at+1<s.size() && isdigit(s[at+1])) { ++at; while(at<s.size() && isdigit(s[at])) ++at; s.insert(at,"f"); } };   // Cg's are floats
     for(int i=0;i<count;++i) {
         std::string s=uc::tev_cg(tev_check::random_material(rng)).source; const size_t from=s.find("float4 main("),to=s.find(") : COLOR {"); if(from==std::string::npos || to==std::string::npos) return 1;
         s.replace(from,to+11-from,"float4 run() {\n"); replace(s,"float4(","make4("); replace(s,"float3(","make3(");
-        for(size_t at=0;at<s.size();++at) if(s[at]=='.' && at+1<s.size() && isdigit(s[at+1])) { ++at; while(at<s.size() && isdigit(s[at])) ++at; s.insert(at,"f"); }   // Cg's constants are floats
-        std::fprintf(f,"namespace m%d {\n%s}\n",i,s.c_str());
+        constants(s);
+        std::fprintf(f,"namespace m%d { using namespace pixels;\n%s}\n",i,s.c_str());
     }
-    std::fprintf(f,"constexpr Program programs[]={"); for(int i=0;i<count;++i) std::fprintf(f,"m%d::run,",i); std::fprintf(f,"};\n"); return std::fclose(f) ? 1 : 0;
+    std::fprintf(f,"constexpr Program programs[]={"); for(int i=0;i<count;++i) std::fprintf(f,"m%d::run,",i); std::fprintf(f,"};\n");
+    std::mt19937 shape(5),values(6); constexpr int vertices=600;
+    for(int i=0;i<vertices;++i) {
+        const auto setup=tev_check::random_setup(shape,values); uc::TevCg fragment; fragment.coords=shape()&255; fragment.color0=shape()%8; fragment.color1=shape()%2; fragment.fog=shape()%2;
+        std::string s=uc::vertex_cg(uc::vertex_cg_key(setup.uniforms,fragment,i%2,true)).source; const size_t from=s.find("void main("),to=s.find(") {",from); if(from==std::string::npos || to==std::string::npos) return 1;
+        s.replace(from,to+3-from,"void run() {"); for(const char* v:{"2","3","4"}) replace(s,"float"+std::string(v)+"(",std::string("make")+v+"("); constants(s); std::fprintf(f,"namespace v%d { using namespace vertex;\n%s}\n",i,s.c_str());
+    }
+    std::fprintf(f,"constexpr void(*vertex_programs[])()={"); for(int i=0;i<vertices;++i) std::fprintf(f,"v%d::run,",i); std::fprintf(f,"};\n");
+    return std::fclose(f) ? 1 : 0;
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "gx_materials.h"
+#include "gx_transforms.h"
 #include <string>
 
 namespace uc {
@@ -16,6 +17,7 @@ struct TevCgKey {
     gx::TevMaterial material;
     uint32_t alpha=0x3F0000;   // DrawUniform::pixel[0]; the reference values are not part of the program
     uint32_t fog=0;            // DrawUniform::fog[3]; only the kind of curve is
+    uint32_t projected=0;      // coordinates that come with a third value to divide by (VertexCg::projected)
 };
 struct TevCg {
     std::string source;        // empty: the material needs something that is not supported (indirect texturing)
@@ -23,4 +25,22 @@ struct TevCg {
     bool color0=false,color1=false,fog=false;
 };
 TevCg tev_cg(const TevCgKey& key);
+
+// The vertex program: matrices by the vertex's index, the light channels, texture coordinate generation, fog. Rules: vertexMain in shaders/smoke.slang.
+//
+// Attributes: a_position, a_normal, a_uv0..7, a_color0/1, a_row (the first row of the vertex's matrix, 0..61), each only if used. Uniforms: projection[4]; position_rows and
+// normal_rows, 64 and 32 rows when `indexed`, else the 3 of the draw; material[2], ambient[2]; for light i light_color[i] (divided by 255), light_cosine[i], light_distance[i],
+// light_position[i], light_direction[i]; texture_rows[24], post_rows[24]; fog_rows[2] (fog_rows below).
+struct VertexCgKey {
+    uint32_t coords=0; bool color0=false,color1=false,fog=false;   // what the fragment program reads (TevCg)
+    bool indexed=false,normals=true;                               // the vertices choose their matrix; the draw's normal matrices are loaded
+    uint32_t channel_count=0; std::array<uint32_t,4> channels{};   // DrawUniform::pixel[3], channels
+    std::array<uint32_t,8> tex_gens{};                             // DrawUniform::tex_gens
+    uint32_t normalize=0,post=0,post_q=0;                          // bits by coordinate: normalized before the post matrix; the post matrix does something; its third row does
+};
+struct VertexCg { std::string source; uint32_t projected=0,uv=0; bool normal=false,color0=false,color1=false; };   // the rest: the attributes it reads
+VertexCgKey vertex_cg_key(const gx::DrawUniform& uniforms,const TevCg& fragment,bool indexed,bool normals);
+VertexCg vertex_cg(const VertexCgKey& key);
+// v_fog from the depth in eye space: v_fog[i] = rows[i][0]*z + rows[i][1]. In doubles once a draw: GX's own way subtracts two large numbers.
+std::array<std::array<float,2>,2> fog_rows(const gx::DrawUniform& uniforms,const gx::Projection& projection);
 }

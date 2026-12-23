@@ -74,4 +74,50 @@ inline Judged judge(const uc::TevCgKey& key,const Inputs& in,const std::optional
     if(!got) return {true,0};
     int d=0; for(int l=0;l<4;++l) d=std::max(d,std::abs(byte(std::clamp((*got)[l],0.f,1.f))-byte((*exact)[l]))); return {true,std::max(0,d-spread)};
 }
+
+// ---- vertices ----
+struct VertexInputs { std::array<float,3> position{},normal{}; std::array<std::array<float,2>,8> uv{}; std::array<Pixel,2> color{}; uint32_t row=0; };
+struct VertexSetup { gx::DrawUniform uniforms; gx::Projection projection{}; std::array<Pixel,64> positions{}; std::array<Pixel,32> normals{}; };
+struct VertexResult { std::array<double,4> position{}; std::array<Pixel,2> color{}; std::array<std::array<double,3>,8> uv{}; double fog=0; };   // fog: the value that the offset is taken from
+inline Pixel light_channel(const VertexSetup& s,uint32_t c,uint32_t lane_control,const Pixel& base,const std::array<double,3>& at,const std::array<double,3>& n) {
+    const auto& u=s.uniforms; const auto dot=[](const auto& a,const auto& b) { return double(a[0])*b[0]+double(a[1])*b[1]+double(a[2])*b[2]; }; const uint32_t control=lane_control; Pixel out{};
+    std::array<int,4> material,energy; for(int l=0;l<4;++l) { material[l]=byte(control&1 ? base[l] : u.materials[c][l]); energy[l]=byte(control&64 ? base[l] : u.ambient[c][l]); }
+    if(!(control&2)) { for(int l=0;l<4;++l) out[l]=material[l]/255.f; return out; }
+    const uint32_t diffuse=control>>7&3,attenuation=control>>9&3,mask=(control>>2&15)|(control>>7&240);
+    for(int i=0;i<8;++i) if(mask>>i&1) {
+        const auto& g=u.lights[i]; std::array<double,3> d; for(int l=0;l<3;++l) d[l]=g.position[l]-at[l]; const double squared=dot(d,d),distance=std::sqrt(squared); if(distance>0) for(auto& v:d) v/=distance; else d=n;
+        double strength=1; const auto ratio=[](double a,double b) { return b>0 ? std::max(0.0,a)/b : 0.0; };
+        if(attenuation==1) { const double angle=dot(n,d)<0 ? 0 : std::max(0.0,dot(n,g.direction)); const std::array<double,3> powers{1,angle,angle*angle}; double below=dot(g.distance,powers); const double size=std::sqrt(dot(g.distance,g.distance)); if(diffuse && size>0) below/=size; strength=ratio(dot(g.cosine,powers),below); }
+        else if(attenuation==3) { const double angle=std::max(0.0,dot(d,g.direction)); strength=ratio(dot(g.cosine,std::array<double,3>{1,angle,angle*angle}),dot(g.distance,std::array<double,3>{1,distance,squared})); }
+        if(diffuse) { const double cosine=dot(d,n); strength*=diffuse==2 ? std::max(0.0,cosine) : cosine; }
+        for(int l=0;l<4;++l) energy[l]+=int(std::floor(std::clamp(g.color[l]*strength,-1e6,1e6)+.5));
+    }
+    for(int l=0;l<4;++l) { const int e=std::clamp(energy[l],0,255); out[l]=((material[l]*(e+(e>>7)))>>8)/255.f; } return out;
+}
+inline VertexResult transform(const VertexSetup& s,const VertexInputs& v) {
+    VertexResult r; const auto& u=s.uniforms; std::array<double,4> e{0,0,0,1}; for(int i=0;i<3;++i) e[i]=double(s.positions[v.row+i][0])*v.position[0]+double(s.positions[v.row+i][1])*v.position[1]+double(s.positions[v.row+i][2])*v.position[2]+s.positions[v.row+i][3];
+    for(int i=0;i<4;++i) for(int l=0;l<4;++l) r.position[i]+=s.projection[i][l]*e[l];
+    std::array<double,3> n{}; double size=0; for(int i=0;i<3;++i) { const auto& m=s.normals[(v.row&31)+i]; n[i]=double(m[0])*v.normal[0]+double(m[1])*v.normal[1]+double(m[2])*v.normal[2]; size+=n[i]*n[i]; } if(size>0) for(auto& x:n) x/=std::sqrt(size);
+    for(uint32_t c=0;c<2;++c) if(c<u.pixel[3]) { const std::array<double,3> at{e[0],e[1],e[2]}; r.color[c]=light_channel(s,c,u.channels[c],v.color[c],at,n); r.color[c][3]=light_channel(s,c,u.channels[c+2],v.color[c],at,n)[3]; }
+    for(int i=0;i<8;++i) {
+        const uint32_t gen=u.tex_gens[i],source=gen>>7&31; std::array<double,4> x{0,0,1,1}; for(int l=0;l<3;++l) if(source<2) x[l]=source ? v.normal[l] : v.position[l]; if(source>=5 && source<=12) { x[0]=v.uv[source-5][0]; x[1]=v.uv[source-5][1]; } if(!(gen&4)) x[2]=1;
+        const auto times=[](const Pixel& m,const std::array<double,4>& a) { return m[0]*a[0]+m[1]*a[1]+m[2]*a[2]+m[3]*a[3]; }; std::array<double,4> t{times(u.tex_rows[i*3],x),times(u.tex_rows[i*3+1],x),gen&2 ? times(u.tex_rows[i*3+2],x) : 1,1};
+        const double length=std::sqrt(t[0]*t[0]+t[1]*t[1]+t[2]*t[2]); if((u.tex_posts[i]&256) && length>0) for(int l=0;l<3;++l) t[l]/=length; for(int l=0;l<3;++l) r.uv[i][l]=times(u.post_rows[i*3+l],t);
+    }
+    const uint32_t f=u.fog[0]; const double a=std::ldexp((f>>19&1 ? -1 : 1)*(1+(f&2047)/2048.0),int(f>>11&255)-127),z=r.position[2]/r.position[3]*16777215.0;
+    r.fog=u.fog[3]>>20&1 ? a*z/16777216.0 : a*16777216.0/(double(int32_t(u.fog[1]))-std::ldexp(z,-int(u.fog[2]&31))); return r;
+}
+// Matrices, lights, texture coordinate generators and channels as a game could set them. Everything in front of the camera.
+inline VertexSetup random_setup(std::mt19937& shape,std::mt19937& values) {   // shape: what the program depends on
+    const auto pick=[&](uint32_t n) { return uint32_t(shape()%n); }; const auto real=[&](float a,float b) { return a+(b-a)*float(values()%100001)/100000.f; }; const auto unit=[&] { return float(values()%256)/255.f; };
+    VertexSetup s; auto& u=s.uniforms; const bool ortho=pick(4)==0; const float near=1,far=1000;
+    s.projection[0][0]=real(.5f,2); s.projection[1][1]=real(-2,-.5f); if(ortho) { s.projection[2]={0,0,-1/(far-near),-near/(far-near)}; s.projection[3][3]=1; } else { s.projection[0][2]=real(-.1f,.1f); s.projection[2]={0,0,-far/(far-near),-far*near/(far-near)}; s.projection[3][2]=-1; }
+    for(int m=0;m<62;m+=3) for(int i=0;i<3 && m+i<64;++i) { for(int l=0;l<3;++l) s.positions[m+i][l]=real(-1,1); s.positions[m+i][3]=i==2 ? real(-300,-20) : real(-20,20); } for(auto& n:s.normals) n={real(-1,1),real(-1,1),real(-1,1),0};
+    u.pixel[3]=pick(8) ? 1+pick(2) : 0; for(int c=0;c<4;++c) { uint32_t x=c>=2 && pick(2) ? u.channels[c-2] : pick(2)|(pick(3) ? 2 : 0)|pick(2)<<6|pick(3)<<7|pick(4)<<9; if(x==0 || c<2) { for(int l=0;l<8;++l) if(pick(3)==0) x|=1u<<(l<4 ? 2+l : 7+l); } u.channels[c]=x; }
+    for(auto& m:u.materials) for(auto& v:m) v=unit(); for(auto& m:u.ambient) for(auto& v:m) v=unit()*.5f;
+    for(auto& g:u.lights) { for(auto& v:g.color) v=float(values()%256); for(int l=0;l<3;++l) { g.position[l]=real(-200,200); g.cosine[l]=real(-.3f,1); g.distance[l]=l ? real(0,l==1 ? .02f : .0002f) : real(.2f,1); g.direction[l]=real(-1,1); } float size=0; for(int l=0;l<3;++l) size+=g.direction[l]*g.direction[l]; for(int l=0;l<3;++l) g.direction[l]/=std::sqrt(size)+1e-6f; }
+    for(int i=0;i<8;++i) { constexpr uint32_t sources[]={0,1,5,6,7,8,9,10,11,12}; u.tex_gens[i]=sources[pick(10)]<<7|pick(2)<<2|(pick(3)==0)<<1; u.tex_posts[i]=(pick(4)==0)<<8; const uint32_t post=pick(3);
+        for(int row=0;row<3;++row) for(int l=0;l<4;++l) { u.tex_rows[i*3+row][l]=real(-1,1)+(row==2 && l==3 ? 40 : 0); u.post_rows[i*3+row][l]=post==0 || (post==1 && row==2) ? float(row==l) : real(-1,1)+(row==2 && l==3 ? 3 : 0); } }
+    const uint32_t exponent=100+values()%28; u.fog[0]=exponent<<11|(values()&2047); u.fog[2]=values()%4; u.fog[1]=uint32_t(std::ldexp(16777216.0*(1.0+real(.01f,.5f)),-int(u.fog[2]))); u.fog[3]=uint32_t(ortho)<<20|2u<<21; return s;
+}
 }

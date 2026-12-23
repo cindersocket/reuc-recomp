@@ -1,6 +1,6 @@
 # V2: what the Vita renderer has to draw
 
-Status 2026-12-23: measured on the Mac from the recorded fight; a benchmark is ready, the first part of the renderer is written (fragment programs), and nothing here was timed on the console. Goal: 30 frames a second with the original look, on the console's own GPU.
+Status 2026-12-23: measured on the Mac from the recorded fight; a benchmark is ready, the shader programs are generated, nothing draws with them yet, and nothing here was timed on the console. Goal: 30 frames a second with the original look, on the console's own GPU.
 
 ## A frame of the fight
 
@@ -70,7 +70,15 @@ The hardware rounds after every stage; the programs calculate in floats and only
 
 The pixels that are off have a value exactly on the edge of a compare. About 0.5% of the random pixels and 2% of the recorded ones are not judged, because the exact result itself jumps when a stage is one step off.
 
-Not covered: indirect texturing (the generator returns nothing; the recording has it in some places outside the two that were counted), writing a fixed destination alpha, and the vertex programs. `tools/tev_check` also draws the programs and compares pixels, but the emulator does not give drawn pixels back, so that part has never run.
+Not covered: indirect texturing (the generator returns nothing; the recording has it in some places outside the two that were counted) and writing a fixed destination alpha. `tools/tev_check` also draws the programs and compares pixels, but the emulator does not give drawn pixels back, so that part has never run.
+
+## Vertex programs
+
+`vertex_cg` in the same file: matrices chosen by the vertex, the two light channels with the lights that are on, texture coordinate generation with its second matrix, and fog. Fog depends on the depth in eye space only, so the processor prepares four numbers a draw in doubles; GX's own formula subtracts two large numbers for every pixel. A coordinate that needs a division gets a third value, and the fragment program divides.
+
+`test_tev_cg` compares 600 random setups with 200 vertices each against a second version of the rules in doubles: none is wrong; the largest color difference is 2.3 of 255. Nine errors put in on purpose were all found. 200 random pairs of vertex and fragment programs compile and link with the user's compiler module in the emulator.
+
+Limits of this evidence: both versions were written from `smoke.slang` by the same hand, so a rule read wrongly would be wrong in both; the division in the fragment program is only compiled, not calculated in a test; matrix indices for textures (none in the counted frames) and emboss are not supported. A picture of a real frame is the next check.
 
 ## Benchmark, ready for the console
 
