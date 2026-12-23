@@ -42,10 +42,8 @@ uint32_t be(std::span<const std::byte> data) {
 }
 // 2^-fraction for the fixed-point formats (the fraction field has five bits): exact in a float, so value * scale is what ldexp(value, -fraction) gives.
 constexpr std::array<float, 32> kFractionScale = [] { std::array<float, 32> table{}; for (unsigned i = 0; i < 32; ++i) table[i] = std::bit_cast<float>(uint32_t(127 - i) << 23); return table; }();
-float scalar(std::span<const std::byte> data, Type type, uint8_t fraction) {
-    // `data` holds exactly the bytes of the type (the callers cut it by scalar_size); read them directly instead of looping over a span.
-    const auto* p = reinterpret_cast<const uint8_t*>(data.data());
-    const float scale = fraction < 32 ? kFractionScale[fraction] : std::ldexp(1.0f, -int(fraction));
+float scalar(const std::byte* data, Type type, float scale) {
+    const auto* p = reinterpret_cast<const uint8_t*>(data);
     switch (type) {
     case Type::u8: return float(uint32_t(p[0])) * scale;
     case Type::u16: return float(uint32_t(p[0]) << 8 | p[1]) * scale;
@@ -70,25 +68,24 @@ std::array<uint8_t, 4> color(std::span<const std::byte> data, Color fmt) {
     }
     return {};
 }
-void indices(DrawPacket& draw) {
-    uint32_t n = uint32_t(draw.vertices.size());
-    const size_t count=draw.primitive==0x80 ? size_t(n)/4*6 :
-        (draw.primitive==0x98 || draw.primitive==0xA0) ? size_t(n>2 ? n-2 : 0)*3 :
-        draw.primitive==0xB0 ? size_t(n ? n-1 : 0)*2 : n;
-    draw.indices.reserve(count);
-    auto tri = [&](uint32_t a, uint32_t b, uint32_t c) { draw.indices.insert(draw.indices.end(), {a, b, c}); };
-    switch (draw.primitive) {
-    case 0x80:
-        for (uint32_t i = 0; i < n; i += 4) { tri(i, i + 1, i + 2); tri(i, i + 2, i + 3); }
-        break;
-    case 0x98:
-        for (uint32_t i = 2; i < n; ++i) { if (i & 1) tri(i - 1, i - 2, i); else tri(i - 2, i - 1, i); }
-        break;
+// The triangles (lines, points) of a primitive whose vertices start at `first`.
+void indices(std::vector<uint32_t>& out, uint8_t primitive, uint32_t first, uint32_t n) {
+    const size_t count=primitive==0x80 ? size_t(n)/4*6 :
+        (primitive==0x98 || primitive==0xA0) ? size_t(n>2 ? n-2 : 0)*3 :
+        primitive==0xB0 ? size_t(n ? n-1 : 0)*2 : n;
+    const size_t before=out.size();
+    out.resize(before+count);
+    uint32_t* to=out.data()+before;
+    const auto tri=[&](uint32_t a,uint32_t b,uint32_t c) { to[0]=first+a; to[1]=first+b; to[2]=first+c; to+=3; };
+    switch (primitive) {
+    case 0x80: for (uint32_t i = 0; i + 4 <= n; i += 4) { tri(i, i + 1, i + 2); tri(i, i + 2, i + 3); } break;
+    case 0x98: for (uint32_t i = 2; i < n; ++i) { if (i & 1) tri(i - 1, i - 2, i); else tri(i - 2, i - 1, i); } break;
     case 0xA0: for (uint32_t i = 2; i < n; ++i) tri(0, i - 1, i); break;
-    case 0xB0: for (uint32_t i = 1; i < n; ++i) draw.indices.insert(draw.indices.end(), {i - 1, i}); break;
-    default: for (uint32_t i = 0; i < n; ++i) draw.indices.push_back(i); break;
+    case 0xB0: for (uint32_t i = 1; i < n; ++i) { *to++=first+i-1; *to++=first+i; } break;
+    default: for (uint32_t i = 0; i < n; ++i) *to++=first+i; break;
     }
 }
+void indices(DrawPacket& draw) { indices(draw.indices, draw.primitive, 0, uint32_t(draw.vertices.size())); }
 }
 
 Error::Error(ErrorCode code, uint32_t address, size_t expected, size_t received)
@@ -140,7 +137,7 @@ static size_t encoded_vertex_size(const State& state, uint8_t vat, uint32_t call
     return vertex_size;
 }
 
-size_t encoded_draw_size(const State& state,uint8_t primitive,uint8_t vat,uint16_t count,uint32_t callsite) {
+static void check_count(uint8_t primitive, uint16_t count, uint32_t callsite) {
     bool valid = false;
     switch (primitive) {
     case 0x80: valid = count >= 4 && count % 4 == 0; break;
@@ -151,12 +148,17 @@ size_t encoded_draw_size(const State& state,uint8_t primitive,uint8_t vat,uint16
     case 0xB8: valid = count >= 1; break;
     }
     if (!valid) throw Error(ErrorCode::primitive, callsite, primitive, count);
+}
+size_t encoded_draw_size(const State& state,uint8_t primitive,uint8_t vat,uint16_t count,uint32_t callsite) {
+    check_count(primitive, count, callsite);
     return encoded_vertex_size(state,vat,callsite)*count;
 }
 
 void Vertices::begin(const Shared<State>& state, uint8_t primitive, uint8_t vat, uint16_t count, uint32_t producer, uint32_t callsite, bool discard) {
     if (active_ || ready_) throw Error(ErrorCode::sequence, callsite, 0, count);
-    const size_t vertex_size=encoded_draw_size(*state,primitive,vat,count,callsite)/count;
+    check_count(primitive,count,callsite);
+    layout_=VertexLayout(*state,vat,callsite);
+    const size_t vertex_size=layout_.size;
     if(vertex_size>vertex_bytes_.size()) throw Error(ErrorCode::layout,callsite,vertex_bytes_.size(),vertex_size);
     draw_ = {callsite, primitive, vat, state, {}, {}};
     discard_=discard; decoded_=0;
@@ -167,51 +169,81 @@ void Vertices::begin(const Shared<State>& state, uint8_t primitive, uint8_t vat,
     active_ = true;
 }
 
-void Vertices::decode(std::span<const std::byte> data) {
-    Vertex vertex;
-    size_t cursor = 0;
-    for (size_t a = 0; a < draw_.state->descriptors.size(); ++a) {
-        Mode mode = draw_.state->descriptors[a];
-        if (mode == Mode::none) continue;
-        const Format& fmt = draw_.state->formats[draw_.vat][a];
-        size_t groups = fmt.normal_index3 ? 3 : 1;
-        for (size_t group = 0; group < groups; ++group) {
-            size_t size = data_size(a, fmt) / groups;
-            std::span<const std::byte> attr;
-            if (mode == Mode::direct) { attr = data.subspan(cursor, size); cursor += size; }
-            else {
-                size_t index_size = mode == Mode::index8 ? 1 : 2;
-                uint32_t index = be(data.subspan(cursor, index_size)); cursor += index_size;
-                const Array& array = draw_.state->arrays[a - 9];
-                uint64_t address = uint64_t(array.address) + uint64_t(index) * array.stride;
-                if (!array.address || !array.stride || address > std::numeric_limits<uint32_t>::max())
-                    throw Error(ErrorCode::array_bounds, array.address, size, array.stride);
-                attr = memory_.read(uint32_t(address), size);
-                if(collect_sources_) {
-                    auto& range=sources_[a-9];
-                    const auto begin=range ? std::min(uint64_t(range->address),address) : address;
-                    const auto end=range ? std::max(uint64_t(range->address)+range->size,address+size) : address+size;
-                    range=SourceRange{uint32_t(begin),size_t(end-begin)};
-                }
-            }
-            // Replay still validates every indexed address; decoded values only serve rendering.
-            if(discard_)continue;
-            if (a == 0) vertex.position_matrix = uint8_t(be(attr));
-            else if (a < 9) vertex.texture_matrix[a - 1] = uint8_t(be(attr));
-            else if (a == 11 || a == 12) vertex.color[a - 11] = color(attr, fmt.color);
-            else {
-                size_t width = scalar_size(fmt.type);
-                uint8_t fraction = a == 10 ? (fmt.type == Type::s8 ? 6 : fmt.type == Type::s16 ? 14 : 0) : fmt.fraction;
-                for (size_t component = 0; component < fmt.components / groups; ++component) {
-                    float value = scalar(attr.subspan(component * width, width), fmt.type, fraction);
-                    if (a == 9) vertex.position[component] = value;
-                    else if (a == 10) vertex.normal[group * 3 + component] = value;
-                    else vertex.texcoord[a - 13][component] = value;
-                }
-            }
+VertexLayout::VertexLayout(const State& state, uint8_t vat, uint32_t callsite) {
+    size = uint32_t(encoded_vertex_size(state, vat, callsite));
+    for (size_t a = 0; a < state.descriptors.size(); ++a) {
+        if (state.descriptors[a] == Mode::none) continue;
+        const Format& fmt = state.formats[vat][a];
+        Attribute& out = attributes[count++];
+        out.index = uint8_t(a); out.mode = state.descriptors[a]; out.size = uint8_t(data_size(a, fmt)); out.type = fmt.type; out.color = fmt.color;
+        if (a >= 9 && a != 11 && a != 12) {
+            const uint8_t fraction = a == 10 ? (fmt.type == Type::s8 ? 6 : fmt.type == Type::s16 ? 14 : 0) : fmt.fraction;
+            out.width = uint8_t(scalar_size(fmt.type)); out.components = fmt.components; out.scale = kFractionScale[fraction & 31];
+        }
+        if (a >= 9) out.array = state.arrays[a - 9];
+    }
+}
+namespace {
+// Decodes one vertex. `vertex` null: only the checks (a replay still validates every indexed address; decoded values only serve rendering).
+// `source(array, address, size)` sees every indexed read.
+template<class Source>
+void decode_vertex(const VertexLayout& layout, const Memory& memory, const std::byte* data, Vertex* vertex, Source&& source) {
+    for (size_t i = 0; i < layout.count; ++i) {
+        const auto& in = layout.attributes[i];
+        const std::byte* attr = data;
+        if (in.mode == Mode::direct) data += in.size;
+        else {
+            uint32_t index = std::to_integer<uint32_t>(*data++);
+            if (in.mode == Mode::index16) index = index << 8 | std::to_integer<uint32_t>(*data++);
+            const uint64_t address = uint64_t(in.array.address) + uint64_t(index) * in.array.stride;
+            if (!in.array.address || !in.array.stride || address > std::numeric_limits<uint32_t>::max())
+                throw Error(ErrorCode::array_bounds, in.array.address, in.size, in.array.stride);
+            attr = memory.read(uint32_t(address), in.size).data();
+            source(in.index - 9u, uint32_t(address), size_t(in.size));
+        }
+        if (!vertex) continue;
+        if (in.index == 0) vertex->position_matrix = std::to_integer<uint8_t>(*attr);
+        else if (in.index < 9) vertex->texture_matrix[in.index - 1] = std::to_integer<uint8_t>(*attr);
+        else if (in.index == 11 || in.index == 12) vertex->color[in.index - 11] = color({attr, in.size}, in.color);
+        else {
+            float* out = in.index == 9 ? vertex->position.data() : in.index == 10 ? vertex->normal.data() : vertex->texcoord[in.index - 13].data();
+            for (size_t c = 0; c < in.components; ++c) out[c] = scalar(attr + c * in.width, in.type, in.scale);
         }
     }
-    if(!discard_)draw_.vertices.push_back(vertex);
+}
+}
+
+void decode_draw(DrawPacket& draw, const VertexLayout& layout, const Memory& memory, uint16_t count, std::span<const std::byte> bytes) {
+    if (bytes.size() != size_t(layout.size) * count) throw Error(ErrorCode::truncated, draw.callsite, size_t(layout.size) * count, bytes.size());
+    draw.vertices.resize(count);
+    for (size_t i = 0; i < count; ++i) decode_vertex(layout, memory, bytes.data() + i * layout.size, &draw.vertices[i], [](size_t, uint32_t, size_t) {});
+    indices(draw);
+}
+
+void decode_primitive(MeshBuffers& mesh, uint8_t primitive, const VertexLayout& layout, const Memory& memory, uint16_t count, std::span<const std::byte> bytes, MeshSources* sources) {
+    check_count(primitive, count, 0);
+    if (bytes.size() != size_t(layout.size) * count) throw Error(ErrorCode::truncated, 0, size_t(layout.size) * count, bytes.size());
+    const size_t first = mesh.vertices.size();
+    mesh.vertices.resize(first + count);
+    for (size_t i = 0; i < count; ++i) decode_vertex(layout, memory, bytes.data() + i * layout.size, &mesh.vertices[first + i], [&](size_t array, uint32_t address, size_t size) {
+        if (!sources) return;
+        auto& range = (*sources)[array];
+        if (!range.size) { range = {address, size}; return; }
+        const uint64_t end = std::max(uint64_t(range.address) + range.size, uint64_t(address) + size); range.address = std::min(range.address, address); range.size = size_t(end - range.address);
+    });
+    indices(mesh.indices, primitive, uint32_t(first), count);
+}
+
+void Vertices::decode(std::span<const std::byte> data) {
+    Vertex vertex;
+    decode_vertex(layout_, memory_, data.data(), discard_ ? nullptr : &vertex, [&](size_t array, uint32_t address, size_t size) {
+        if (!collect_sources_) return;
+        auto& range = sources_[array];
+        const auto begin = range ? std::min(range->address, address) : address;
+        const auto end = range ? std::max(uint64_t(range->address) + range->size, uint64_t(address) + size) : uint64_t(address) + size;
+        range = SourceRange{begin, size_t(end - begin)};
+    });
+    if (!discard_) draw_.vertices.push_back(vertex);
     ++decoded_;
 }
 

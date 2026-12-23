@@ -4,6 +4,7 @@
 #include "gx_textures.h"
 #include "gx_materials.h"
 #include "prompt_draw.h"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -83,6 +84,18 @@ struct DrawPacket {
     std::span<const uint32_t> index_view() const { return mesh ? std::span<const uint32_t>(mesh->indices) : std::span<const uint32_t>(indices); }
 };
 
+// How one encoded vertex is laid out: the present attributes in order, with their formats. Made once for a State and vertex format; it checks them as encoded_draw_size does.
+struct VertexLayout {
+    struct Attribute { uint8_t index = 0, size = 0; Mode mode = Mode::none; Type type = Type::f32; uint8_t width = 0, components = 0; Color color = Color::rgba8; float scale = 1; Array array; bool operator==(const Attribute&) const = default; };
+    std::array<Attribute, 21> attributes;
+    uint8_t count = 0;
+    uint32_t size = 0;   // bytes of one encoded vertex
+    VertexLayout() = default;
+    VertexLayout(const State& state, uint8_t vat, uint32_t callsite);
+    bool operator==(const VertexLayout& o) const { return count == o.count && size == o.size && std::equal(attributes.begin(), attributes.begin() + count, o.attributes.begin()); }
+};
+// Decodes a whole primitive into `draw` (its primitive and callsite are set): the vertices and indices a Vertices gives for the same bytes.
+void decode_draw(DrawPacket& draw, const VertexLayout& layout, const Memory& memory, uint16_t count, std::span<const std::byte> bytes);
 // Owned by the guest scheduler baton; callers identify its current producer.
 class Vertices {
 public:
@@ -113,6 +126,7 @@ private:
     std::array<std::byte,129> vertex_bytes_{};
     size_t vertex_bytes_used_=0;
     size_t vertex_size_ = 0;
+    VertexLayout layout_;
     uint16_t count_ = 0, decoded_ = 0;
     uint32_t producer_ = 0;
     bool active_ = false, ready_ = false;
@@ -121,4 +135,7 @@ private:
     std::array<std::optional<SourceRange>,12> sources_{};
 };
 
+// Appends a primitive to a mesh: the vertices and triangles decode_draw gives for it. `sources`: grows the guest range each vertex array was read from.
+using MeshSources = std::array<Vertices::SourceRange, 12>;
+void decode_primitive(MeshBuffers& mesh, uint8_t primitive, const VertexLayout& layout, const Memory& memory, uint16_t count, std::span<const std::byte> bytes, MeshSources* sources = nullptr);
 } // namespace gx

@@ -9,6 +9,7 @@
 #include "native_input.h"
 #include <atomic>
 #include <bit>
+#include <bitset>
 #include <cstring>
 #include <cstdio>
 #include <chrono>
@@ -43,6 +44,7 @@ gx::Shared<gx::State> live_state,import_state,mesh_state;
 gx::BlendState blend_state,live_blend;
 gx::DrawUniform color_uniforms;
 gx::Shared<gx::DrawUniform> live_uniforms,import_uniforms,mesh_uniforms_block;
+uint64_t mesh_uniforms_serial=0;   // MaterialCache::serial of the material in mesh_uniforms_block, 0 = none
 gx::TevMaterial live_material;
 bool profile_mesh;
 bool replaying=false;
@@ -55,7 +57,22 @@ uint32_t copy_profile_count;
 uint32_t channel_profile_count;
 uint32_t texgen_profile_count;
 using TextureMatrix=std::array<std::array<float,4>,3>;
-using TextureMatrices=std::array<std::optional<TextureMatrix>,126>;
+// The texture matrix memory by rows. Matrix `id` (0..61: the rows it shares with the position matrices, 64..125: XF 0x500 on) is the three rows from `id`; a row nobody
+// loaded reads as that row of the identity. The two ranges do not run into each other: a matrix loaded at 62 or 63 ends in rows of its own.
+struct TextureMatrices {
+    static constexpr uint32_t kIds=126,kSlots=132;
+    std::array<std::array<float,4>,kSlots> rows{};
+    std::bitset<kSlots> loaded;
+    static constexpr uint32_t slot(uint32_t id) { return id>=64 ? id+4 : id; }
+    void load(uint32_t id,const TextureMatrix& matrix,uint32_t count) { for(uint32_t row=0;row<count;++row) { rows[slot(id)+row]=matrix[row]; loaded.set(slot(id)+row); } }
+    void read(uint32_t id,std::array<float,4>* to) const {
+        static constexpr TextureMatrix identity{{{1,0,0,0},{0,1,0,0},{0,0,1,0}}};
+        if(id==60) { std::copy(identity.begin(),identity.end(),to); return; }   // GX_IDENTITY
+        const uint32_t first=slot(id);
+        for(uint32_t row=0;row<3;++row) to[row]=loaded[first+row] ? rows[first+row] : identity[row];
+    }
+};
+constexpr uint32_t kIdentityMatrix=60;
 using TextureSelectors=std::array<uint32_t,8>;
 TextureMatrices texture_matrices;
 using MatrixIndices=std::array<std::optional<uint32_t>,2>;
@@ -63,8 +80,8 @@ MatrixIndices matrix_indices;
 uint32_t known_sdk=0;   // SDK block address last seen by a snapshot; raw display list calls write the texgen words there
 std::array<uint32_t,16> indirect_stages{};
 // Versions of the host-side inputs of snapshot() / material_snapshot() (the rest of their input is the SDK block in guest memory, compared by bytes).
-// Every write to `state`, the recorded input state, `color_uniforms`, `texture_matrices` or `indirect_stages` bumps one (guest baton only).
-uint64_t state_epoch=1,material_epoch=1;
+// Every write to `state`, the recorded input state, `color_uniforms`, `texture_matrices` (matrix_epoch) or `indirect_stages` bumps one (guest baton only).
+uint64_t state_epoch=1,material_epoch=1,matrix_epoch=1;   // matrix_epoch: texture_matrices alone (matrix_rows)
 uint64_t cache_stat[8]={}; uint64_t cache_diff[2][0x560/4]={};   // --profile: snapshot hits/misses, material hits/misses per second
 inline void dirty_state() { ++state_epoch; }
 inline void dirty_material() { ++material_epoch; }
@@ -74,6 +91,9 @@ struct PaletteData { gx::PaletteFormat format; std::vector<std::byte> bytes; };
 using Palettes=std::map<uint32_t,std::shared_ptr<const PaletteData>>;
 // shortcut: SDK region identity; unify aliased regions if observed (TD-038).
 Palettes palettes;
+inline bool same_source(const TextureSource& a,const TextureSource& b) {
+    return a.address==b.address && a.desc.width==b.desc.width && a.desc.height==b.desc.height && a.desc.format==b.desc.format && a.desc.levels==b.desc.levels && a.palette==b.palette && a.wrap==b.wrap;
+}
 using TextureBindings=std::array<std::optional<TextureSource>,8>;
 TextureBindings bound_textures;
 std::array<uint8_t,8> wraps(const TextureBindings& bindings) {
@@ -122,16 +142,14 @@ inline void add_guest_stat(std::atomic<uint64_t>& counter,uint64_t amount) {
     counter.store(counter.load(std::memory_order_relaxed)+amount,std::memory_order_relaxed);
 }
 gx::DrawQueue draws;
+struct RecordedState { gx::State state; gx::TevMaterial material; gx::DrawUniform uniforms; TextureSelectors texture_selectors; };   // ~4 KB, shared by the draws recorded with the same state
 struct RecordedDraw {
-    gx::State state;
+    std::shared_ptr<const RecordedState> shared;
     uint32_t callsite;
     uint8_t primitive, vat;
     uint16_t count;
     size_t expected;
     uint32_t payload_at=0;   // where the vertex bytes start in the list's recorded bytes (Resource::bytes once the list has ended)
-    gx::TevMaterial material;
-    gx::DrawUniform uniforms;
-    TextureSelectors texture_selectors;
     std::optional<uc::PromptDescription> prompt;
     bool compact=false;
 };
@@ -158,7 +176,7 @@ struct Resource {
     struct NumChannels { uint32_t count; };
     struct ChannelControl { uint32_t index,control; };
     struct TextureTransform { uint32_t id; TextureMatrix matrix; uint32_t rows; };
-    // A RecordedDraw is ~5 KB: held by pointer so growing the vector moves 8 bytes, not the draw.
+    // Held by pointer: ListRecording::open keeps its address while the vector grows.
     using Item=std::variant<std::unique_ptr<RecordedDraw>,ArrayBinding,Child,Projection,Position,IndexedPosition,IndexedNormal,BpRegister,Current,MatrixIndex,CopyClear,TextureCopy,TextureBinding,PaletteLoad,Blend,TevColor,Light,Normal,NumChannels,ChannelControl,TextureTransform>;
     std::vector<Item> geometry;
 };
@@ -249,12 +267,10 @@ void set_matrix_index(uint32_t reg,uint32_t value) {
 }
 // Texture matrix ids follow GX: 0..61 (GX_IDENTITY 60), post matrices at 64+row (XF 0x500+row*4).
 void resolve_texture_matrices(gx::DrawUniform& uniforms,const TextureSelectors& selectors,const TextureMatrices& matrices) {
-    constexpr TextureMatrix identity{{{1,0,0,0},{0,1,0,0},{0,0,1,0}}};
     for(size_t i=0;i<8;++i) {
-        const auto& rows=selectors[i]!=60 && matrices[selectors[i]] ? *matrices[selectors[i]] : identity;
+        matrices.read(selectors[i],&uniforms.tex_rows[i*3]);
         const auto post=64+(uniforms.tex_posts[i]&63);
-        const auto& post_rows=post<matrices.size() && matrices[post] ? *matrices[post] : identity;
-        for(size_t row=0;row<3;++row) { uniforms.tex_rows[i*3+row]=rows[row]; uniforms.post_rows[i*3+row]=post_rows[row]; }
+        matrices.read(post<TextureMatrices::kIds ? post : kIdentityMatrix,&uniforms.post_rows[i*3]);
     }
 }
 // The bank a draw with per-vertex texture matrix indices reads (null for every other draw). Draws whose matrices did not change share one.
@@ -262,7 +278,7 @@ std::shared_ptr<const gx::TextureBank> texture_bank(const gx::State& state,const
     if(!gx::has_texture_matrix_index(state)) return nullptr;
     thread_local std::shared_ptr<const gx::TextureBank> last;
     gx::TextureBank bank;
-    for(size_t id=0;id<matrices.size();++id) if(id!=60 && matrices[id]) std::copy(matrices[id]->begin(),matrices[id]->end(),bank.rows.begin()+id*3);
+    for(uint32_t id=0;id<TextureMatrices::kIds;++id) matrices.read(id,&bank.rows[id*3]);
     if(!last || !(*last==bank)) last=std::make_shared<const gx::TextureBank>(bank);
     return last;
 }
@@ -270,28 +286,13 @@ struct MaterialSnapshot { gx::TevMaterial material; gx::DrawUniform uniforms; };
 // The SDK block span both snapshots read (the highest word is the viewport at +0x55C). A snapshot is a pure function of these bytes and the host-side
 // state versioned above, so the last result is reused while neither changed: consecutive meshes of one model draw with identical GX state.
 constexpr size_t kSdkSpan=0x560;
-struct MaterialCache { bool valid=false; uint32_t sdk=0; uint64_t epoch=0; std::array<std::byte,kSdkSpan> raw; MaterialSnapshot result; };
+struct MaterialCache { bool valid=false; uint32_t sdk=0; uint64_t epoch=0,matrices=0,serial=0; TextureSelectors selectors{};   // serial: another number for another result
+     std::array<std::byte,kSdkSpan> raw; MaterialSnapshot result; };
 MaterialCache material_cache;
 // UC_GX_CACHE_VERIFY=1 recomputes every cached snapshot and reports results that differ (debugging aid for a missed version bump).
 const bool cache_verify=std::getenv("UC_GX_CACHE_VERIFY")!=nullptr;
 uint32_t cache_mismatches=0;
-MaterialSnapshot material_snapshot(ppc::Ctx& c,bool use_cache=true) {
-    const auto sdk=read32(c.r[2]-8968); known_sdk=sdk;
-    const auto block=memory.read(sdk,0x600);
-    if(use_cache && material_cache.valid && material_cache.sdk==sdk && material_cache.epoch==material_epoch && std::memcmp(block.data(),material_cache.raw.data(),kSdkSpan)==0) {
-        if(cache_verify) {
-            const auto cached=material_cache.result; const auto fresh=material_snapshot(c,false);
-            if((std::memcmp(&cached.material,&fresh.material,sizeof cached.material) || std::memcmp(&cached.uniforms,&fresh.uniforms,sizeof cached.uniforms)) && cache_mismatches++<8)
-                std::fprintf(stderr,"[gx-cache] material snapshot differs at callsite %08X (epoch %llu)\n",c.lr,(unsigned long long)material_epoch);
-        }
-        ++cache_stat[2]; return material_cache.result;
-    }
-    if(profile_mesh && material_cache.valid && material_cache.sdk==sdk) {
-        if(material_cache.epoch!=material_epoch) ++cache_stat[4];
-        else for(size_t o=0;o<kSdkSpan;o+=4) if(std::memcmp(block.data()+o,material_cache.raw.data()+o,4)) { ++cache_diff[1][o/4]; ++cache_stat[5]; break; }
-    }
-    ++cache_stat[3]; material_cache.valid=false;
-    const auto selectors=texture_selectors(sdk);
+MaterialSnapshot derive_material(ppc::Ctx& c,uint32_t sdk,const TextureSelectors& selectors) {
     MaterialSnapshot result{gx::TevMaterial{},color_uniforms};
     auto& material=result.material; auto& uniforms=result.uniforms;
     material.stages=((read32(sdk+0x254)>>10)&15)+1;
@@ -325,8 +326,39 @@ MaterialSnapshot material_snapshot(ppc::Ctx& c,bool use_cache=true) {
         }
     }
     resolve_texture_matrices(uniforms,selectors,texture_matrices);
-    material_cache.sdk=sdk; material_cache.epoch=material_epoch; std::memcpy(material_cache.raw.data(),block.data(),kSdkSpan); material_cache.result=result; material_cache.valid=true;
     return result;
+}
+bool same_material(const MaterialSnapshot& a,const MaterialSnapshot& b) { return !std::memcmp(&a.material,&b.material,sizeof a.material) && !std::memcmp(&a.uniforms,&b.uniforms,sizeof a.uniforms); }
+// The matrix rows of the cached material after matrix loads. Most loads are not of the ones it reads.
+void refresh_material_matrices() {
+    auto& cache=material_cache;
+    if(cache.matrices==matrix_epoch) return;
+    const auto tex_rows=cache.result.uniforms.tex_rows; const auto post_rows=cache.result.uniforms.post_rows;
+    resolve_texture_matrices(cache.result.uniforms,cache.selectors,texture_matrices);
+    if(std::memcmp(&tex_rows,&cache.result.uniforms.tex_rows,sizeof tex_rows) || std::memcmp(&post_rows,&cache.result.uniforms.post_rows,sizeof post_rows)) ++cache.serial;
+    cache.matrices=matrix_epoch;
+}
+// The reference is good until the next call.
+const MaterialSnapshot& material_snapshot(ppc::Ctx& c) {
+    const auto sdk=read32(c.r[2]-8968); known_sdk=sdk;
+    const auto block=memory.read(sdk,0x600);
+    auto& cache=material_cache;
+    if(cache.valid && cache.sdk==sdk && cache.epoch==material_epoch && std::memcmp(block.data(),cache.raw.data(),kSdkSpan)==0) {
+        refresh_material_matrices();
+        if(cache_verify && !same_material(cache.result,derive_material(c,sdk,texture_selectors(sdk))) && cache_mismatches++<8)
+            std::fprintf(stderr,"[gx-cache] material snapshot differs at callsite %08X (epoch %llu)\n",c.lr,(unsigned long long)material_epoch);
+        ++cache_stat[2]; return cache.result;
+    }
+    if(profile_mesh && cache.valid && cache.sdk==sdk) {
+        if(cache.epoch!=material_epoch) ++cache_stat[4];
+        else for(size_t o=0;o<kSdkSpan;o+=4) if(std::memcmp(block.data()+o,cache.raw.data()+o,4)) { ++cache_diff[1][o/4]; ++cache_stat[5]; break; }
+    }
+    ++cache_stat[3]; const bool known=std::exchange(cache.valid,false);
+    cache.selectors=texture_selectors(sdk);
+    auto result=derive_material(c,sdk,cache.selectors);
+    if(!known || !same_material(cache.result,result)) { cache.result=result; ++cache.serial; }
+    cache.sdk=sdk; cache.epoch=material_epoch; cache.matrices=matrix_epoch; std::memcpy(cache.raw.data(),block.data(),kSdkSpan); cache.valid=true;
+    return cache.result;
 }
 uint32_t texture_mask(const gx::TevMaterial& material,const gx::DrawUniform& uniforms) {
     uint32_t mask=1;
@@ -341,13 +373,7 @@ uint32_t texture_mask(const gx::TevMaterial& material,const gx::DrawUniform& uni
 uint32_t producer() { return scheduler->in_irq() ? UINT32_MAX : uint32_t(scheduler->current()->id); }
 // Position and texture loads share XF rows; selectors may start inside another loaded matrix.
 void matrix_rows(TextureMatrices& matrices,gx::Transforms* positions,uint32_t id,const TextureMatrix& matrix,uint32_t rows) {
-    constexpr TextureMatrix identity{{{1,0,0,0},{0,1,0,0},{0,0,1,0}}};
-    const uint32_t first=id>=64 ? 64 : 0,last=id>=64 ? 125 : 63;
-    for(uint32_t base=std::max(first,id>1 ? id-2 : 0u);base<=std::min(last,id+rows-1);++base) {
-        auto& target=matrices[base];
-        if(!target) target=identity;
-        for(uint32_t row=std::max(base,id);row<std::min(base+3,id+rows);++row) (*target)[row-base]=matrix[row-id];
-    }
+    matrices.load(id,matrix,rows); ++matrix_epoch;
     if(positions && id<64) for(uint32_t row=id;row<std::min(64u,id+rows);++row) {
         positions->position_rows[row]=matrix[row-id]; positions->loaded_rows.set(row);
     }
@@ -420,7 +446,8 @@ bool recording_primitive() {
 }
 // The part of a snapshot that the SDK block decides: culling, viewport, scissor, vertex descriptors and attribute formats. The vertex arrays (and the
 // rest of the host state) are not part of it; they are applied fresh on every call.
-struct StateCache { bool valid=false; uint32_t sdk=0; std::array<std::byte,kSdkSpan> raw; gx::State derived; };
+struct StateCache { bool valid=false; uint32_t sdk=0; uint64_t serial=0;   // serial: another number for another `derived`
+     std::array<std::byte,kSdkSpan> raw; gx::State derived; };
 StateCache state_cache;
 void derive_state(uint32_t sdk, gx::State& result) {
     uint32_t low = read32(sdk + 0x14), high = read32(sdk + 0x18);
@@ -470,8 +497,7 @@ void apply_derived(gx::State& result, const gx::State& d) {
         for (size_t attr = 13; attr < 21; ++attr) to[attr] = from[attr];
     }
 }
-gx::State snapshot(ppc::Ctx& ctx) {
-    const uint32_t sdk = read32(ctx.r[2] - 8968);
+void refresh_derived(uint32_t sdk) {
     const auto block = memory.read(sdk, 0x600);
     // Only derive_state's inputs invalidate this cache; dirty flags, textures and matrices share the SDK block.
     if (state_cache.valid && state_cache.sdk == sdk
@@ -483,8 +509,12 @@ gx::State snapshot(ppc::Ctx& ctx) {
         ++cache_stat[1]; state_cache.valid = false;
         gx::State fresh;
         derive_state(sdk, fresh);
-        state_cache.derived = fresh; state_cache.sdk = sdk; std::memcpy(state_cache.raw.data(), block.data(), kSdkSpan); state_cache.valid = true;
+        state_cache.derived = fresh; ++state_cache.serial; state_cache.sdk = sdk; std::memcpy(state_cache.raw.data(), block.data(), kSdkSpan); state_cache.valid = true;
     }
+}
+gx::State snapshot(ppc::Ctx& ctx) {
+    const uint32_t sdk = read32(ctx.r[2] - 8968);
+    refresh_derived(sdk);
     gx::State result = recording ? recording->input_state : state;
     apply_derived(result, state_cache.derived);
     if (cache_verify) {
@@ -494,6 +524,24 @@ gx::State snapshot(ppc::Ctx& ctx) {
             std::fprintf(stderr, "[gx-cache] state snapshot differs at callsite %08X\n", ctx.lr);
     }
     return result;
+}
+// The state a draw is recorded with: the previous draw's block while no input of snapshot(), material_snapshot() or texture_selectors() has changed.
+std::shared_ptr<const RecordedState> recorded_state(ppc::Ctx& c,uint32_t sdk) {
+    static struct { std::shared_ptr<const RecordedState> state; uint64_t epoch=0,derived=0,material=0; } last;   // guest baton only
+    refresh_derived(sdk);
+    const auto& [material,uniforms]=material_snapshot(c);
+    const auto selectors=texture_selectors(sdk);
+    if(last.state && last.epoch==state_epoch && last.derived==state_cache.serial && last.material==material_cache.serial && last.state->texture_selectors==selectors) {
+        if(cache_verify) {
+            const auto fresh=snapshot(c); const auto& old=last.state->state;
+            if((!same_material({last.state->material,last.state->uniforms},{material,uniforms}) || !(old.cull==fresh.cull && old.descriptors==fresh.descriptors && old.formats==fresh.formats && old.viewport==fresh.viewport && old.scissor==fresh.scissor && old.arrays==fresh.arrays)) && cache_mismatches++<8)
+                std::fprintf(stderr,"[gx-cache] recorded state differs at callsite %08X\n",c.lr);
+        }
+        return last.state;
+    }
+    last.state=std::make_shared<const RecordedState>(RecordedState{snapshot(c),material,uniforms,selectors});
+    last.epoch=state_epoch; last.derived=state_cache.serial; last.material=material_cache.serial;
+    return last.state;
 }
 const Resource& checked_resource(uint32_t address,uint32_t length) {
     const auto bytes=memory.read(address,length);
@@ -549,6 +597,20 @@ std::shared_ptr<const gx::TexturePixels> snapshot_texture(const std::optional<Te
     texture_decodes=texture_cache.decodes(); texture_evictions=texture_cache.evictions(); texture_resident=texture_cache.resident_bytes();
     return result;
 }
+// What the last draw of a display list call was made from, so that a draw whose inputs did not change takes the same blocks. Most items of a list set a value that is
+// set already. One call of hle_GXCallDisplayList; nothing writes guest memory during it.
+struct ImportMemo {
+    std::shared_ptr<const RecordedState> source;   // of import_state and import_uniforms
+    bool layout=false,uniforms=false;   // import_state / import_uniforms are what `source` and the current arrays / colours, matrices and selectors give
+    uint8_t vat=0; bool vertex_layout_valid=false; gx::VertexLayout vertex_layout;   // of import_state
+    std::array<std::shared_ptr<const gx::TexturePixels>,8> textures; uint8_t known=0;   // bit per map: `textures` has the snapshot of its binding
+};
+ImportMemo import_memo;   // guest baton only
+template<class T> bool change(T& to,const T& from) {   // bitwise
+    static_assert(std::is_trivially_copyable_v<T>);
+    if(!std::memcmp(&to,&from,sizeof(T))) return false;
+    to=from; return true;
+}
 void import_resource(uint32_t address,uint32_t length,gx::State& bindings,gx::Transforms& transform_state,CopyState& copy,TextureBindings& textures,Palettes& loaded,gx::BlendState& blend,gx::DrawUniform& colors,TextureMatrices& matrices,MatrixIndices& indices,Imported& imported,CopiedTextures& versions,std::vector<uint32_t>& path) {
     const uint32_t physical=address & 0x3FFFFFFF;
     // shortcut: nesting capped at64; replace traversal if a verified deeper native asset appears (TD-032).
@@ -559,34 +621,50 @@ void import_resource(uint32_t address,uint32_t length,gx::State& bindings,gx::Tr
     bool transforms_dirty=true;   // transform_state may differ from import_transforms: every item that writes transform_state, and every nested list, sets it again
     for (const auto& item : resource.geometry) {
         if (const auto* source=recorded_draw(item)) {
-            // shortcut: decode attributes per call; cache native mesh revisions after profiling (TD-032).
-            auto layout=source->state;
-            layout.arrays=bindings.arrays;
-            gx::Vertices vertices(memory);
-            vertices.begin(gx::share(import_state,layout),source->primitive,source->vat,source->count,producer(),source->callsite,replaying);
+            auto& memo=import_memo;
+            if(memo.source!=source->shared) { memo.source=source->shared; memo.layout=memo.uniforms=false; }
+            if(!memo.layout) {
+                auto layout=source->shared->state;
+                layout.arrays=bindings.arrays;
+                gx::share(import_state,layout); memo.layout=true; memo.vertex_layout_valid=false;
+            }
+            if(!memo.vertex_layout_valid || memo.vat!=source->vat) { memo.vertex_layout=gx::VertexLayout(*import_state,source->vat,source->callsite); memo.vat=source->vat; memo.vertex_layout_valid=true; }
             if(source->payload_at>resource.bytes.size() || source->expected>resource.bytes.size()-source->payload_at) throw gx::Error(gx::ErrorCode::truncated,source->callsite,source->expected,resource.bytes.size());
-            vertices.write_attribute(producer(),std::span<const std::byte>(resource.bytes).subspan(source->payload_at,source->expected));
-            auto draw=vertices.take_draw();
-            // Replay retains geometry validation and GX state commands, but publishes no graphics.
-            if(replaying) { add_guest_stat(vertex_count,vertices.vertex_count()); add_guest_stat(draw_count,1); continue; }
+            const auto payload=std::span<const std::byte>(resource.bytes).subspan(source->payload_at,source->expected);
+            if(replaying) {   // Replay retains geometry validation and GX state commands, but publishes no graphics.
+                gx::Vertices vertices(memory);
+                vertices.begin(import_state,source->primitive,source->vat,source->count,producer(),source->callsite,true);
+                vertices.write_attribute(producer(),payload);
+                add_guest_stat(vertex_count,vertices.vertex_count()); add_guest_stat(draw_count,1); continue;
+            }
+            auto& draw=std::get<gx::DrawPacket>(imported.emplace_back(std::in_place_type<gx::DrawPacket>));   // built in place
+            draw.callsite=source->callsite; draw.primitive=source->primitive; draw.vat=source->vat; draw.state=import_state;
+            gx::decode_draw(draw,memo.vertex_layout,memory,source->count,payload);
+            const auto texture=[&](uint32_t map) -> const std::shared_ptr<const gx::TexturePixels>& {
+                if(!(memo.known&(1u<<map))) { memo.textures[map]=snapshot_texture(textures[map],loaded,versions); memo.known|=uint8_t(1u<<map); }
+                return memo.textures[map];
+            };
             if(transforms_dirty) { gx::share(import_transforms,transform_state); transforms_dirty=false; }   // a 2 KB memcmp per draw otherwise
             draw.transforms=import_transforms;
-            draw.texture=snapshot_texture(textures[0],loaded,versions);
-            const auto maps=texture_mask(source->material,source->uniforms);
+            draw.texture=texture(0);
+            const auto maps=texture_mask(source->shared->material,source->shared->uniforms);
             for(uint32_t map=1;map<8;++map) if(maps&(1u<<map)) {
-                draw.texture_maps[map-1]=snapshot_texture(textures[map],loaded,versions);
+                draw.texture_maps[map-1]=texture(map);
             }
-            draw.material=source->material;
-            auto uniforms=source->uniforms;
+            draw.material=source->shared->material;
+            if(!memo.uniforms) {
+            auto uniforms=source->shared->uniforms;
             uniforms.registers=colors.registers; uniforms.konst=colors.konst;
             uniforms.lights=colors.lights; uniforms.materials=colors.materials;
             uniforms.ambient=colors.ambient; uniforms.channels=colors.channels;
             uniforms.pixel[3]=colors.pixel[3];
-            auto selectors=source->texture_selectors;
+            auto selectors=source->shared->texture_selectors;
             for(uint32_t i=0;i<8;++i) if(indices[i/4])
                 selectors[i]=(*indices[i/4]>>(i<4 ? 6+i*6 : (i-4)*6))&63;
             resolve_texture_matrices(uniforms,selectors,matrices);
-            draw.uniforms=gx::share(import_uniforms,uniforms);
+            gx::share(import_uniforms,uniforms); memo.uniforms=true;
+            }
+            draw.uniforms=import_uniforms;
             draw.texture_bank=texture_bank(*draw.state,matrices);
             draw.texture_wrap=wraps(textures);
             draw.blend=blend;
@@ -594,33 +672,34 @@ void import_resource(uint32_t address,uint32_t length,gx::State& bindings,gx::Tr
                 if(profile_mesh && source->compact && prompt_color_logs++<12)std::fprintf(stderr,"[prompt-color] action %u pos %.2f %.2f rgba %u %u %u %u material %.2f %.2f %.2f channel %08X\n",unsigned(source->prompt->action),prompt->efb_corners[0],prompt->efb_corners[1],draw.vertices[0].color[0][0],draw.vertices[0].color[0][1],draw.vertices[0].color[0][2],draw.vertices[0].color[0][3],draw.uniforms->materials[0][0],draw.uniforms->materials[0][1],draw.uniforms->materials[0][2],draw.uniforms->channels[0]);
                 prompt->compact=source->compact;draw.native_prompt=std::move(*prompt);++prompt_annotations;
             }
-            imported.push_back(std::move(draw));
-        } else if (const auto* array=std::get_if<Resource::ArrayBinding>(&item)) bindings.arrays[array->attribute]=array->array;
+        } else if (const auto* array=std::get_if<Resource::ArrayBinding>(&item)) { if(!(bindings.arrays[array->attribute]==array->array)) { bindings.arrays[array->attribute]=array->array; import_memo.layout=false; } }
         else if (const auto* projection=std::get_if<Resource::Projection>(&item)) { transform_state.projection=projection->matrix; transforms_dirty=true; }
-        else if (const auto* matrix=std::get_if<Resource::Position>(&item)) { matrix_rows(matrices,&transform_state,matrix->row,matrix->matrix,3); transforms_dirty=true; }
-        else if (const auto* matrix=std::get_if<Resource::IndexedPosition>(&item)) { indexed_position(transform_state,matrices,bindings,matrix->index,matrix->row); transforms_dirty=true; }
+        else if (const auto* matrix=std::get_if<Resource::Position>(&item)) { matrix_rows(matrices,&transform_state,matrix->row,matrix->matrix,3); transforms_dirty=true; import_memo.uniforms=false; }
+        else if (const auto* matrix=std::get_if<Resource::IndexedPosition>(&item)) { indexed_position(transform_state,matrices,bindings,matrix->index,matrix->row); transforms_dirty=true; import_memo.uniforms=false; }
         else if (const auto* matrix=std::get_if<Resource::IndexedNormal>(&item)) { indexed_normal(transform_state,bindings,matrix->index,matrix->row); transforms_dirty=true; }
         else if (const auto* bp=std::get_if<Resource::BpRegister>(&item)) apply_bp(colors,bp->reg,bp->value);
-        else if (const auto* current=std::get_if<Resource::Current>(&item)) { transform_state.current=current->row; transforms_dirty=true; }
-        else if (const auto* index=std::get_if<Resource::MatrixIndex>(&item)) { indices[index->reg]=index->value; if(index->reg==0) { transform_state.current=index->value&63; transforms_dirty=true; } }
+        else if (const auto* current=std::get_if<Resource::Current>(&item)) transforms_dirty|=change(transform_state.current,current->row);
+        else if (const auto* index=std::get_if<Resource::MatrixIndex>(&item)) {
+            if(indices[index->reg]!=index->value) { indices[index->reg]=index->value; import_memo.uniforms=false; }
+            if(index->reg==0) transforms_dirty|=change(transform_state.current,index->value&63);
+        }
         else if (const auto* clear=std::get_if<Resource::CopyClear>(&item)) copy=clear->state;
         else if (const auto* command=std::get_if<Resource::TextureCopy>(&item)) {
             auto target=make_copy_texture(command->address,command->width,command->height,command->format);
-            versions[command->address&0x3FFFFFFF]=target;
+            versions[command->address&0x3FFFFFFF]=target; import_memo.known=0;
             imported.push_back(CopiedTexture{{command->source,std::move(target)},command->clear,copy});
         }
-        else if (const auto* binding=std::get_if<Resource::TextureBinding>(&item)) textures[binding->map]=binding->source;
-        else if (const auto* palette=std::get_if<Resource::PaletteLoad>(&item)) loaded[palette->region]=load_palette(palette->source);
+        else if (const auto* binding=std::get_if<Resource::TextureBinding>(&item)) { auto& to=textures[binding->map]; if(!to || !same_source(*to,binding->source)) { to=binding->source; import_memo.known&=uint8_t(~(1u<<binding->map)); } }
+        else if (const auto* palette=std::get_if<Resource::PaletteLoad>(&item)) { loaded[palette->region]=load_palette(palette->source); import_memo.known=0; }
         else if (const auto* value=std::get_if<Resource::Blend>(&item)) blend=value->state;
         else if (const auto* value=std::get_if<Resource::TevColor>(&item)) {
-            if(value->konst) colors.konst[value->id]=value->value;
-            else colors.registers[value->id]=value->value;
+            if(change(value->konst ? colors.konst[value->id] : colors.registers[value->id],value->value)) import_memo.uniforms=false;
         }
-        else if (const auto* value=std::get_if<Resource::Light>(&item)) colors.lights[value->id]=value->value;
+        else if (const auto* value=std::get_if<Resource::Light>(&item)) { if(change(colors.lights[value->id],value->value)) import_memo.uniforms=false; }
         else if (const auto* value=std::get_if<Resource::Normal>(&item)) { gx::set_normal_matrix(transform_state,value->row,value->value); transforms_dirty=true; }
-        else if (const auto* value=std::get_if<Resource::NumChannels>(&item)) colors.pixel[3]=value->count;
-        else if (const auto* value=std::get_if<Resource::ChannelControl>(&item)) colors.channels[value->index]=value->control;
-        else if (const auto* value=std::get_if<Resource::TextureTransform>(&item)) { matrix_rows(matrices,&transform_state,value->id,value->matrix,value->rows); transforms_dirty=true; }
+        else if (const auto* value=std::get_if<Resource::NumChannels>(&item)) { if(change(colors.pixel[3],value->count)) import_memo.uniforms=false; }
+        else if (const auto* value=std::get_if<Resource::ChannelControl>(&item)) { if(change(colors.channels[value->index],value->control)) import_memo.uniforms=false; }
+        else if (const auto* value=std::get_if<Resource::TextureTransform>(&item)) { matrix_rows(matrices,&transform_state,value->id,value->matrix,value->rows); transforms_dirty=true; import_memo.uniforms=false; }
         else {
             const auto& child=std::get<Resource::Child>(item);
             import_resource(child.address,child.length,bindings,transform_state,copy,textures,loaded,blend,colors,matrices,indices,imported,versions,path);
@@ -882,7 +961,7 @@ void gx_restore(const GxSnapshot& saved) {
     live_transforms=saved.live_transforms; import_transforms=saved.import_transforms; mesh_transforms_block=saved.mesh_transforms;
     live_state=saved.live_state; import_state=saved.import_state; mesh_state=saved.mesh_state;
     blend_state=saved.blend; live_blend=saved.live_blend; color_uniforms=saved.colors;
-    live_uniforms=saved.live_uniforms; import_uniforms=saved.import_uniforms; mesh_uniforms_block=saved.mesh_uniforms;
+    live_uniforms=saved.live_uniforms; import_uniforms=saved.import_uniforms; mesh_uniforms_block=saved.mesh_uniforms; mesh_uniforms_serial=0;
     live_material=saved.material; texture_matrices=saved.matrices; matrix_indices=saved.indices;
     known_sdk=saved.sdk; indirect_stages=saved.indirect; palettes=saved.palettes; bound_textures=saved.textures;
     live_texture_wrap=saved.texture_wrap; live_texture=saved.texture; live_texture_maps=saved.texture_maps;
@@ -927,7 +1006,8 @@ bool gx_prompt_attach(GxPromptCheckpoint checkpoint,const PromptDescription& des
 }
 void gx_enable_async_textures() { texture_cache.set_async(true); }
 void gx_set_texture_budget(size_t bytes) { texture_cache.set_budget(bytes); }
-void gx_hle_shutdown() { gx_worker.stop(); gx_async_mode=false; gx_async_draws=0; }   // before the packets go away: a sealing worker waits on them
+void gx_hle_shutdown() {
+    gx_worker.stop(); gx_async_mode=false; gx_async_draws=0; }   // before the packets go away: a sealing worker waits on them
 void gx_hle_init(Sched& sched, GuestBase base, gx::Packets* queue, bool profile) {
     gx_hle_shutdown();
     replaying=false;
@@ -941,7 +1021,7 @@ void gx_hle_init(Sched& sched, GuestBase base, gx::Packets* queue, bool profile)
     scheduler = &sched; packets = queue;
     memory = {{reinterpret_cast<const std::byte*>(base + 0), 24u << 20}, {reinterpret_cast<const std::byte*>(base + 0x10000000), 64u << 20}, {reinterpret_cast<const std::byte*>(base + 0x20000000), 0x4000}};
     dirty_state(); dirty_material();
-    state = {}; transforms={}; live_transforms=gx::Transforms{}; import_transforms=gx::Transforms{}; mesh_transforms_block=gx::Transforms{}; live_state=gx::State{}; import_state=gx::State{}; mesh_state=gx::State{}; import_uniforms=gx::DrawUniform{}; mesh_uniforms_block=gx::DrawUniform{}; draws.clear(); finishes.clear(); resources.clear(); recording.reset(); capture = std::make_unique<gx::Vertices>(memory);
+    state = {}; transforms={}; live_transforms=gx::Transforms{}; import_transforms=gx::Transforms{}; mesh_transforms_block=gx::Transforms{}; live_state=gx::State{}; import_state=gx::State{}; mesh_state=gx::State{}; import_uniforms=gx::DrawUniform{}; mesh_uniforms_block=gx::DrawUniform{}; mesh_uniforms_serial=0; draws.clear(); finishes.clear(); resources.clear(); recording.reset(); capture = std::make_unique<gx::Vertices>(memory);
     copy_state={}; copies=0;
     texture_copy_source={}; texture_copy_width=texture_copy_height=0; texture_copy_format=6; copied_textures.clear();
     texture_cache.clear(); texture_decodes=0;
@@ -1101,10 +1181,9 @@ void hle_GXBegin(ppc::Ctx& c) {
         uc::gx_fifo_write(2,uint16_t(count));
         if (!uint16_t(count)) return;   // the list keeps the header; a primitive without vertices draws nothing
         if (!recording->overflow) {
-            auto layout=snapshot(c);
-            const size_t expected=gx::encoded_draw_size(layout,uint8_t(primitive),uint8_t(vat),uint16_t(count),callsite);
-            const auto [material,uniforms]=material_snapshot(c);
-            auto recorded=std::make_unique<RecordedDraw>(RecordedDraw{layout,callsite,uint8_t(primitive),uint8_t(vat),uint16_t(count),expected,{},material,uniforms,texture_selectors(sdk)});
+            auto shared=recorded_state(c,sdk);
+            const size_t expected=gx::encoded_draw_size(shared->state,uint8_t(primitive),uint8_t(vat),uint16_t(count),callsite);
+            auto recorded=std::make_unique<RecordedDraw>(RecordedDraw{std::move(shared),callsite,uint8_t(primitive),uint8_t(vat),uint16_t(count),expected});
             recorded->payload_at=uint32_t(recording->bytes.size());   // its vertex bytes are the next `expected` written by gx_fifo_write
             recording->open=recorded.get(); recording->open_left=expected;
             recording->native.geometry.push_back(std::move(recorded));
@@ -1120,7 +1199,7 @@ void hle_GXBegin(ppc::Ctx& c) {
     capture->begin(gx::share(live_state,snapshot(c)), uint8_t(c.r[3]), uint8_t(c.r[4]), uint16_t(c.r[5]), producer(), c.lr ? c.lr - 4 : 0x80284FD0,replaying);
     if(replaying) { known_sdk=sdk; return; }
     live_texture=snapshot_texture(bound_textures[0],palettes);
-    const auto [material,uniforms]=material_snapshot(c);
+    const auto& [material,uniforms]=material_snapshot(c);
     live_material=material; gx::share(live_uniforms,uniforms);
     live_texture_wrap=wraps(bound_textures);
     live_texture_maps={};
@@ -1254,7 +1333,9 @@ void hle_GXCallDisplayList(ppc::Ctx& c) {
     auto indices=matrix_indices;
     auto versions=copied_textures;
     std::vector<uint32_t> path;
+    import_memo.source.reset(); import_memo.known=0;
     import_resource(address,length,bindings,transform_state,copy,textures,loaded,blend,colors,matrices,indices,imported,versions,path);
+    import_memo.source.reset(); import_memo.textures={}; import_memo.known=0;   // no texture is kept alive between calls
     for (auto& item : imported) {
         if(auto* draw=std::get_if<gx::DrawPacket>(&item)) { add_guest_stat(vertex_count,draw->vertices.size()); add_guest_stat(draw_count,1); emit_draw(std::move(*draw)); }
         else {
@@ -1317,7 +1398,7 @@ void hle_GXLoadPosMtxImm(ppc::Ctx& c) {
         uc::gx_fifo_write(1,0x10); uc::gx_fifo_write(4,0x000B0000|row*4);
         for (const auto& values : matrix) for (float value : values) uc::gx_fifo_write(4,std::bit_cast<uint32_t>(value));
         if (!recording->overflow) recording->native.geometry.push_back(Resource::Position{row,matrix});
-    } else { transforms=checked; matrix_rows(texture_matrices,nullptr,row,matrix,3); dirty_material(); }
+    } else { transforms=checked; matrix_rows(texture_matrices,nullptr,row,matrix,3); }
 }
 void hle_GXLoadPosMtxIndx(ppc::Ctx& c) {
     uc::gx_audit_enter(0x8028887C,c); matrix_boundary(0x8028887C);
@@ -1326,7 +1407,7 @@ void hle_GXLoadPosMtxIndx(ppc::Ctx& c) {
     if (recording) {
         uc::gx_fifo_write(1,0x20); uc::gx_fifo_write(4,uint32_t(index)<<16|0xB000|row*4);
         if (!recording->overflow) recording->native.geometry.push_back(Resource::IndexedPosition{index,row});
-    } else { indexed_position(transforms,texture_matrices,state,index,row); dirty_material(); }
+    } else { indexed_position(transforms,texture_matrices,state,index,row); }
 }
 void hle_GXLoadNrmMtxIndx3x3(ppc::Ctx& c) {
     uc::gx_audit_enter(0x80288900,c); matrix_boundary(0x80288900);
@@ -1769,9 +1850,9 @@ void hle_ResMeshDraw(ppc::Ctx& c) {
         // Matrix loads affect later draws; immutable vertex buffers and material packets do not.
         for(const auto& operation:cached->operations) {
             if(const auto* texture=std::get_if<MeshTexture>(&operation)) {
-                indexed_texture(texture_matrices,transforms,layout,texture->index,texture->id,texture->words); dirty_material();
+                indexed_texture(texture_matrices,transforms,layout,texture->index,texture->id,texture->words);
             } else if(const auto* position=std::get_if<MeshPosition>(&operation)) {
-                indexed_position(transforms,texture_matrices,layout,position->index,position->row); dirty_material();
+                indexed_position(transforms,texture_matrices,layout,position->index,position->row);
             } else if(const auto* normal=std::get_if<MeshNormal>(&operation)) {
                 indexed_normal(transforms,layout,normal->index,normal->row);
             } else {
@@ -1780,7 +1861,7 @@ void hle_ResMeshDraw(ppc::Ctx& c) {
         }
         return;
     }
-    auto [material,uniforms]=material_snapshot(c);
+    const auto& [material,uniforms]=material_snapshot(c);   // refresh_material_matrices() below keeps it current
     std::array<std::shared_ptr<const gx::TexturePixels>,8> textures{};
     const bool profile_this_mesh=profile_mesh && mesh_profile_count<256 && geometry_misses.load()!=misses_before;
     if(profile_this_mesh) {
@@ -1820,10 +1901,8 @@ void hle_ResMeshDraw(ppc::Ctx& c) {
     }
     const size_t first_draw=draws.size();   // appended in place; removed again if the mesh fails midway
     // Edited in place: a failure below ends the guest thread, so the half-updated state is never observed.
-    const auto selectors=texture_selectors(read32(c.r[2]-8968));
     gx::share(mesh_state,layout);
-    bool uniforms_dirty=true,transforms_dirty=true;   // changed since the shared block was last compared (that comparison is a memcmp of 2 KB per draw)
-    bool matrices_changed=false;   // the texture matrices moved since `uniforms` took them (resolved once, before the next draw reads the uniforms)
+    bool transforms_dirty=true;   // changed since the shared block was last compared (that comparison is a memcmp of 2 KB per draw)
     const auto texture_wrap=wraps(bound_textures);
     const bool to_worker=gx_async();
     MeshJob job;   // UC_GX_ASYNC: what the geometries of this call share, and one entry per geometry; the worker builds the DrawPackets
@@ -1835,20 +1914,20 @@ void hle_ResMeshDraw(ppc::Ctx& c) {
     try {
         for(const auto& operation:cached->operations) {
             if(const auto* texture=std::get_if<MeshTexture>(&operation)) {
-                indexed_texture(texture_matrices,transforms,layout,texture->index,texture->id,texture->words); dirty_material();
-                matrices_changed=uniforms_dirty=transforms_dirty=true;
+                indexed_texture(texture_matrices,transforms,layout,texture->index,texture->id,texture->words);
+                transforms_dirty=true;
                 continue;
             }
             if(const auto* position=std::get_if<MeshPosition>(&operation)) {
-                indexed_position(transforms,texture_matrices,layout,position->index,position->row); dirty_material();
-                matrices_changed=uniforms_dirty=transforms_dirty=true;
+                indexed_position(transforms,texture_matrices,layout,position->index,position->row);
+                transforms_dirty=true;
             } else if(const auto* normal=std::get_if<MeshNormal>(&operation)) {
                 indexed_normal(transforms,layout,normal->index,normal->row);
                 transforms_dirty=true;
             } else {
                 const auto& geometry=std::get<MeshGeometry>(operation);
-                if(matrices_changed) { resolve_texture_matrices(uniforms,selectors,texture_matrices); matrices_changed=false; }
-                if(uniforms_dirty) { gx::share(mesh_uniforms_block,uniforms); uniforms_dirty=false; }
+                refresh_material_matrices();
+                if(mesh_uniforms_serial!=material_cache.serial) { gx::share(mesh_uniforms_block,uniforms); mesh_uniforms_serial=material_cache.serial; }
                 if(transforms_dirty) { gx::share(mesh_transforms_block,transforms); transforms_dirty=false; }
                 if(to_worker) { job.ops.push_back(MeshOp{geometry.buffers,mesh_transforms_block,mesh_uniforms_block,texture_bank(*mesh_state,texture_matrices)}); continue; }   // the worker builds the DrawPacket
                 auto& draw=draws.emplace_back();
@@ -2132,7 +2211,7 @@ void hle_GXLoadTexMtxImm(ppc::Ctx& c) {
     memory.read(pointer,count*4);
     TextureMatrix matrix{};
     for(size_t i=0;i<count;++i) matrix[i/4][i%4]=std::bit_cast<float>(read32(pointer+uint32_t(i*4)));   // non-finite words are guest data, loaded as the hardware does
-    matrix_rows(texture_matrices,recording ? nullptr : &transforms,id,matrix,count/4); dirty_material();
+    matrix_rows(texture_matrices,recording ? nullptr : &transforms,id,matrix,count/4);
     const auto address=id>=64 ? 0x500+(id-64)*4 : id*4;
     uc::gx_fifo_write(1,0x10); uc::gx_fifo_write(4,(count-1)<<16|address);
     for(uint32_t i=0;i<count;++i) uc::gx_fifo_write(4,read32(pointer+i*4));
