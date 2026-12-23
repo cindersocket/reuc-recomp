@@ -166,3 +166,31 @@ The translated code is where the estimate above put it. It is now about a quarte
 - two runs of one build: every line equal;
 - normal translation against Vita mode: every frame equal, bit for bit (guest memory is not: the Vita mode leaves out stores nobody reads).
 This says nothing yet about the console's own float results: its translation has no fused multiply-add.
+
+## Work that need not run (2026-12-22)
+
+Vita TV, 500 MHz, mean of the last four checkpoints (retrace 1260 to 1440), one run each. Runs of equal code differ by 0.1 to 0.3 ms. Every run matched the Mac at all 24 checkpoints.
+
+| Step | Frame | Main thread | Gain |
+|---|---|---|---|
+| Start | 240.2 ms | 225.4 ms | |
+| Bone matrices in one step (`hle_BoneMatrix`) | 237.0 | 222.1 | 3.2 ms |
+| Fast versions accept the locked cache (`in_ram` in `leaf_gen.cpp`) | 234.4 | 219.6 | 2.6 ms |
+| The box of a skeleton at rest is remembered (`hle_SkeletonBox`) | 226.7 | 211.9 | 7.8 ms |
+| Bit scan (8003EDD0) and one page mark per matrix (`sdk_math.cpp`) | 226.1 | 211.3 | 0.6 ms |
+
+- **Skeleton box (800A01F8).** Of 6,490 calls in the demo, 43 have an answer that was not known before: the function reads only the model file. The native keeps the box with the bytes it came from and compares them on every use. `UC_BONE_CHECK=1` computes both ways: 0 wrong.
+- **Bone matrix (8002F930).** About 200,000 matrices compared, 0 wrong. 0.14% take the slow path.
+- **Locked cache.** The game keeps its current matrices at 0xE0000000. The address check of the generated fast versions left that out, so 803947A4 had never used its fast version: 391,700 calls. Count how often a fast path is taken, not only whether its results are right.
+- **Where they apply.** The address check, the bit scan and the page marks are exact and serve every port. The bone matrix and the skeleton box are in `project/vita.cfg` only: they leave volatile registers and unused stack as they were. A memory dump shows 29 words of difference, all below the main thread's stack pointer.
+
+**Tried and dropped**
+- Copying less graphics state for each display list: 0.3 ms. Only about 10 lists a frame are called; their 136 draws are the cost.
+- Skipping empty slots in the two collision lists (8004565C, 80045754) in one loop: correct, 234.5 ms against 234.4. It needed a special case in the translator.
+
+**How much of the game's work repeats.** A measuring build on the Mac hashed every guest memory access of every translated call (maths and leaf natives translated too) and looked for calls equal to an earlier one, over 120 retraces.
+- 3.21 M accesses a frame; 0.94 M (29%) are in calls that repeat exactly and use no system or graphics function.
+- They are spread over about 100 functions, the largest 3.5%. Many only write starting values into buffers used in between (collision records, constructors): those cannot be left out, only made cheaper, and the largest are natives already.
+- So no second case like the skeleton box is left in the game's code, and the rest of the frame has to come from elsewhere.
+
+**The main thread now (211 ms):** translated game code 59 ms, graphics front end about 80 ms plus most of the 14 ms in `malloc`, native replacements of game functions the rest. Comparing (`memcmp`) takes 13 ms and copying (`memcpy`) 17 ms, nearly all in the front end.
