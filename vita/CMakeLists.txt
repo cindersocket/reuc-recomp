@@ -39,7 +39,7 @@ set(uc_sources main.cpp platform_vita.cpp profile.cpp pgo.cpp ${uc_runtime_sourc
 foreach(name replay_main cpu_sampler game_pacing game_loop pacing_fixes counter_probe write_trap state_dump intro input_probe entry_probe audio_startup game_input test_state prompt_bridge prompt_hooks)
   list(APPEND uc_sources ${UC}/game/${name}.cpp)
 endforeach()
-foreach(name gx_vertices gx_packets gx_packet_digest gx_scene gx_textures texture_replacement gx_transforms gx_materials prompt_draw scene_boundary motion_tracker scene_lights)
+foreach(name gx_command gx_vertices gx_packets gx_packet_digest gx_scene gx_textures texture_replacement gx_transforms gx_materials prompt_draw scene_boundary motion_tracker scene_lights)
   list(APPEND uc_sources ${UC}/renderer/${name}.cpp)
 endforeach()
 foreach(name dol input_bindings input_prompts input_config gamepad_math gamepad_config wiimote_math wiimote_protocol wiimote_config)

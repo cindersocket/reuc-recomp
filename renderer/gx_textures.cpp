@@ -187,14 +187,19 @@ std::shared_ptr<const TexturePixels> TextureCache::snapshot(uint32_t address, co
             same_bytes(it->palette, palette.bytes)) {
             // The pixel bytes are compared only when a guest store touched their pages since the last comparison (gx_write_watch.h), and anyway every
             // 256th use as a net for native writers that miss the barrier.
-            if (!written_since(address, required, it->stamp) && it->skips < 256) ++it->skips;
-            else if (same_bytes(it->encoded, pixels)) { it->stamp = watch_stamp(); it->skips = 0; }
+            if (!written_since(address, required, it->stamp) && it->skips < 256) {
+                ++it->skips;
+                static const bool verify = std::getenv("UC_GX_CACHE_VERIFY") != nullptr; static int reports = 0;
+                if (verify && !same_bytes(it->encoded, pixels) && ++reports <= 8) std::fprintf(stderr, "[gx-cache] a kept texture is out of date: %08X %ux%u format %u\n", address, desc.width, desc.height, unsigned(desc.format));
+            }
+            else if (const auto stamp = watch_stamp(); same_bytes(it->encoded, pixels)) { it->stamp = stamp; it->skips = 0; }
             else continue;
             auto result = it->pixels;
             entries_.splice(entries_.begin(), entries_, it);
             return result;
         }
     }
+    const auto stamp = watch_stamp();
     std::shared_ptr<const TexturePixels> result;
     size_t bytes = pixels.size() + palette.bytes.size();
     const auto replacement = texture_replacements().find(desc, pixels, palette);
@@ -240,7 +245,7 @@ std::shared_ptr<const TexturePixels> TextureCache::snapshot(uint32_t address, co
             }
             resident_ -= entries_.back().bytes; entries_.pop_back(); ++evictions_;
         }
-        entries_.push_front({address, desc, palette.format, {pixels.begin(), pixels.end()}, {palette.bytes.begin(), palette.bytes.end()}, result, bytes, watch_stamp(), 0});
+        entries_.push_front({address, desc, palette.format, {pixels.begin(), pixels.end()}, {palette.bytes.begin(), palette.bytes.end()}, result, bytes, stamp, 0});
         try {
             by_address_.emplace(address, entries_.begin());
         } catch (...) {

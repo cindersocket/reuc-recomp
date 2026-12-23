@@ -35,6 +35,9 @@ bool parse_config(const std::string& text, Config& out, std::string& error) {
             if (tok.size() != 3 || !hex32(tok[1], a)) return fail("expected: hle <hex address> <Name>");
             for (char ch : tok[2]) if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_') return fail("invalid HLE name '" + tok[2] + "'");
             out.hle[a] = tok[2];
+        } else if (tok[0] == "guest") {   // takes an earlier `hle` line back: the function runs translated
+            if (tok.size() != 2 || !hex32(tok[1], a)) return fail("expected: guest <hex address>");
+            if (!out.hle.erase(a)) return fail("guest " + tok[1] + ": no hle line for this address");
         } else if (tok[0] == "full" || tok[0] == "hardware" || tok[0] == "noreturn") {
             if (tok.size() != 2 || !hex32(tok[1], a)) return fail("expected: " + tok[0] + " <hex address>");
             (tok[0] == "full" ? out.full_sync : tok[0] == "hardware" ? out.hardware : out.noreturn).insert(a);

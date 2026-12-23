@@ -103,8 +103,8 @@ void hle_NANDInit(ppc::Ctx& c) {
         clear_tmp("/tmp");
         std::memcpy(c.mem+0x004291C0,kHome,sizeof(kHome));
         std::memcpy(c.mem+0x0061F6C0,kHome,sizeof(kHome));
-        gx::note_write_range(0x004291C0,sizeof(kHome));
-        gx::note_write_range(0x0061F6C0,sizeof(kHome));
+        gx::note_device_write(0x004291C0,sizeof(kHome));
+        gx::note_device_write(0x0061F6C0,sizeof(kHome));
         ppc::wr32(c,c.r[13]-25056,2);
         std::fprintf(stderr,"[save] native NAND home %s ready\n",kHome);
         return 0;
@@ -119,7 +119,7 @@ void hle_ISFS_Read(ppc::Ctx& c) {
     call(c,[&] {
         check(c,c.r[4],c.r[5]);
         const auto count=files->read(int32_t(c.r[3]),{c.mem+(c.r[4]&0x3FFFFFFF),c.r[5]});
-        if(count>0) gx::note_write_range(c.r[4],size_t(count));
+        if(count>0) gx::note_device_write(c.r[4],size_t(count));
         return count;
     });
 }
@@ -171,7 +171,7 @@ void hle_ISFS_ReadDir(ppc::Ctx& c) {
                 std::memcpy(c.mem+(c.r[4]&0x3FFFFFFF)+offset,name.c_str(),name.size()+1);
                 offset+=name.size()+1;
             }
-            gx::note_write_range(c.r[4],offset);
+            gx::note_device_write(c.r[4],offset);
         }
         ppc::wr32(c,c.r[5],uint32_t(count)); return 0;
     });

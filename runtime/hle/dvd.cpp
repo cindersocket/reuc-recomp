@@ -172,7 +172,7 @@ void hle_DVDReadPrio(ppc::Ctx& c) {
     int64_t n = read_padded(open_version(fi, e), data, len, off);
     if (n < 0) { c.r[3] = uint32_t(-1); return; }
     std::memcpy(ppc::hp(c, buf), data.data(), len);
-    gx::note_write_range(buf,len);
+    gx::note_device_write(buf,len);
     { std::lock_guard lock(g_m); ++g_stats.reads; g_stats.bytes += len; }
     c.r[3] = len;
 }
@@ -194,7 +194,7 @@ void hle_DVDReadAsyncPrio(ppc::Ctx& c) {
         s.post_external([=, &s] {                           // runs on the baton holder, with interrupts enabled
             ppc::Ctx& ic = s.irq_ctx();
             if (g_cancelled.erase(fi)) return;               // DVDCancel already answered for this command block
-            if (n >= 0) { std::memcpy(mem + (buf & 0x3FFFFFFFu), data->data(), len); gx::note_write_range(buf, len); std::lock_guard lock(g_m); ++g_stats.reads; g_stats.bytes += len; }
+            if (n >= 0) { std::memcpy(mem + (buf & 0x3FFFFFFFu), data->data(), len); gx::note_device_write(buf, len); std::lock_guard lock(g_m); ++g_stats.reads; g_stats.bytes += len; }
             ppc::wr32(ic, fi + layout::kCbState, n < 0 ? uint32_t(-1) : 0u);   // DVD_STATE_END or FATAL_ERROR
             if (cb) call_guest(ic, cb, {uint32_t(n < 0 ? -1 : int64_t(len)), fi});
         },Sched::EventKind::Dvd,generation);

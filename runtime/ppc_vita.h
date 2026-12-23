@@ -6,6 +6,9 @@
 //  - guest memory is reached through a constant table by the top address byte; there is no hardware test except in functions marked HW
 //  - XER[SO] and XER[OV] stay in the context, and an integer compare reads SO as 0 (the translator has no instruction that sets it)
 // UC_VITA_AUDIT checks at run time what the mode takes for granted (docs/spikes/V1-vita-cpu-and-translator.md).
+#ifdef UC_GX_STREAM
+#include "gx_stream.h"
+#endif
 #include "ppc_rt.h"
 #include <utility>
 #ifndef UC_VITA_CODE
@@ -83,14 +86,25 @@ C_ bool hardware(L<S, HW>& c, uint32_t ea) {
 C_ uint32_t rd32(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 4); uint32_t v; std::memcpy(&v, hp(c, b, e), 4); return _byteswap_ulong(v); }
 C_ uint32_t rd16(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 2); uint16_t v; std::memcpy(&v, hp(c, b, e), 2); return _byteswap_ushort(v); }
 C_ uint32_t rd8(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 1); return *hp(c, b, e); }
+#ifdef UC_GX_STREAM   // runtime/gx_write_watch.h
+PPC_INLINE void note(uint32_t) {}
+#else
 PPC_INLINE void note(uint32_t e) { gx::page_epoch[(e & 0x3FFFFFFFu) >> 12] = gx::write_epoch; }
+#endif
 PPC_INLINE void note(uint32_t e, uint32_t last) { note(e); if ((e & 0xFFFu) + last > 0xFFFu) [[unlikely]] note(e + last); }
+// A store to the hardware. The graphics port takes nearly all of them, and its address is a constant in the code that uses it.
+PPC_INLINE void port(uint32_t e, int size, uint32_t v) {
+#ifdef UC_GX_STREAM
+    if (e == 0xCC008000u) { uc::gx_stream_write(size, v); return; }
+#endif
+    ppc::mmio_write(e, size, v);
+}
 // W: 0 = mark the page for the texture and mesh caches, 1 = already marked (a store group) or the stack
-template <int W, uint32_t S, bool HW> PPC_INLINE void wr32(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { ppc::mmio_write(e, 4, v); return; } if (!W) note(e, 3); v = _byteswap_ulong(v); std::memcpy(hp(c, b, e), &v, 4); }
-template <int W, uint32_t S, bool HW> PPC_INLINE void wr16(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { ppc::mmio_write(e, 2, v & 0xFFFF); return; } if (!W) note(e, 1); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, b, e), &h, 2); }
-template <int W, uint32_t S, bool HW> PPC_INLINE void wr8(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { ppc::mmio_write(e, 1, v & 0xFF); return; } if (!W) note(e); *hp(c, b, e) = uint8_t(v); }
+template <int W, uint32_t S, bool HW> PPC_INLINE void wr32(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(e, 4, v); return; } if (!W) note(e, 3); v = _byteswap_ulong(v); std::memcpy(hp(c, b, e), &v, 4); }
+template <int W, uint32_t S, bool HW> PPC_INLINE void wr16(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(e, 2, v & 0xFFFF); return; } if (!W) note(e, 1); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, b, e), &h, 2); }
+template <int W, uint32_t S, bool HW> PPC_INLINE void wr8(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(e, 1, v & 0xFF); return; } if (!W) note(e); *hp(c, b, e) = uint8_t(v); }
 C_ uint32_t base(L<S, HW>& c, int a) { return a ? c.r[a] : 0u; }
-C_ void note_stores(L<S, HW>& c, int a, int32_t lo, uint32_t span) { const uint32_t at = c.r[a] + uint32_t(lo); note(at); note(at + span - 1); }
+C_ void note_stores(L<S, HW>& c, int a, int32_t lo, uint32_t span) { const uint32_t at = c.r[a] + uint32_t(lo); if (HW && __builtin_constant_p(at) && ppc::is_mmio(at)) return; note(at); note(at + span - 1); }
 C_ void poll(L<S, HW>& c) { ppc::poll(c.g); }
 
 // ---- condition register ----

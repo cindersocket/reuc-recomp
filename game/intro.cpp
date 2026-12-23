@@ -1,4 +1,5 @@
 #include "intro.h"
+#include "gx_stream.h"
 #include "dispatch.h"
 #include "gx_vertices.h"
 #include "wide_view.h"
@@ -83,6 +84,8 @@ void hle_MovieUpdate(ppc::Ctx& c) {
     const auto object=c.r[3];
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(object,0x50);
+    // The player decodes into a picture that the chip may still be reading. 99: the decoder has been shut down (80142858); the game goes on calling this in every frame.
+    if(ppc::rd16(c,object+6)!=99) uc::gx_stream_careful();
     if(ppc::rd16(c,object+6)==1) {
         memory.read(c.r[2]-25960,4);
         const auto minimum=ppc::rdf32(c,c.r[2]-25960);

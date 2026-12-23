@@ -31,6 +31,11 @@
 #include <unordered_map>
 #include "clock.h"
 #include "public_release.h"
+#include "gx_stream.h"
+#ifdef __vita__
+#include <psp2/kernel/threadmgr.h>
+#endif
+#include "gx_command.h"
 
 namespace {
 uc::Sched* scheduler;
@@ -858,13 +863,138 @@ void emit_draw(gx::DrawPacket&& draw) {
     if(gx_async()) { ++gx_async_draws; gx_worker.post(std::move(draw)); }
     else draws.push_back(std::move(draw));
 }
-uint64_t submit_batch(bool present,bool clear,uint32_t xfb=0,std::optional<gx::TextureCopy> texture_copy={},std::array<uint32_t,4> display_source={0,0,640,480},bool black=false) {
+#ifdef UC_GX_STREAM
+void post_finish(uc::Sched* sched, uint64_t serial,uint64_t generation);
+// Reads the command stream on a thread of its own, as the graphics chip does: draws, copies and the end of each batch. The guest's thread only hands over bytes. A batch that
+// asks for a draw-done signal gets it as soon as the batch of the request before has been read: the game keeps its display lists, matrices and vertices twice and changes a set only
+// a frame later, so the reader works beside the next frame's game code. UC_GX_STREAM_STRICT=1 signals when the renderer has finished everything before the request.
+// UC_GX_STREAM_INLINE=1 reads on the guest's thread instead, at the last moment the
+// console allows; equal frames in both show that the game changes nothing the chip still has to read.
+class StreamReader final : public gx::CommandSink {
+public:
+    struct End { SealParams seal; uint64_t finish=0,generation=0; };   // finish: the draw-done request, 0 for none
+    ~StreamReader() { stop(); }
+    void start() { stop(); if(const char* late=std::getenv("UC_GX_STREAM_LATE")) late_=std::chrono::microseconds(std::atoi(late)); inline_=std::getenv("UC_GX_STREAM_INLINE")!=nullptr; discard_=std::getenv("UC_GX_STREAM_DISCARD")!=nullptr; processor_=std::make_unique<gx::CommandProcessor>(memory,*this); early_=std::getenv("UC_GX_STREAM_STRICT")==nullptr; if(early_ && !inline_) signaller_=std::thread([this] { signal(); }); }
+    void bytes(std::span<const std::byte> commands) { if(!inline_ && !commands.empty()) post({commands,{}}); else if(inline_) held_=join(held_,commands); }
+    void careful() { careful_=2; }
+    void end(std::span<const std::byte> commands,End&& end) {
+        const bool wait=careful_>0; if(careful_ && end.seal.present) --careful_;
+        if(early_ && !inline_ && !wait && end.finish) {   // the game goes on while its last batch is still being read
+            std::unique_lock lock(mutex_);
+            done_cv_.wait(lock,[&] { return done_>=last_finish_ || failed_; });
+            signals_.push_back({end.finish,end.generation}); end.finish=0; last_finish_=posted_+1; signal_cv_.notify_one();
+        }
+        Job job{commands,std::move(end)};
+        if(inline_) { job.commands=join(held_,commands); held_={}; process(job); }
+        else post(std::move(job));
+        if(wait && !inline_) { std::unique_lock lock(mutex_); done_cv_.wait(lock,[&] { return done_>=posted_ || failed_; }); }
+        if(uc::gx_stream_wants_switch()) {   // the reader must be through with the other half: it is when it has done the jobs up to the last switch
+            std::unique_lock lock(mutex_);
+            done_cv_.wait(lock,[&] { return done_>=switched_ || failed_; });
+            switched_=posted_; lock.unlock(); uc::gx_stream_switch();
+        }
+        rethrow();
+    }
+    // A finished packet: the draw-done request it stands for.
+    std::optional<std::pair<uint64_t,uint64_t>> finished(uint64_t serial) {
+        std::lock_guard lock(finish_mutex_);
+        const auto found=finishes_.find(serial); if(found==finishes_.end()) return {};
+        const auto result=found->second; finishes_.erase(found); return result;
+    }
+    void stop() {
+        { std::lock_guard lock(mutex_); stop_=true; jobs_.clear(); } ready_.notify_all(); signal_cv_.notify_all();
+        if(signaller_.joinable()) signaller_.join();
+        signals_.clear(); last_finish_=0;
+        if(thread_.joinable()) thread_.join();
+        jobs_.clear(); stop_=false; posted_=done_=switched_=0; failed_=false; error_=nullptr; rest_=held_={}; queue_=gx::DrawQueue{}; processor_.reset();
+        std::lock_guard lock(finish_mutex_); finishes_.clear();
+    }
+private:
+    using Bytes=std::span<const std::byte>;
+    struct Job { Bytes commands; std::optional<End> end; };
+    static Bytes join(Bytes a,Bytes b) { return a.empty() ? b : Bytes{a.data(),a.size()+b.size()}; }   // the bytes of one half follow on each other
+    void rethrow() { std::unique_lock lock(mutex_); if(error_) std::rethrow_exception(std::exchange(error_,nullptr)); }
+    void signal() {
+        std::unique_lock lock(mutex_);
+        for(;;) {
+            signal_cv_.wait(lock,[&] { return stop_ || !signals_.empty(); });
+            if(stop_) return;
+            const auto [id,generation]=signals_.front(); signals_.pop_front(); lock.unlock();
+            post_finish(scheduler,id,generation); lock.lock();
+        }
+    }
+    void post(Job job) {
+        { std::lock_guard lock(mutex_); jobs_.push_back(std::move(job)); ++posted_; if(!idle_) { if(thread_.joinable()) return; } }
+        if(!thread_.joinable()) thread_=std::thread([this] { run(); });
+        ready_.notify_one();
+    }
+    void run() {
+#ifdef __vita__
+        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_1);
+#endif
+        std::unique_lock lock(mutex_);
+        for(;;) {
+            idle_=true; ready_.wait(lock,[&] { return stop_ || !jobs_.empty(); }); idle_=false;
+            if(stop_) return;
+            Job job=std::move(jobs_.front()); jobs_.pop_front(); lock.unlock();
+            std::exception_ptr error;
+            if(late_.count()) std::this_thread::sleep_for(late_);
+            if(!failed_) try { process(job); }
+                catch(const uc::ThreadExit&) { failed_=true; }   // the renderer is going away: nothing more to read
+                catch(...) { error=std::current_exception(); }
+            lock.lock(); ++done_; if(error) { error_=error; failed_=true; }
+            done_cv_.notify_all();
+        }
+    }
+    void process(Job& job) {
+        const Bytes commands=join(rest_,job.commands);
+        rest_=discard_ ? Bytes{} : commands.subspan(processor_->run(commands));
+        if(!job.end) return;
+        if(!rest_.empty()) throw gx::Error(gx::ErrorCode::truncated,0xCC008000,0,rest_.size());   // a batch ends between commands
+        auto& seal=job.end->seal; seal.clear_color=processor_->clear_color(); seal.clear_depth=processor_->clear_depth();
+        seal.serial=packets->reserve_serial();
+        if(job.end->finish) { std::lock_guard lock(finish_mutex_); finishes_[seal.serial]={job.end->finish,job.end->generation}; }
+        seal_with(std::move(queue_),std::move(seal)); queue_=gx::DrawQueue{};
+    }
+    void draw(gx::DrawPacket&& packet) override { add_guest_stat(vertex_count,packet.vertex_view().size()); add_guest_stat(draw_count,1); queue_.push_back(std::move(packet)); }
+    void copy(const gx::CopyCommand& command) override {
+        if(command.present) return;   // hle_GXCopyDisp ends the batch
+        SealParams p; p.clear=command.clear; p.clear_color=command.clear_color; p.clear_depth=command.clear_depth; p.texture_copy=gx::TextureCopy{command.source,command.target};
+        p.serial=packets->reserve_serial();
+        seal_with(std::move(queue_),std::move(p)); queue_=gx::DrawQueue{}; ++copies;
+    }
+    bool inline_=false,discard_=false;
+    bool early_=true;
+    std::deque<std::pair<uint64_t,uint64_t>> signals_; std::condition_variable signal_cv_; std::thread signaller_; uint64_t last_finish_=0;
+    int careful_=0;   // frames whose batches the guest waits for
+    std::chrono::microseconds late_{};   // UC_GX_STREAM_LATE=<microseconds>: a slow chip, to find memory the game changes before the reader has seen it
+    std::unique_ptr<gx::CommandProcessor> processor_;
+    gx::DrawQueue queue_;
+    Bytes rest_,held_;   // the start of a command whose end is still to come; inline: the bytes since the last batch
+    std::mutex mutex_,finish_mutex_;
+    std::condition_variable ready_,done_cv_;
+    std::deque<Job> jobs_;
+    uint64_t posted_=0,done_=0,switched_=0;
+    bool idle_=false,stop_=false;
+    std::atomic<bool> failed_{false};
+    std::exception_ptr error_;
+    std::unordered_map<uint64_t,std::pair<uint64_t,uint64_t>> finishes_;   // packet serial -> request, scheduler generation
+    std::thread thread_;
+};
+StreamReader stream_reader;
+uint64_t stream_finishes=0;
+void stream_publish() { stream_reader.bytes(uc::gx_stream_take()); }
+#endif
+uint64_t submit_batch(bool present,bool clear,uint32_t xfb=0,std::optional<gx::TextureCopy> texture_copy={},std::array<uint32_t,4> display_source={0,0,640,480},bool black=false,[[maybe_unused]] uint64_t finish=0,[[maybe_unused]] uint64_t generation=0) {
     if (!packets) return 0;
     SealParams p;
     p.present=present; p.clear=clear; p.xfb=xfb; p.texture_copy=std::move(texture_copy); p.display_source=display_source; p.black=black;
     p.clear_color=copy_state.color; p.clear_depth=copy_state.depth; p.replay=replaying;
     p.aim_consumed=uc::input_consumed_aim(); p.aim0=uc::input_consumed_aim_of(0); p.aim1=uc::input_consumed_aim_of(1);
     p.aim_channel=uc::input_aim_channel(); p.aim_exact=uc::input_aim_exact() || !uc::input_demo_playing(); p.style=gx::reticle_style();
+#ifdef UC_GX_STREAM
+    stream_reader.end(uc::gx_stream_take(),{std::move(p),finish,generation}); return finish;
+#endif
     uint64_t serial;
     if(gx_async()) {
         serial=p.serial=packets->reserve_serial();   // the draw-done request that follows needs it now
@@ -893,6 +1023,15 @@ void request_finish(ppc::Ctx& ctx) {
     bool interrupts = sched.set_interrupts(false);
     memory.read(ctx.r[13] - 25328, 1);
     ppc::wr8(ctx, ctx.r[13] - 25328, 0);
+#ifdef UC_GX_STREAM
+    if (packets) {
+        const uint64_t id=++stream_finishes,generation=sched.deterministic() ? sched.async_begin() : sched.generation();
+        finishes.emplace(id,ctx.r[13]); ++submitted;
+        submit_batch(false,false,0,{},{0,0,640,480},false,id,generation);
+    }
+    sched.set_interrupts(interrupts);
+    return;
+#endif
     if (packets) {
         const uint64_t serial=submit_batch(false,false);
         finishes.emplace(serial,ctx.r[13]); ++submitted;
@@ -941,6 +1080,9 @@ struct GxSnapshot {
     std::vector<gx::PromptDraw> prompts;
 };
 std::shared_ptr<const GxSnapshot> gx_checkpoint() {
+#ifdef UC_GX_STREAM
+    throw std::logic_error("no checkpoints with the raw command stream");
+#endif
     if(!capture || capture->active() || recording)
         throw std::logic_error("GX checkpoint inside a primitive or display-list recording");
     std::lock_guard lock(det_finish_m);
@@ -973,7 +1115,7 @@ void gx_restore(const GxSnapshot& saved) {
     state_cache.valid=material_cache.valid=false; dirty_state(); dirty_material();
     // Retain immutable decoded meshes; marked epochs force descriptor/source byte validation,
     // including RAM restored by bulk writes that bypass the guest store barrier.
-    for(auto& epoch:gx::page_epoch) epoch=gx::write_epoch;
+    for(auto& epoch:gx::page_epoch) epoch=uint32_t(gx::write_epoch);
     gx::watch_stamp();
 }
 bool gx_fifo_in_primitive() { return (capture && capture->active()) || recording_primitive(); }
@@ -1007,7 +1149,13 @@ bool gx_prompt_attach(GxPromptCheckpoint checkpoint,const PromptDescription& des
 void gx_enable_async_textures() { texture_cache.set_async(true); }
 void gx_set_texture_budget(size_t bytes) { texture_cache.set_budget(bytes); }
 void gx_hle_shutdown() {
+#ifdef UC_GX_STREAM
+    stream_reader.stop();
+#endif
     gx_worker.stop(); gx_async_mode=false; gx_async_draws=0; }   // before the packets go away: a sealing worker waits on them
+#ifdef UC_GX_STREAM
+void gx_stream_careful() { stream_reader.careful(); }
+#endif
 void gx_hle_init(Sched& sched, GuestBase base, gx::Packets* queue, bool profile) {
     gx_hle_shutdown();
     replaying=false;
@@ -1023,6 +1171,9 @@ void gx_hle_init(Sched& sched, GuestBase base, gx::Packets* queue, bool profile)
     dirty_state(); dirty_material();
     state = {}; transforms={}; live_transforms=gx::Transforms{}; import_transforms=gx::Transforms{}; mesh_transforms_block=gx::Transforms{}; live_state=gx::State{}; import_state=gx::State{}; mesh_state=gx::State{}; import_uniforms=gx::DrawUniform{}; mesh_uniforms_block=gx::DrawUniform{}; mesh_uniforms_serial=0; draws.clear(); finishes.clear(); resources.clear(); recording.reset(); capture = std::make_unique<gx::Vertices>(memory);
     copy_state={}; copies=0;
+#ifdef UC_GX_STREAM
+    gx_stream_reset(stream_publish); if(packets) stream_reader.start();
+#endif
     texture_copy_source={}; texture_copy_width=texture_copy_height=0; texture_copy_format=6; copied_textures.clear();
     texture_cache.clear(); texture_decodes=0;
     mesh_index.clear(); mesh_cache.clear(); mesh_cache_bytes=0; geometry_hits=0; geometry_misses=0;
@@ -1073,6 +1224,9 @@ static void raw_display_list(uint32_t address,uint32_t length) {
 }
 [[clang::noinline]] static void gx_fifo_write_other(int size, uint32_t value);// The recording write (millions a second while the game builds display lists) stays a small function; everything else, with its large frame, is the call below.
 void gx_fifo_write(int size, uint32_t value) {
+#ifdef UC_GX_STREAM
+    gx_stream_write(size,value); return;
+#endif
     if (recording && (size==1 || size==2 || size==4)) {
         auto& list=*recording;
         // Inside a primitive its vertex bytes are due (open_left); a write that overruns them, or any odd state, takes the general path (which reports it).
@@ -1149,6 +1303,10 @@ static void gx_fifo_write_other(int size, uint32_t value) {
 void gx_completed(uint64_t serial) {
     Sched* sched = scheduler;
     if (!sched) return;
+#ifdef UC_GX_STREAM
+    if (const auto request=stream_reader.finished(serial)) post_finish(sched,request->first,request->second);
+    return;
+#endif
     uint64_t generation=sched->generation();
     if (sched->deterministic()) {   // only the draw-done requests the guest announced are delivered (and only while it is idle)
         std::lock_guard lock(det_finish_m);

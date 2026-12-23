@@ -315,8 +315,13 @@ PPC_INLINE void op_mtmsr(Ctx& c, int t) { c.msr = c.r[t]; }
 PPC_INLINE void op_isync(Ctx&) {}
 PPC_INLINE void op_sync(Ctx&) { _ReadWriteBarrier(); }
 PPC_INLINE void op_eieio(Ctx&) { _ReadWriteBarrier(); }
+#ifdef UC_GX_STREAM
+PPC_INLINE void op_dcbf(Ctx& c, int a, int b) { gx::note_device_write(ea_x(c, a, b) & ~31u, 32); }
+PPC_INLINE void op_dcbst(Ctx& c, int a, int b) { gx::note_device_write(ea_x(c, a, b) & ~31u, 32); }
+#else
 PPC_INLINE void op_dcbf(Ctx&, int, int) {}
 PPC_INLINE void op_dcbst(Ctx&, int, int) {}
+#endif
 PPC_INLINE void op_dcbi(Ctx&, int, int) {}
 PPC_INLINE void op_dcbt(Ctx&, int, int) {}
 PPC_INLINE void op_dcbtst(Ctx&, int, int) {}

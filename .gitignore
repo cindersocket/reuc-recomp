@@ -9,6 +9,7 @@ dist/
 dist-raw/
 generated/
 /generated-vita/
+/generated-vita-stream/
 *.spv
 .superpowers/
 third_party/signatures/
