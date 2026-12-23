@@ -40,6 +40,9 @@ extern const uc::FnEntry uc_functions[];
 extern const size_t uc_function_count;
 extern const uint32_t uc_text_begin, uc_text_end;
 
+#ifdef UC_GX_STREAM
+void views_finish();   // runtime/hle/views_split.h
+#endif
 namespace {
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -163,6 +166,9 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
                 switches_before = switches;
             }
             if (options.digest) {
+#if defined(UC_GX_STREAM) && !defined(UC_TRACE_MEM)
+                views_finish();
+#endif
                 ax_join_mixer(sched.irq_ctx());   // a sound frame that is still being mixed belongs to this moment
                 const std::string line = memory_line(guest_mem_base(), retraces, [&] { auto dead = sched.dead_stacks(); dead.push_back({kModelScratch, kViewsStackTop});
                     if (std::getenv("UC_MODEL_SPLIT")) for (const auto& range : {std::pair{0x806A5600u, 0x806AB78Cu}, {kModelRotation, kModelRotation + 16}, {0x806C3A90u, 0x806C3A94u}, {0x806C3C68u, 0x806C3C70u}}) dead.push_back(range);   /* scratch of the models: whichever core ran last */ return dead; }());

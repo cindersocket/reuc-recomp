@@ -886,9 +886,9 @@ public:
             done_cv_.wait(lock,[&] { return done_>=last_finish_ || failed_; });
             signals_.push_back({end.finish,end.generation}); end.finish=0; last_finish_=posted_+1; signal_cv_.notify_one();
         }
-        Job job{commands,std::move(end)};
+        Job job{commands,std::move(end)}; const bool present=job.end->seal.present;
         if(inline_) { job.commands=join(held_,commands); held_={}; process(job); }
-        else post(std::move(job));
+        else { post(std::move(job)); if(present) { std::lock_guard lock(mutex_); last_present_=posted_; } }
         if(wait && !inline_) { std::unique_lock lock(mutex_); done_cv_.wait(lock,[&] { return done_>=posted_ || failed_; }); }
         if(uc::gx_stream_wants_switch()) {   // the reader must be through with the other half: it is when it has done the jobs up to the last switch
             std::unique_lock lock(mutex_);
@@ -896,6 +896,10 @@ public:
             switched_=posted_; lock.unlock(); uc::gx_stream_switch();
         }
         rethrow();
+    }
+    void wait_present() {   // everything the last picture is made of has been read
+        std::unique_lock lock(mutex_); done_cv_.wait(lock,[&] { return done_>=last_present_ || failed_; });
+        lock.unlock(); rethrow();
     }
     // A finished packet: the draw-done request it stands for.
     std::optional<std::pair<uint64_t,uint64_t>> finished(uint64_t serial) {
@@ -908,7 +912,7 @@ public:
         if(signaller_.joinable()) signaller_.join();
         signals_.clear(); last_finish_=0;
         if(thread_.joinable()) thread_.join();
-        jobs_.clear(); stop_=false; posted_=done_=switched_=0; failed_=false; error_=nullptr; rest_=held_={}; queue_=gx::DrawQueue{}; processor_.reset();
+        jobs_.clear(); stop_=false; posted_=done_=switched_=last_present_=0; failed_=false; error_=nullptr; rest_=held_={}; queue_=gx::DrawQueue{}; processor_.reset();
         std::lock_guard lock(finish_mutex_); finishes_.clear();
     }
 private:
@@ -976,7 +980,7 @@ private:
     std::mutex mutex_,finish_mutex_;
     std::condition_variable ready_,done_cv_;
     std::deque<Job> jobs_;
-    uint64_t posted_=0,done_=0,switched_=0;
+    uint64_t posted_=0,done_=0,switched_=0,last_present_=0;
     bool idle_=false,stop_=false;
     std::atomic<bool> failed_{false};
     std::exception_ptr error_;
@@ -985,18 +989,24 @@ private:
 };
 StreamReader stream_reader;
 uint64_t stream_finishes=0;
+std::optional<SealParams> taken_aim;   // of a picture whose copy the views' thread makes (runtime/hle/views_split.h)
 void stream_publish() { stream_reader.bytes(uc::gx_stream_take()); }
 #endif
+void take_aim(SealParams& p,const std::optional<SealParams>& from) {
+    if(from) { p.aim_consumed=from->aim_consumed; p.aim0=from->aim0; p.aim1=from->aim1; p.aim_channel=from->aim_channel; p.aim_exact=from->aim_exact; p.style=from->style; return; }
+    p.aim_consumed=uc::input_consumed_aim(); p.aim0=uc::input_consumed_aim_of(0); p.aim1=uc::input_consumed_aim_of(1);
+    p.aim_channel=uc::input_aim_channel(); p.aim_exact=uc::input_aim_exact() || !uc::input_demo_playing(); p.style=gx::reticle_style();
+}
 uint64_t submit_batch(bool present,bool clear,uint32_t xfb=0,std::optional<gx::TextureCopy> texture_copy={},std::array<uint32_t,4> display_source={0,0,640,480},bool black=false,[[maybe_unused]] uint64_t finish=0,[[maybe_unused]] uint64_t generation=0) {
     if (!packets) return 0;
     SealParams p;
     p.present=present; p.clear=clear; p.xfb=xfb; p.texture_copy=std::move(texture_copy); p.display_source=display_source; p.black=black;
     p.clear_color=copy_state.color; p.clear_depth=copy_state.depth; p.replay=replaying;
-    p.aim_consumed=uc::input_consumed_aim(); p.aim0=uc::input_consumed_aim_of(0); p.aim1=uc::input_consumed_aim_of(1);
-    p.aim_channel=uc::input_aim_channel(); p.aim_exact=uc::input_aim_exact() || !uc::input_demo_playing(); p.style=gx::reticle_style();
 #ifdef UC_GX_STREAM
+    take_aim(p,present ? std::exchange(taken_aim,std::nullopt) : std::nullopt);
     stream_reader.end(uc::gx_stream_take(),{std::move(p),finish,generation}); return finish;
 #endif
+    take_aim(p,std::nullopt);
     uint64_t serial;
     if(gx_async()) {
         serial=p.serial=packets->reserve_serial();   // the draw-done request that follows needs it now
@@ -1150,9 +1160,14 @@ bool gx_prompt_attach(GxPromptCheckpoint checkpoint,const PromptDescription& des
 }
 void gx_enable_async_textures() { texture_cache.set_async(true); }
 void gx_set_texture_budget(size_t bytes) { texture_cache.set_budget(bytes); }
+#ifdef UC_GX_STREAM
+}
+void views_stop();   // runtime/hle/views_split.h
+namespace uc {
+#endif
 void gx_hle_shutdown() {
 #ifdef UC_GX_STREAM
-    stream_reader.stop();
+    views_stop(); stream_reader.stop();
 #endif
     gx_worker.stop(); gx_async_mode=false; gx_async_draws=0; }   // before the packets go away: a sealing worker waits on them
 #ifdef UC_GX_STREAM
@@ -1386,7 +1401,7 @@ void hle_GXSetArray(ppc::Ctx& c) {
     state.arrays[attr - 9] = {c.r[4], uint8_t(c.r[5])}; dirty_state();
 }
 #ifdef UC_GX_STREAM
-bool views_draw_done(ppc::Ctx& c);   // runtime/hle/views_split.h
+bool views_draw_done(ppc::Ctx& c); bool views_copy(ppc::Ctx& c); bool views_no_draw_done(ppc::Ctx& c);   // runtime/hle/views_split.h
 #endif
 void hle_GXSetDrawDone(ppc::Ctx& c) {
 #ifdef UC_GX_STREAM
@@ -1396,7 +1411,14 @@ void hle_GXSetDrawDone(ppc::Ctx& c) {
     uc::PendingHle pending(*scheduler,c);
     request_finish(c);
 }
+#ifdef UC_GX_STREAM
+bool views_timing(); void views_fence(double ms);
+#endif
 void hle_GXWaitDrawDone(ppc::Ctx& c) {
+#ifdef UC_GX_STREAM
+    struct Fence { bool on=views_timing(); std::chrono::steady_clock::time_point start=on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        ~Fence() { if(on) views_fence(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()); } } fence;
+#endif
     uc::gx_audit_enter(0x80284944, c);
     auto& sched = *scheduler;
     uc::PendingHle pending(sched,c,hle_GXWaitDrawDone);
@@ -1405,7 +1427,14 @@ void hle_GXWaitDrawDone(ppc::Ctx& c) {
     pending.committed();
     sched.set_interrupts(interrupts);
 }
+#ifdef UC_GX_STREAM
+void gx_take_aim() { take_aim(taken_aim.emplace(),std::nullopt); }
+void gx_stream_wait_present() { if(packets) stream_reader.wait_present(); }
+#endif
 void hle_GXDrawDone(ppc::Ctx& c) {
+#ifdef UC_GX_STREAM
+    if (views_no_draw_done(c)) return;
+#endif
     uc::gx_audit_enter(0x80284990,c);
     uc::PendingHle pending(*scheduler,c,hle_GXWaitDrawDone);
     request_finish(c);
@@ -1690,6 +1719,9 @@ void hle_GXSetCopyClear(ppc::Ctx& c) {
     ppc::wr16(c,sdk+2,0);
 }
 void hle_GXCopyDisp(ppc::Ctx& c) {
+#ifdef UC_GX_STREAM
+    if (views_copy(c)) return;
+#endif
     uc::gx_audit_enter(0x80285838,c);
     if (recording) throw gx::Error(gx::ErrorCode::sequence,0x80285838,0,1); // TD-034: recorded copies need a verified native resource boundary
     capture->finish();

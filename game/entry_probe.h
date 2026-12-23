@@ -36,7 +36,7 @@ PictureProbeStats picture_probe_stats();
 bool vita_list_array(ppc::Ctx&,bool);
 // The views on a second core (runtime/hle/views_split.h). The game's thread waits for them before it enters one of these functions:
 constexpr bool views_wait_entry(uint32_t a) {
-    return a==0x801CC1E0u||a==0x803455E0u||a==0x80350B64u||a==0x8014CE14u   // moves, makes or drops particles
+    return a==0x801CC1E0u||a==0x8013D300u||a==0x803455E0u||a==0x80350B64u||a==0x8014CE14u   // moves, makes or drops particles
         || a==0x80381324u||a==0x803814DCu||a==0x8038161Cu||a==0x800A6CD0u   // changes a group of models or takes a scene down
         || a==0x8015A784u||a==0x8015A574u                                   // makes the arcs of a hit; views_arcs moves them
         || a==0x80062764u                                                   // moves the camera in a script
@@ -47,8 +47,8 @@ constexpr bool views_wait_entry(uint32_t a) {
         || a==0x80160B24u                                                   // copies a movie's picture
         || a==0x8003A46Cu||a==0x80029BB4u||a==0x80039864u||a==0x80039C50u||a==0x8003A77Cu||a==0x80066384u;   // draws by itself
 }
-bool vita_frame(ppc::Ctx&); void views_wait(ppc::Ctx&,uint32_t); bool views_arcs(ppc::Ctx&); void views_read(ppc::Ctx&,uint32_t); bool views_thread(const ppc::Ctx&);
-#define UC_DRAW_ENTRY(a) if constexpr (views_wait_entry(a)) views_wait(c,a); if constexpr ((a)==0x8015F27Cu || (a)==0x8011FB6Cu || (a)==0x801218B0u) views_read(c,a); if constexpr ((a)==0x8003F674u) { if (vita_frame(c)) return; } if constexpr ((a)==0x8015FE34u) { if (views_arcs(c)) return; } if constexpr ((a)==0x8004A3CCu || (a)==0x801582C8u) { if (views_thread(c)) return; }
+bool vita_frame(ppc::Ctx&); void views_wait(ppc::Ctx&,uint32_t); bool views_arcs(ppc::Ctx&); void views_read(ppc::Ctx&,uint32_t); bool views_thread(const ppc::Ctx&); bool views_particles(ppc::Ctx&); bool views_top_layer(ppc::Ctx&); void views_new_step(ppc::Ctx&);
+#define UC_DRAW_ENTRY(a) if constexpr (views_wait_entry(a)) views_wait(c,a); if constexpr ((a)==0x8015F27Cu || (a)==0x8011FB6Cu || (a)==0x801218B0u) views_read(c,a); if constexpr ((a)==0x801CC230u) { if (views_particles(c)) return; } if constexpr ((a)==0x80158208u) views_new_step(c); if constexpr ((a)==0x802160F8u) { if (views_top_layer(c)) return; } if constexpr ((a)==0x8003F674u) { if (vita_frame(c)) return; } if constexpr ((a)==0x8015FE34u) { if (views_arcs(c)) return; } if constexpr ((a)==0x8004A3CCu || (a)==0x801582C8u) { if (views_thread(c)) return; }
 #define UC_ARRAY_ENTRY(a) if constexpr ((a)==0x80289B34u || (a)==0x80289C2Cu) { if (vita_list_array(c,(a)==0x80289C2Cu)) return; }
 #else
 #define UC_ARRAY_ENTRY(a)

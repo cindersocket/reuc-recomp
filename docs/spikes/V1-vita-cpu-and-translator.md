@@ -430,6 +430,29 @@ Live memory (the replay's `live` hash, 82 marks): with models and views both spl
 
 `UC_VIEWS_TIME=1` prints the times of start, end and wait, and which function waited.
 
+**Particles, top layer and picture copy on the same worker** (`UC_PARTICLES_SPLIT=0`: off). The worker now takes a queue of steps, in the order of their commands: the particles 801CC230 (the last part of the effects 80066A9C), the top layer of the screen display 802160F8, the copy of the finished picture, then the views of the next frame. The game's thread goes on to the end of the frame and the next logic meanwhile. No frame is added between trigger and picture; the aim that a picture belongs to is taken on the game's thread when the copy is handed over.
+
+Console, 500 MHz, one binary, three alternated rounds of the fight, whole frame: off 69.84 / 69.88 / 69.91 ms, on **62.94 / 62.93 / 62.89**. The first version gained only 0.5 ms, although the effects had become 7 ms shorter: the end of the frame was 6 ms longer. Timers around each step showed the loss before the wait for the next picture, where the game animates a group of models with the help of the model worker. That worker and this one share core 2, and threads of one priority do not take turns there, so the helper started only when the particles were done. Its thread now has the higher priority (`vita_short_jobs_first` in `runtime/vita_cores.h`; `UC_SHORT_JOBS_FIRST=0`: off); it sleeps when it has nothing to do. The same priority for the sound mixer, which had been the first suspicion, gained nothing and was removed.
+
+What had to be kept apart, beyond the list above:
+- The effects may start only when 8003D250 is done. Every earlier start changed pictures.
+- The particles publish the camera's matrices (8044B4E0, 8044B510, 8044B590), and the input aims with them at the end of the frame: the game's thread writes the same values before the start.
+- A running fade or timed filter moves on when it is drawn, and input and scripts look at it: in such a frame the particles stay on the game's thread. So they do in slow motion.
+- 80158208 sets the time step again when the number of elapsed retraces changes, which a live game under 30 fps does: it waits for the worker first.
+- 8013D300 changes particles too and is now in the list of waiting entries.
+- At the end of the program the worker is waited for before the graphics go away.
+
+Full recording on the Mac, 2,924 frames: split off, one thread and two threads give the same draws, state and pictures in all frames. One empty command batch is left out, the draw-done after the picture copy, so packet numbers differ; with that batch kept for the test, all digests are equal. One and two threads have equal live memory at all 82 marks. Against the split switched off 60 marks differ, because at a mark other work has been done; at the one that was looked at (retrace 1200) only dead bytes of the main stack do.
+
+Both workers are now woken by a kernel semaphore on the console (`runtime/doorbell.h`) instead of a condition variable.
+Before that, two of about ten console runs did not end properly after the last checkpoint: in one, with the particles on the game's thread, that thread still stood in a group of models. Since then 19 runs in a row have ended by themselves. This fits a lost wake-up, but the cause was not seen directly.
+
+**Open: a stalled sanitizer run.** The last ThreadSanitizer run of this step made no progress for 60 s at retrace 1154, after 19 of 82 marks, while other builds ran on the same computer. Not yet known whether it is a deadlock or only slowness. No run without the sanitizer has stalled there, on the Mac or on the console. Up to that point it reported writes of values that do not change (camera, time step, model flags), the effect flags that the waits above are for, and the known reference count of a packet.
+
+Not checked: slow motion and scenes outside the recording, a real renderer, 444 MHz.
+
+**Rejected: a cache of the texture matrices already loaded.** Console, three rounds: 70.84 / 71.14 / 70.69 ms off, 71.60 / 71.14 / 71.01 on. The comparison costs what the skipped loads save.
+
 **Tried and not taken:** native packing of a particle's four vertices (80357A6C to 80357B78), console, three rounds: 80.33 / 80.26 / 80.17 ms off, 80.17 / 80.04 / 80.29 on. A build without the translator's `--merge-small 40` is about 2 ms slower (two different programs, so approximate).
 
 **Usual targets of indirect calls** (`likely` in `project/vita.cfg`, 27 call sites): 91.64 / 91.85 / 91.76 ms a frame against 92.40 / 92.64 / 92.28 in a build without them. Two builds, so a part can be code layout.

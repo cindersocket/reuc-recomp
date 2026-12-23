@@ -10,9 +10,8 @@
 // filled in completely. UC_MODEL_WIPE=1 (test) overwrites both, the stack also before every child, and gives the two cores stacks with the same lower address halves: then the memory of two runs can be compared word by word.
 // UC_MODEL_SPLIT=0 off, 1 the same steps on one core (every second child as the worker would run it), 2 two cores (the default on the console). UC_MODEL_CORE=<0..2>: the worker's core on the console.
 #if !defined(UC_TRACE_MEM)
+#include "../doorbell.h"
 #include <atomic>
-#include <condition_variable>
-#include <mutex>
 #include <pthread.h>
 #include <utility>
 #ifdef __vita__
@@ -41,7 +40,7 @@ struct Split {
     std::atomic<uint32_t> asked{0};          // guest function the worker wants the game's thread to run with the worker's registers; 0: none
     std::atomic<bool> stop{false}, failed{false}, busy{false};
     std::exception_ptr error;
-    std::mutex mutex; std::condition_variable wake; uint64_t posted = 0; bool started = false;
+    uc::Doorbell bell; bool started = false;
 };
 Split& state = *new Split;   // never destroyed: the worker may still wait on it when the program ends
 struct Stopped {};
@@ -95,14 +94,12 @@ void* thread(void*) {
 #ifdef __vita__
     const char* const text = std::getenv("UC_MODEL_CORE");
     sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), uc::vita_core_mask(text && text[0] >= '0' && text[0] <= '2' ? text[0] - '0' : 2));
+    uc::vita_short_jobs_first();   // the views may be drawing on the same core (views_split.h), at the end of a frame for 7 ms
 #endif
 #ifdef UC_MODEL_AUDIT
     uc::model_thread = true;
 #endif
-    for (uint64_t seen = 0;;) {
-        { std::unique_lock lock(s.mutex); s.wake.wait(lock, [&] { return s.posted != seen; }); seen = s.posted; }
-        work(s);
-    }
+    for (;;) { s.bell.wait(); work(s); }
     return nullptr;
 }
 void start(Split& s) {
@@ -116,8 +113,7 @@ void start(Split& s) {
         pthread_attr_destroy(&attributes); pthread_detach(id); s.started = true;
     }
     s.busy = true;
-    { std::lock_guard lock(s.mutex); ++s.posted; }
-    s.wake.notify_one();
+    s.bell.ring();
 }
 // The end of a group, also when an exception leaves it: the worker is idle afterwards.
 struct Finish {

@@ -6,6 +6,7 @@
 // UC_VIEWS_SPLIT=0 off (the default outside the console), 1 the same steps on one thread (the views run where the game's thread waits for them), 2 two threads (the default on the console). UC_VIEWS_CORE=<0..2>: the worker's core there, 2 if not set.
 #if defined(UC_GX_STREAM) && !defined(UC_TRACE_MEM)
 #include "os.h"
+#include "../doorbell.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -16,25 +17,35 @@ void hle_GXStreamBeginList(Ctx&);
 void hle_GXStreamEndList(Ctx&);
 void hle_GXSetDrawDone(Ctx&);
 void hle_GameLoop(Ctx&);
+void hle_GXCopyDisp(Ctx&);
+void gx_take_aim(); void gx_stream_wait_present();   // gx.cpp
+void views_wait(Ctx&, uint32_t);
 namespace views_split {
-constexpr uint32_t kViews = 0x8003A46Cu, kSoundUpdate = 0x8004A3CCu, kTimeStep = 0x804D331Cu;
+constexpr uint32_t kViews = 0x8003A46Cu, kParticles = 0x801CC230u, kTopLayer = 0x802160F8u, kCopy = 0x80285838u, kSoundUpdate = 0x8004A3CCu, kTimeStep = 0x804D331Cu, kView = 0x8043A720u;
 using Time = std::chrono::steady_clock::time_point;
 bool timing() { static const bool on = std::getenv("UC_VIEWS_TIME") != nullptr; return on; }
+double since(Time start) { return timing() ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() : 0; }
 Time now() { return timing() ? std::chrono::steady_clock::now() : Time{}; }
+// The worker's steps, in the order of their commands: the particles of a frame and the top layer of its screen display (the last things its effects draw), the copy of the finished picture, the next frame's views.
+struct Step { Ctx ctx{}; uint32_t entry = 0; };
 struct Split {
-    Ctx ctx{};                  // the worker's registers
+    Step steps[8];              // a ring: posted counts the ones handed over, finished the ones done
+    uint32_t posted = 0; std::atomic<uint32_t> finished{0};
+    Step* views = nullptr;      // the views' step, if they have been handed over
+    bool copied = false;        // the picture's copy is the worker's; the draw-done request after it is left out
     uc::GxStreamOut out;        // where its commands go: the command buffer
     const Ctx* game = nullptr;
     bool open = false;          // started and not waited for yet; the game's thread only
     uint32_t arcs = 0, arcs_step = 0;   // the update of the arcs that waits for the views: its object (0: none) and time step
-    uint32_t polls = 0;         // of ctx at the start
+    uint32_t particles = 0;     // frames that had their particles here (UC_VIEWS_TIME)
     bool drops = false;         // the views may drop a segment of an arc
     bool threaded = false;      // the worker draws this frame
     bool draw_done = false;     // the views have come to their draw-done
-    uint8_t side[4096];         // the logic's commands meanwhile
-    Time began{}, woke{}, ended{};   // UC_VIEWS_TIME
-    std::atomic<bool> busy{false}; std::exception_ptr error;
-    std::mutex mutex; std::condition_variable wake; uint64_t posted = 0; bool started = false;
+    uint8_t side[16384];        // the game's commands meanwhile
+    Time began{}, woke{}, ended{}, opened{};   // UC_VIEWS_TIME
+    double worked = 0, ahead = 0, read = 0, fence = 0;   // milliseconds in 60 frames: the particles' steps; from the particles to the views, on the game's thread; views_wait for the reader; the wait for draw-done
+    std::exception_ptr error;
+    uc::Doorbell bell; bool started = false;   // rung once for every step that is handed to the worker
 };
 Split& state = *new Split;   // never destroyed, as model_split::state
 #ifdef __vita__
@@ -54,13 +65,24 @@ void measure(Split& s, uint32_t at, Time asked) {
     if (++frames < 60) return;
     std::fprintf(stderr, "[views] first step %.2f end %.2f asked %.2f wait %.2f:", sum[0] / 60, sum[1] / 60, sum[2] / 60, sum[3] / 60);
     for (const auto& w : who) std::fprintf(stderr, " %08X x%d", w.first, w.second);
-    std::fprintf(stderr, "\n"); std::fill(sum, sum + 4, 0.0); frames = 0; who.clear();
+    std::fprintf(stderr, "; particles %u: worker %.2f, game until the views %.2f, reader %.2f, draw-done %.2f\n", std::exchange(s.particles, 0),
+        std::exchange(s.worked, 0) / 60, std::exchange(s.ahead, 0) / 60, std::exchange(s.read, 0) / 60, std::exchange(s.fence, 0) / 60); std::fill(sum, sum + 4, 0.0); frames = 0; who.clear();
 }
-void draw(Split& s) {
-    s.woke = now();
-    try { call(s.ctx, kViews, 0x8003F6BCu, s.ctx.r[25] - 22752); uc::gx_stream_publish(); }
-    catch (...) { s.error = std::current_exception(); }
-    s.ended = now(); s.busy.store(false, std::memory_order_release);
+void run(Split& s) {   // the next step
+    const uint32_t index = s.finished.load(std::memory_order_relaxed);
+    Step& step = s.steps[index & 7]; const Time start = now();
+    if (step.entry == kViews) s.woke = now();
+    try {
+        if (s.error) {}
+        else if (step.entry == kCopy) hle_GXCopyDisp(step.ctx);
+        else { ppc::wr32(step.ctx, step.ctx.r[1], 0); call(step.ctx, step.entry, step.ctx.lr, step.ctx.r[3]); uc::gx_stream_publish(); }
+    } catch (...) { s.error = std::current_exception(); }
+    if (step.entry == kViews) s.ended = now(); else s.worked += since(start);
+    s.finished.store(index + 1, std::memory_order_release);
+}
+void finish(Split& s) {   // every step handed over so far
+    if (s.threaded) for (unsigned turns = 0; s.finished.load(std::memory_order_acquire) != s.posted;) model_split::pause(turns);
+    else while (s.finished.load(std::memory_order_relaxed) != s.posted) run(s);
 }
 void* thread(void*) {
     Split& s = state;
@@ -71,13 +93,22 @@ void* thread(void*) {
 #ifdef UC_MODEL_AUDIT
     uc::model_thread = true;
 #endif
-    for (uint64_t seen = 0;;) {
-        { std::unique_lock lock(s.mutex); s.wake.wait(lock, [&] { return s.posted != seen; }); seen = s.posted; }
-        draw(s);
-    }
+    for (;;) { s.bell.wait(); run(s); }
     return nullptr;
 }
-void start(Split& s) {
+Step& prepare(Split& s, const Ctx& c, uint32_t entry) {
+    Step& step = s.steps[s.posted & 7];
+    step.ctx = c; step.ctx.r[1] = uc::kViewsStackTop - 16; step.ctx.gx = &s.out; step.ctx.poll_count = 0; step.entry = entry;
+    return step;
+}
+void open(Split& s, Ctx& c, bool threaded) {   // from here on the command buffer is the worker's
+    finish(s);
+    uc::gx_stream_lend(s.out, s.side, sizeof s.side);
+    s.game = &c; s.views = nullptr; s.copied = s.draw_done = false; s.open = true;
+    s.threaded = threaded;
+}
+void post(Split& s) {
+    if (!s.threaded) { ++s.posted; return; }
     if (!s.started) {
         pthread_attr_t attributes; pthread_attr_init(&attributes); pthread_attr_setstacksize(&attributes, 1 << 20);
 #ifdef __APPLE__
@@ -87,12 +118,11 @@ void start(Split& s) {
         if (pthread_create(&id, &attributes, thread, nullptr)) throw std::runtime_error("cannot start the views thread");
         pthread_attr_destroy(&attributes); pthread_detach(id); s.started = true;
     }
-    { std::lock_guard lock(s.mutex); ++s.posted; }
-    s.wake.notify_one();
+    ++s.posted; s.bell.ring();
 }
 // The camera computes its matrices when somebody asks for them. Afterwards both threads only read them.
 uint32_t prepare_camera(Ctx& c, uint32_t view) {   // returns the camera
-    c.r[1] = uc::kViewsStackTop - 256; ppc::wr32(c, c.r[1], 0);
+    c.r[1] = uc::kViewsStackTop - 0xF000; ppc::wr32(c, c.r[1], 0);   // the far end of the worker's stack: it may be drawing already
     const uint32_t slot = c.r[1] + 16, matrix = slot + 16;
     call(c, 0x80381A54u, 0x8003A4E0u, ppc::rd32(c, view + 4));
     const uint32_t camera = c.r[3]; ppc::wr32(c, slot, camera);
@@ -162,7 +192,7 @@ void lists(Ctx& c) {
 }
 }   // namespace views_split
 
-bool views_thread(const Ctx& c) { return &c == &views_split::state.ctx; }
+bool views_thread(const Ctx& c) { for (const auto& step : views_split::state.steps) if (&c == &step.ctx) return true; return false; }
 // Draw-done and the sound update of the views: the game's thread does them. The time step (801582C8) too: every part of the logic sets it again.
 bool views_draw_done(Ctx& c) { if (!views_thread(c)) return false; views_split::state.draw_done = true; return true; }
 void views_wait(Ctx& c, uint32_t at) {
@@ -171,19 +201,28 @@ void views_wait(Ctx& c, uint32_t at) {
     if (views_thread(c) || !s.open) return;
     if (&c != s.game) throw std::logic_error("another guest thread changes what the views read");
     s.open = false; const Time asked = now();
-    if (s.threaded) for (unsigned turns = 0; s.busy.load(std::memory_order_acquire);) model_split::pause(turns);
-    else draw(s);
-    if (timing()) measure(s, at, asked);
+    finish(s);
+    if (timing() && s.views) measure(s, at, asked);
     if (s.error) std::rethrow_exception(std::exchange(s.error, nullptr));
+    const Time caught_up = now();
+    if (s.copied) gx_stream_wait_present();   // the game waited here for draw-done before it changed anything the picture is made of
+    s.read += since(caught_up); s.copied = false;
+    if (!s.views) {
+        if (timing()) std::fprintf(stderr, "[views] nothing beside the particles: %08X\n", at);
+        const uint8_t* const end = uc::gx_stream_return();
+        for (const uint8_t* p = s.side; p < end; ++p) uc::gx_stream_write(1, *p);
+        return;
+    }
+    Ctx& drawn = s.views->ctx;
     if (!s.draw_done) throw std::logic_error("the views have no draw-done");
     static Ctx kept; kept = c;
     const uint8_t* const logic = uc::gx_stream_return();
-    for (int i = 13; i < 32; ++i) c.r[i] = s.ctx.r[i];
+    for (int i = 13; i < 32; ++i) c.r[i] = drawn.r[i];
     c.r[1] = uc::kViewsStackTop - 16; ppc::wr32(c, c.r[1], 0);
     c.lr = 0x8003A678u; hle_GXSetDrawDone(c);
     lists(c);
     for (const uint8_t* p = s.side; p < logic; ++p) uc::gx_stream_write(1, *p);
-    const auto polls = c.poll_count + (s.ctx.poll_count - s.polls); const auto memory = c.mem; const auto depth = c.native_depth;
+    const auto polls = c.poll_count + drawn.poll_count; const auto memory = c.mem; const auto depth = c.native_depth;
     c = kept; c.poll_count = polls; c.mem = memory; c.native_depth = depth;
     if (s.arcs) {
         const uint32_t step = ppc::rd32(c, kTimeStep);
@@ -211,12 +250,66 @@ void views_read(Ctx& c, uint32_t at) {
         wait = ppc::rd32(c, ppc::rd32(c, ppc::rd32(c, c.r[13] - 27768) + 4) + c.r[4] * 68) & 4;
     if (wait) views_wait(c, at);
 }
+// 801CC230, the particles, is the last thing the effects draw: the worker does it, and the game goes on with the end of the frame and the next one's logic.
+bool views_particles(Ctx& c) {
+    using namespace views_split;
+    Split& s = state;
+    static const bool on = [] { const char* text = std::getenv("UC_PARTICLES_SPLIT"); return !text || std::atoi(text) != 0; }();   // UC_PARTICLES_SPLIT=0: only the views
+    if (!on || !mode() || views_thread(c) || s.open || c.lr != 0x80066B0Cu || uc::gx_stream_out.list || uc::rollback_memory_base) return false;
+    if (ppc::rd32(c, kTimeStep) != ppc::rd32(c, kTimeStep + 4)) return false;   // slow motion, see settled()
+    // A running fade (two at +136 and +1128 of 8044A8E8, running: +32; a third kind if +23 is set) or a timed filter (its length +1496) moves on when it is drawn, and the input and the scripts look at it.
+    constexpr uint32_t kFilters = 0x8044A8E8u;
+    if (ppc::rd8(c, kFilters + 136 + 32) || ppc::rd8(c, kFilters + 1128 + 32) || ppc::rd8(c, kFilters + 23) || ppc::rd32(c, kFilters + 1496)) return false;
+    static Ctx look; look = c; prepare_camera(look, kView);
+    // The particles publish the camera (8013D35C), and the input aims with it at the end of the frame: the same values now.
+    const uint32_t slot = look.r[1] + 16;
+    for (const auto& [get, to] : {std::pair{0x8037D32Cu, 0x8044B4E0u}, {0x8037D38Cu, 0x8044B510u}, {0x8037CE54u, 0x8044B590u}}) { look.r[4] = to; call(look, get, 0x8013D3D8u, slot); }
+    open(s, c, mode() == 2);
+    ++s.particles; s.opened = now(); prepare(s, c, kParticles);
+    post(s);
+    return true;
+}
+bool views_top_layer(Ctx& c) {   // 802160F8, after the particles
+    using namespace views_split;
+    Split& s = state;
+    if (views_thread(c) || !s.open) return false;
+    if (s.views || s.copied || c.lr != 0x8003D348u || c.gx->at != s.side) { views_wait(c, kTopLayer); return false; }
+    prepare(s, c, kTopLayer); post(s);
+    return true;
+}
+// The end of the frame (8003A6AC) copies the picture and waits for draw-done. The copy follows the particles on the worker; the wait is made in views_wait.
+bool views_copy(Ctx& c) {
+    using namespace views_split;
+    Split& s = state;
+    if (views_thread(c) || !s.open) return false;
+    if (c.lr != 0x8003A6ECu || c.gx->at != s.side) { views_wait(c, kCopy); return false; }   // something was drawn after the particles
+    gx_take_aim(); prepare(s, c, kCopy); post(s); s.copied = true;
+    return true;
+}
+bool views_no_draw_done(Ctx& c) {   // GXDrawDone
+    using namespace views_split;
+    if (views_thread(c) || !state.open) return false;
+    if (state.copied && !state.views && c.lr == 0x8003A6F0u) return true;
+    views_wait(c, 0x80284990u); return false;
+}
+// 80158208 sets the time step from the retraces of the last frame (r3, at most 5). The particles read it: when it changes, they come first. One retrace is
+// a measured step (game_pacing.cpp), which always changes.
+void views_new_step(Ctx& c) {
+    if (!views_split::state.open || views_thread(c)) return;
+    if (const uint32_t frames = std::min(c.r[3], 5u); frames == 1 || frames != ppc::rd32(c, views_split::kTimeStep + 32)) views_wait(c, 0x80158208u);
+}
+bool views_timing() { return views_split::timing() && views_split::state.open; }
+void views_fence(double ms) { views_split::state.fence += ms; }
+// The replay compares the memory at some retraces: the worker's steps of this moment belong to it.
+void views_finish() { views_split::finish(views_split::state); }
+void views_stop() { if (views_split::state.threaded) views_finish(); }   // the program ends: the worker may still be drawing
 bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set r13 and r19 to r31
     using namespace views_split;
     if (!mode() || uc::rollback_memory_base || uc::gx_stream_out.list) return false;
     Split& s = state;
-    if (s.open) throw std::logic_error("the frame function was entered twice");
+    if (s.open && s.views) throw std::logic_error("the frame function was entered twice");
     const uint32_t clock = c.r[22] - 22884, pads = c.r[20] - 22504, world = c.r[21] + 4344, view = c.r[25] - 22752;
+    if (view != kView) throw std::logic_error("the views are elsewhere");
     c.r[4] = 4; call(c, 0x80029CF4, 0x8003F67C, clock);
     const uint32_t first = c.r[3];
     call(c, 0x800A8108, 0x8003F688, c.r[23] - 8088);
@@ -228,13 +321,12 @@ bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set 
     call(c, kSoundUpdate, 0x8003A684, 0x8045D4F0u);
 
     call(c, 0x801582C8u, 0x8003A4ACu, 0x804D3318u);   // the time step of the views
-    s.ctx = c; const uint32_t camera = prepare_camera(s.ctx, view);
-    s.ctx.r[1] = uc::kViewsStackTop - 16; ppc::wr32(s.ctx, s.ctx.r[1], 0);
-    uc::gx_stream_lend(s.out, s.side, sizeof s.side); s.ctx.gx = &s.out; s.polls = s.ctx.poll_count;
-    s.game = &c; s.draw_done = false; s.open = true; s.began = now();
+    static Ctx look; look = c; const uint32_t camera = prepare_camera(look, view);
     const bool beside = settled(c, view, camera);
-    s.threaded = beside && mode() == 2; s.drops = arc_drops(c);
-    if (s.threaded) { s.busy.store(true, std::memory_order_relaxed); start(s); }
+    s.drops = arc_drops(c);
+    if (!s.open) open(s, c, beside && mode() == 2); else s.ahead += since(s.opened);
+    s.views = &prepare(s, c, kViews); s.views->ctx.r[3] = view; s.views->ctx.lr = 0x8003F6BCu; s.began = now();
+    post(s);
     if (!beside) views_wait(c, 1);
 
     for (uint32_t i = 0; i < 4; ++i) { c.r[4] = i; c.r[5] = 0; call(c, 0x8003C7AC, 0x8003F7C4, pads); if (i < 3) ppc::poll(c); }
