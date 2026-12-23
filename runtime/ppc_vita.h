@@ -197,7 +197,13 @@ C_ void op_isync(L<S, HW>&) {}
 C_ void op_sync(L<S, HW>&) { _ReadWriteBarrier(); }
 C_ void op_eieio(L<S, HW>&) { _ReadWriteBarrier(); }
 #define NOTHING(nm) C_ void op_##nm(L<S, HW>&, int, int) {}
-NOTHING(dcbf) NOTHING(dcbst) NOTHING(dcbi) NOTHING(dcbt) NOTHING(dcbtst) NOTHING(icbi)
+#ifdef UC_GX_STREAM   // runtime/gx_write_watch.h
+C_ void op_dcbf(L<S, HW>& c, int a, int b) { gx::note_device_write((base(c, a) + c.r[b]) & ~31u, 32); }
+C_ void op_dcbst(L<S, HW>& c, int a, int b) { gx::note_device_write((base(c, a) + c.r[b]) & ~31u, 32); }
+#else
+NOTHING(dcbf) NOTHING(dcbst)
+#endif
+NOTHING(dcbi) NOTHING(dcbt) NOTHING(dcbtst) NOTHING(icbi)
 #undef NOTHING
 C_ void op_tw(L<S, HW>&, int, int, int) {}
 C_ void op_twi(L<S, HW>&, int, int, int32_t) {}
