@@ -3,6 +3,7 @@
 namespace uc {
 constexpr uint64_t kTimebaseHz = 60750000ull;   // bus clock 243 MHz / 4
 uint64_t now_ticks();
+uint64_t guest_now_ticks();   // now_ticks() for a caller that is known to be a guest thread: without the lookup of the thread's own flag
 // Deterministic mode (benchmarks, determinism checks): virtual time stands still except for a small step per read by a guest thread and
 // jumps to the next scheduled event when every guest thread is idle, so a run does not depend on how fast the host executes it.
 void set_deterministic_clock(bool on);

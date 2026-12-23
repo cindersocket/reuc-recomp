@@ -185,7 +185,7 @@ void Sched::restore(const Snapshot& saved) {
     {
         std::lock_guard external(ext_m_);
         ++generation_; async_pending_=0;
-        ext_q_=saved.external;
+        ext_q_=saved.external; ext_posted_.store(true, std::memory_order_release);
     }
     while(threads_.size()>saved.threads.size()) {
         auto t=std::move(threads_.back()); threads_.pop_back();
@@ -431,7 +431,7 @@ void Sched::post_external(Event fn,EventKind kind,std::optional<uint64_t> genera
         if (shutdown_) return;
         if (generation && *generation!=generation_.load()) return;
         if (det_ && !guest && async_pending_ > 0) --async_pending_;   // the announced result of another thread has arrived
-        ext_q_.push_back({std::move(fn),kind});
+        ext_q_.push_back({std::move(fn),kind}); ext_posted_.store(true, std::memory_order_release);
     }
     ext_cv_.notify_all();
 }
@@ -439,9 +439,9 @@ void Sched::post_external(Event fn,EventKind kind,std::optional<uint64_t> genera
 void Sched::deliver_events() {
     if (in_irq_ || !ee_) return;
     std::vector<EventRecord> ext;
-    if (ext_allowed_) { std::lock_guard<std::mutex> lk(ext_m_); ext.swap(ext_q_); }
+    if (ext_allowed_ && ext_posted_.load(std::memory_order_acquire)) { std::lock_guard<std::mutex> lk(ext_m_); ext.swap(ext_q_); ext_posted_.store(false, std::memory_order_relaxed); }
     for (auto& e : ext) timed_.emplace(0, std::move(e));
-    while (!timed_.empty() && timed_.begin()->first <= now_ticks()) {
+    while (!timed_.empty() && timed_.begin()->first <= guest_now_ticks()) {   // only guest threads come here
         if (shutdown_) throw ThreadExit{};
         Event e = std::move(timed_.begin()->second.fn);
         timed_.erase(timed_.begin());

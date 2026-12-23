@@ -121,6 +121,7 @@ private:
     struct EventRecord { Event fn; EventKind kind; };
     std::multimap<uint64_t, EventRecord> timed_;
     std::vector<EventRecord> ext_q_;
+    std::atomic<bool> ext_posted_{false};   // ext_q_ may hold something: a safe point asks without taking ext_m_
     std::mutex baton_m_, ext_m_, done_m_, join_m_;
     std::condition_variable ext_cv_, done_cv_;
     std::condition_variable rewind_cv_;

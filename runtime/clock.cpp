@@ -48,8 +48,13 @@ void det_clock_restore(uint64_t tick) {
 void mark_guest_thread() { guest_thread = true; }
 bool is_guest_thread() { return guest_thread; }
 
+static uint64_t live_ticks();
 uint64_t now_ticks() {
     if (det_mode.load(std::memory_order_relaxed)) return guest_thread ? det_ticks.fetch_add(kDetStep) + kDetStep : det_ticks.load();
+    return live_ticks();
+}
+uint64_t guest_now_ticks() { return det_mode.load(std::memory_order_relaxed) ? det_ticks.fetch_add(kDetStep) + kDetStep : live_ticks(); }
+static uint64_t live_ticks() {
     for (;;) {
         const uint32_t v = version.load(std::memory_order_acquire);
         if (v & 1) continue;
