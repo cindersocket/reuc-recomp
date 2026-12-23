@@ -5,6 +5,7 @@
 #include "fatal.h"
 #include "path_io.h"
 #include "trace.h"
+#include "vita_cores.h"
 #include <atomic>
 #include <cstdarg>
 #include <cstdlib>
@@ -37,11 +38,11 @@ _ssize_t __wrap__write_r(_reent* r, int fd, const void* data, size_t size) {
     return _ssize_t(size);
 }
 int __real_pthread_create(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
-// Core 0 is the game's (runtime/sched.cpp): the port's own threads start on the other two.
+// One core is the game's (runtime/vita_cores.h): the port's own threads start on the other two.
 struct HostThread { void* (*start)(void*); void* argument; };
 static void* host_thread(void* given) {
     const HostThread thread = *static_cast<HostThread*>(given); delete static_cast<HostThread*>(given);
-    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), uc::vita_other_mask());
     return thread.start(thread.argument);
 }
 // std::thread cannot ask for a stack size and VitaSDK's default is a few KB (linked with --wrap=pthread_create).

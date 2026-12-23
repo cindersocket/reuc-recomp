@@ -69,14 +69,25 @@ void map_hardware() {   // the register blocks of game/uc_main.cpp
     uc::mmio_set_gx_fifo(&g_fifo);
 }
 // The whole guest memory (MEM1, MEM2) at one retrace. Equal lines: the two runs are the same game so far, not only the same picture.
-std::string memory_line(uc::GuestBase memory, uint64_t retrace) {
+// "live" is both without the unused part of every stack: a translation that keeps other registers in the frames leaves other leftovers there.
+std::string memory_line(uc::GuestBase memory, uint64_t retrace, const std::vector<std::pair<uint32_t, uint32_t>>& dead) {
     const auto hash = [&](uint32_t at, uint32_t size) {
         uint64_t h = 0xcbf29ce484222325ull;
         for (uint32_t i = 0; i < size; i += 8) { uint64_t v; std::memcpy(&v, memory + (at + i), 8); h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; }
         return h;
     };
-    char text[96];
-    std::snprintf(text, sizeof text, "memory %llu mem1 %016llx mem2 %016llx", (unsigned long long)retrace, (unsigned long long)hash(0, 0x01800000), (unsigned long long)hash(0x10000000, 0x04000000));
+    uint64_t live = 0xcbf29ce484222325ull;
+    auto ranges = dead;
+    std::sort(ranges.begin(), ranges.end());
+    const auto add = [&](uint64_t v) { live = (live ^ v) * 0x9E3779B97F4A7C15ull; live ^= live >> 32; };
+    const auto add_memory = [&](uint32_t from, uint32_t to) { for (uint32_t i = from; i < to; i += 4) { uint32_t v; std::memcpy(&v, memory + (i & 0x3FFFFFFFu), 4); add(v); } };
+    for (const auto& [first, last] : {std::pair{0x80000000u, 0x81800000u}, std::pair{0x90000000u, 0x94000000u}}) {
+        uint32_t at = first;
+        for (const auto& [low, high] : ranges) if (low >= at && high <= last) { add_memory(at, low & ~3u); add(low); add(high); at = high & ~3u; }
+        add_memory(at, last);
+    }
+    char text[128];
+    std::snprintf(text, sizeof text, "memory %llu mem1 %016llx mem2 %016llx live %016llx", (unsigned long long)retrace, (unsigned long long)hash(0, 0x01800000), (unsigned long long)hash(0x10000000, 0x04000000), (unsigned long long)live);
     return text;
 }
 }
@@ -128,6 +139,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
     const auto started = Clock::now();
     auto last = started;
     ReplayMark previous{};
+    uint64_t thread_before[32][2] = {}, switches_before = 0;
     vi_hle_init(sched, kViPeriodNtsc, [&] {   // runs on the guest's core, between two guest instructions
         const uint64_t retraces = vi_stats().retraces;
         if (options.on_retrace) options.on_retrace();
@@ -139,15 +151,35 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
             for (int id = 1; id < 32; ++id) { const double run = double(sched.thread_run_ns(id)) / 1e6; total.guest_ms += run; if (id == 1) total.main_ms = run; }
             const ReplayMark step{retraces, total.frames - previous.frames, total.draws - previous.draws, ms(now - last), total.guest_ms - previous.guest_ms, total.main_ms - previous.main_ms};
             on_mark(step);
+            {   // which guest thread held the turn, and how much of that it computed: the rest is waiting for the disc, the renderer or another host thread
+                std::string line; const double frames = step.frames ? double(step.frames) : 1;
+                for (int id = 1; id < 32; ++id) {
+                    const double run = double(sched.thread_run_ns(id) - thread_before[id][0]) / 1e6 / frames, cpu = double(sched.thread_cycles_of(id) - thread_before[id][1]) / 1e6 / frames;
+                    thread_before[id][0] = sched.thread_run_ns(id); thread_before[id][1] = sched.thread_cycles_of(id);
+                    if (run >= 0.05) { char text[64]; std::snprintf(text, sizeof text, "  %d: %.2f cpu %.2f", id, run, cpu); line += text; }
+                }
+                const uint64_t switches = sched.switch_stats().switches;
+                std::fprintf(stderr, "[threads] retrace %llu ms/frame%s  switches/frame %.0f\n", (unsigned long long)retraces, line.c_str(), double(switches - switches_before) / frames); std::fflush(stderr);
+                switches_before = switches;
+            }
             if (options.digest) {
-                const std::string line = memory_line(guest_mem_base(), retraces);
+                ax_join_mixer(sched.irq_ctx());   // a sound frame that is still being mixed belongs to this moment
+                const std::string line = memory_line(guest_mem_base(), retraces, sched.dead_stacks());
+                if (const char* text = std::getenv("UC_DUMP_MEMORY"); text && std::strtoull(text, nullptr, 10) == retraces) {   // UC_DUMP_MEMORY=<retrace>: both RAM blocks to $UC_DUMP_FILE, to find what two runs differ in
+                    const char* path = std::getenv("UC_DUMP_FILE");
+                    if (std::FILE* f = std::fopen(path ? path : "memory.bin", "wb")) {
+                        const GuestBase memory = guest_mem_base();
+                        std::fwrite(memory + 0x80000000u, 1, 0x01800000, f); std::fwrite(memory + 0x90000000u, 1, 0x04000000, f); std::fclose(f);
+                    }
+                }
                 std::lock_guard lock(digest_mutex); std::fprintf(options.digest, "%s\n", line.c_str());
             }
             previous = total; last = now;
         }
-        if (options.stop_retrace && retraces >= options.stop_retrace) stop = true;
+        if (options.stop_retrace && retraces >= options.stop_retrace && !stop) { if (options.on_stop) options.on_stop(); stop = true; }
     });
-    Thread* main_thread = sched.create(0x805F88D8, 16, [entry = dol.image.entry, &options](ppc::Ctx& c) { if (options.on_main_start) options.on_main_start(); c.r[1] = 0x817D0000; call_indirect(c, entry); }, &boot);
+    if (options.on_thread_start) sched.set_start_hook([&options](Thread* t) { options.on_thread_start(t->id); });
+    Thread* main_thread = sched.create(0x805F88D8, 16, [entry = dol.image.entry](ppc::Ctx& c) { c.r[1] = 0x817D0000; call_indirect(c, entry); }, &boot);
     input.focus(true);
     input_hle_init(&input, nullptr);
     game_input_init(&input, false, nullptr);
@@ -188,9 +220,14 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
             result = 4; break;
         }
     }
-    sched.shutdown(); packets.cancel(); coordinator.join();
-    done = true; sink.join();
-    gx_hle_shutdown(); audio_hle_shutdown(); game_input_shutdown(); input_hle_init(nullptr); save_hle_shutdown();
+    const auto step = [&](const char* name) { if (options.on_end_step) options.on_end_step(name); };
+    step("scheduler"); sched.shutdown(); packets.cancel();
+    step("guest threads"); coordinator.join();
+    step("packet sink"); done = true; sink.join();
+    step("graphics"); gx_hle_shutdown();
+    step("audio"); audio_hle_shutdown();
+    step("input and saves"); game_input_shutdown(); input_hle_init(nullptr); save_hle_shutdown();
+    step("scheduler memory");
     return result;
 }
 }

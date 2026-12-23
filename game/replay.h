@@ -16,7 +16,9 @@ struct ReplayOptions {
     std::FILE* packets = nullptr;              // the full contents of the frames [packets_from, packets_to), for tools/packet_compare
     uint64_t packets_from = 0, packets_to = 0;
     std::function<void()> on_retrace;          // on the guest's thread, for a profiler
-    std::function<void()> on_main_start;       // on the game's main thread, before its first instruction
+    std::function<void(int)> on_thread_start; // on each guest thread, with its number (1: the main thread), before its first instruction
+    std::function<void()> on_stop;             // on a guest thread, when the stop retrace is reached and before the threads end
+    std::function<void(const char*)> on_end_step;   // each step of the way out, before it starts: shows where an end that hangs stands
 };
 struct ReplayMark {   // one game second (60 retraces)
     uint64_t retrace = 0, frames = 0, draws = 0;

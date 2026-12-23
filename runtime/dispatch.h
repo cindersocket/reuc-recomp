@@ -7,11 +7,14 @@
 namespace uc {
 using Fn = void (*)(ppc::Ctx&);
 template<Fn Function> void invoke_hle(ppc::Ctx& c) {
+#ifndef UC_VITA_NO_ROLLBACK
+    // Only the checkpoint code needs to know which native calls are nested.
     struct Scope {
         ppc::Ctx& c;
         explicit Scope(ppc::Ctx& c):c(c) { ++c.native_depth; }
         ~Scope() { --c.native_depth; }
     } scope(c);
+#endif
 #ifdef UC_TRACE_MEM
     ::uc::mem_trace::hle(__PRETTY_FUNCTION__, c);   // "void uc::invoke_hle<&hle_Name>(ppc::Ctx &)": the HLE function's accesses are not traced
 #endif

@@ -30,6 +30,8 @@ constexpr std::array<std::array<Event, 6>, 2> kBanks{{
     {{{0x68, "instr"}, {0x60, "icache_stall"}, {0x61, "dcache_stall"}, {0x82, "itlb_stall"}, {0x83, "dtlb_stall"}, {0x81, "write_stall"}}},
     {{{0x68, "instr"}, {0x66, "no_dispatch"}, {0x67, "issue_empty"}, {0x01, "icache_miss"}, {0x03, "dcache_miss"}, {0x10, "mispredict"}}}}};
 std::atomic<SceUID> g_target{0};
+std::atomic<uint32_t> g_stack_end{0};
+std::atomic<bool> g_taking{false};   // the sampler may hold the target suspended
 std::atomic<bool> g_sampling{false};
 SceUID g_sampler = -1;
 int g_file = -1;
@@ -40,36 +42,57 @@ uint32_t g_interrupts = 0, g_preempted = 0, g_released = 0, g_last_counts[3]{};
 std::array<uint64_t, 6> g_sums{};
 
 constexpr int kIllegalSize = int(0x8002000B);
-constexpr unsigned kRegisterWords = 24, kStackWords = 104, kSampleWords = kRegisterWords + kStackWords, kStackPointer = 15;   // the stack from sp on shows who called a library function; the register structure starts with its size; the reader finds pc and lr by their values
+// A sample: kMagic, the words that follow the header, the retrace, 0, the registers (r0 is word 2 of them, sp 15, lr 16, pc 17), then the whole stack from sp to its end, so that
+// tools/vita_profile/calltree.py can unwind it exactly with the program's exception tables (.ARM.exidx). One frame of a translated function can be 1.7 KB.
+constexpr uint32_t kMagic = 0x53504355;
+constexpr unsigned kHeaderWords = 4, kRegisterWords = 24, kStackPointer = 15, kMostStackWords = 16384, kBufferWords = 2 * (kHeaderWords + kRegisterWords + kMostStackWords);
+std::atomic<uint32_t> g_retrace{0};
 int sampler(SceSize, void*) {
-    static uint32_t cpu[256], vfp[256], out[kSampleWords * 64];
+    static uint32_t cpu[kRegisterWords + 256], vfp[256], out[kBufferWords];
+    const char* const text = std::getenv("UC_PROFILE_FROM");   // the first retrace to sample
+    const uint32_t from = text ? uint32_t(std::strtoul(text, nullptr, 10)) : 0;
+    unsigned cut = 0; uint32_t deepest = 0;
     size_t used = 0; unsigned failures = 0, cpu_size = 0, vfp_size = 0;
     while (g_sampling) {
-        sceKernelDelayThread(4700);   // not a divisor of the retrace
+        sceKernelDelayThread(3100);   // not a divisor of the retrace
+        if (g_retrace < from) continue;
+        if (used + kHeaderWords + kRegisterWords + kMostStackWords > std::size(out)) { sceIoWrite(g_file, out, used * 4); used = 0; }
+        uint32_t stack_words = 0;
+        g_taking = true;
         const SceUID target = g_target;
-        if (!target) continue;
+        if (!target) { g_taking = false; continue; }
         int result = sceKernelSuspendThreadForVM(target);
         if (result >= 0) {
             if (cpu_size) { cpu[0] = cpu_size; vfp[0] = vfp_size; result = sceKernelGetThreadContextForVM(target, cpu, vfp_size ? vfp : nullptr); }
             else {   // the structures' sizes are not documented: the kernel refuses every wrong one
                 result = kIllegalSize;
-                for (unsigned c = 4; c <= sizeof cpu && result == kIllegalSize; c += 4) {
+                for (unsigned c = 4; c <= kRegisterWords * 4 && result == kIllegalSize; c += 4) {
                     cpu[0] = c; result = sceKernelGetThreadContextForVM(target, cpu, nullptr);
                     if (result != kIllegalSize) cpu_size = c;
                 }
             }
-            if (result >= 0 && cpu_size) std::memcpy(cpu + kRegisterWords, reinterpret_cast<const void*>(uintptr_t(cpu[kStackPointer])), kStackWords * 4);   // before it runs on
+            if (result >= 0 && cpu_size) {
+                const uint32_t sp = cpu[kStackPointer], end = g_stack_end, words = sp < end ? (end - sp) / 4 : 0;
+                stack_words = std::min<uint32_t>(words, kMostStackWords);
+                cut += words > kMostStackWords; deepest = std::max(deepest, words);
+                std::memcpy(out + used + kHeaderWords + kRegisterWords, reinterpret_cast<const void*>(uintptr_t(sp)), stack_words * 4);
+            }   // before it runs on
             sceKernelResumeThreadForVM(target);
-            if (failures == 0 && used == 0) { static bool told = false; if (!told) { told = true; std::fprintf(stderr, "[profile] register structure: %u bytes, result %08X\n", cpu_size, unsigned(result)); } }
+            g_taking = false;
+            if (failures == 0) { static bool told = false; if (!told) { told = true; std::fprintf(stderr, "[profile] register structure: %u bytes, result %08X\n", cpu_size, unsigned(result)); } }
         }
+        g_taking = false;
         if (result < 0) {
             if (++failures == 20) { std::fprintf(stderr, "[profile] no samples: %08X\n", unsigned(result)); break; }
             continue;
         }
-        std::memcpy(out + used, cpu, kSampleWords * 4); used += kSampleWords;
-        if (used == std::size(out)) { sceIoWrite(g_file, out, sizeof out); used = 0; }
+        const uint32_t header[kHeaderWords] = {kMagic, kRegisterWords + stack_words, g_retrace, 0};
+        std::memcpy(out + used, header, sizeof header);
+        std::memcpy(out + used + kHeaderWords, cpu, kRegisterWords * 4);
+        used += kHeaderWords + kRegisterWords + stack_words;
     }
     if (used) sceIoWrite(g_file, out, used * 4);
+    std::fprintf(stderr, "[profile] deepest stack %u bytes, %u samples cut\n", unsigned(deepest * 4), cut);
     return 0;
 }
 #ifdef UC_LIBPERF
@@ -130,13 +153,20 @@ void vita_profile_start(const char* samples_path) {
     g_sampler = sceKernelCreateThread("sampler", sampler, 64, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
     if (g_sampler >= 0) sceKernelStartThread(g_sampler, 0, nullptr);
 }
-void vita_profile_main_thread() {
+void vita_profile_this_thread() {
+    SceKernelThreadInfo info{}; info.size = sizeof info;
+    if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) >= 0) g_stack_end = uint32_t(uintptr_t(info.stack)) + uint32_t(info.stackSize);
     g_target = sceKernelGetThreadId();
 #ifdef UC_LIBPERF
     if (g_counters) count_from_zero(0);
 #endif
 }
+void vita_profile_leave() {
+    g_target = 0;
+    while (g_taking) sceKernelDelayThread(100);
+}
 void vita_profile_retrace() {   // the callback runs on whichever guest thread is idle, so everything here names the thread
+    ++g_retrace;
     const SceUID target = g_target;
     if (!target) return;
     SceKernelThreadInfo info{}; info.size = sizeof info;   // the system's own account of the thread, to compare with the counters

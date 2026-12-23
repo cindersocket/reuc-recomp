@@ -6,11 +6,14 @@
 #include "guest_call.h"
 #include "hle/os.h"
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
 namespace {
-constexpr size_t kHalf = 2u << 20, kQuantum = 16u << 10;
+constexpr size_t kHalf = 2u << 20;
+// The reader gets the bytes in pieces of this size (UC_GX_STREAM_CHUNK=<bytes>, for timing). A call of a display list is nine bytes, so a piece can stand for many draws.
+const size_t kQuantum = [] { const char* text = std::getenv("UC_GX_STREAM_CHUNK"); return std::clamp<size_t>(text ? std::strtoul(text, nullptr, 10) : 16u << 10, 256, 64u << 10); }();
 std::vector<uint8_t> g_stream;
 size_t g_half = 0;
 uint8_t* g_taken = nullptr;         // the first byte not taken yet

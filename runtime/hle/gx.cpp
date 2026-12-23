@@ -34,6 +34,7 @@
 #include "gx_stream.h"
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
+#include "vita_cores.h"
 #endif
 #include "gx_command.h"
 
@@ -931,7 +932,7 @@ private:
     }
     void run() {
 #ifdef __vita__
-        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),SCE_KERNEL_CPU_MASK_USER_1);
+        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),uc::vita_reader_mask());
 #endif
         std::unique_lock lock(mutex_);
         for(;;) {

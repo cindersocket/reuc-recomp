@@ -42,6 +42,7 @@ struct Thread {
     } continuation;
     bool entered=false, restart=false;
     bool host_alive=false, rewind_requested=false, rewound=false; // baton_m_
+    int exit_step=0;   // baton_m_. How far this host thread got at the end: 0 not awake yet, 1 awake and leaving, 2 out of the guest code
 };
 
 class Sched {
@@ -88,12 +89,18 @@ public:
     void set_error_handler(std::function<void(const std::string&)> h) { err_ = std::move(h); }
     void set_deadlock_timeout_ms(int ms) { deadlock_ms_ = ms; }
     const Thread* running() const { return running_; }
+    // Per started thread: the end of its stack and its stack pointer. What lies between holds only leftovers of functions that have returned. Baton holder only.
+    std::vector<std::pair<uint32_t, uint32_t>> dead_stacks() const;
     std::string dump_threads() const;           // baton holder or after join_hosts only
     std::string dump_contexts() const;          // crash bundle: every live thread with its registers (threads.txt of the bundle); same restriction
+    void set_start_hook(std::function<void(Thread*)> h) { start_hook_ = std::move(h); }   // on each new guest thread's host thread, before its code; set before the first create()
     void set_switch_hook(std::function<void(Thread*)> h) { switch_hook_ = std::move(h); }
 
     void thread_main(Thread* t);                 // host thread entry (internal)
     struct Snapshot;
+#ifdef UC_VITA_NO_ROLLBACK
+private: // A saved stack is unsafe without the nested native call check.
+#endif
     std::shared_ptr<const Snapshot> checkpoint(); // Main guest baton, deterministic clock, no in-flight I/O.
     static uint64_t checkpoint_hash(const Snapshot& snapshot); // Canonical guest fields; excludes host addresses and callable captures.
     void restore(const Snapshot& snapshot);
@@ -135,7 +142,7 @@ private:
     int next_id_ = 0, deadlock_ms_ = 5000;
     int64_t front_seq_ = 0, back_seq_ = 0;
     std::function<void(const std::string&)> err_;
-    std::function<void(Thread*)> switch_hook_;
+    std::function<void(Thread*)> switch_hook_, start_hook_;
     Event shutdown_hook_;
     // --profile: thread switches, how long the woken thread took to start running, and the time each guest thread held the baton.
     std::atomic<uint64_t> switches_{0}, wake_ns_{0}, notified_ns_{0}, run_started_ns_{0};
@@ -165,7 +172,11 @@ public:
     // and an idle scheduler waits for the announced ones instead of moving virtual time on. async_begin() announces one.
     void set_deterministic(bool on) { det_ = on; ext_allowed_ = !on; }
     bool deterministic() const { return det_; }
+#ifdef UC_VITA_NO_ROLLBACK
+    void set_rollback(bool) = delete;
+#else
     void set_rollback(bool on) { rollback_=on; }
+#endif
     // Deterministic runs only: when idle, wait for every announced result and deliver them by kind, not by arrival. Without it a disc read and a finished frame that are
     // both under way arrive in an order that depends on the host's speed. Off by default: it changes what existing demos replay to.
     void set_ordered_async(bool on) { ordered_async_=on; }
@@ -175,6 +186,7 @@ public:
     void drain_async(); // Wait for announced results; retain their deterministic delivery order.
     uint64_t guest_cycles() const { uint64_t sum = 0; for (const auto& c : run_cycles_) sum += c.load(); return sum; }
     uint64_t idle_ns() const { return idle_ns_.load(); }   // time every guest thread was blocked and the scheduler waited for an event
+    uint64_t thread_cycles_of(int id) const { return id > 0 && id < 32 ? run_cycles_[id].load() : 0; }   // of thread_run_ns, really computing; nanoseconds except on Windows
     uint64_t thread_run_ns(int id) const { return id > 0 && id < 32 ? run_ns_[id].load() : 0; }
     // --profile: the thread switches since the last call by "from->to cause" (cause: the wait key the leaving thread blocks on, or preempted/yield/suspended), most frequent first.
     std::string switch_report(size_t limit = 8);

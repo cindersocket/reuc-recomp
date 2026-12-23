@@ -22,7 +22,7 @@ void gx_stream_careful();
 inline void gx_stream_careful() {}
 #endif
 // The buffer has two halves. Bytes stay where they are written, one after the other, until gx_stream_switch() goes on in the other half.
-void gx_stream_reset(void (*publish)());   // `publish` runs each time another 16 KB are there
+void gx_stream_reset(void (*publish)());   // `publish` runs each time another piece (16 KB) is there
 std::span<const std::byte> gx_stream_take();   // the bytes since the last call; they follow on the ones before and can end inside a command
 bool gx_stream_wants_switch();   // more than half of this half is used
 void gx_stream_switch();         // only between commands, with everything taken and nobody reading the other half any more

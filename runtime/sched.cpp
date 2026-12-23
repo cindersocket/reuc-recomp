@@ -17,6 +17,7 @@
 #include <pthread.h>
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
+#include "vita_cores.h"
 #endif
 #include <time.h>
 #include <cerrno>
@@ -34,8 +35,8 @@ void* tramp(void* p) {
 #endif
     std::unique_ptr<Tramp> tp(static_cast<Tramp*>(p));
     uc::crash_guard_thread();
-#ifdef __vita__   // the guest runs one thread at a time: all of them on core 0, so the other two user cores stay free for the port's own threads
-    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);
+#ifdef __vita__   // the guest runs one thread at a time: all of them on one core, so the other two user cores stay free for the port's own threads
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), uc::vita_game_mask());
 #endif
     uc::mark_guest_thread();
     tp->s->thread_main(tp->t);
@@ -221,15 +222,36 @@ void Sched::join_hosts() {
     std::lock_guard joining(join_m_);
     std::vector<void*> handles;
     { std::lock_guard lock(baton_m_); handles.swap(handles_); }
-#if defined(__APPLE__) || defined(__ANDROID__)
-    {   // no pthread_timedjoin_np on macOS or Android (Bionic): the same 5 s limit on every host leaving thread_main (HostExit), then a plain join below
+#if defined(__APPLE__) || defined(__ANDROID__) || defined(__vita__)
+    {   // no pthread_timedjoin_np on macOS, Android (Bionic) or the Vita: the same 5 s limit on every host leaving thread_main (HostExit), then a plain join below
         std::unique_lock lock(baton_m_);
         const auto stopped = [&] {
             for (const auto* list : {&threads_, &retired_}) for (const auto& t : *list) if (t->host_alive) return false;
             return true;
         };
-        if (!rewind_cv_.wait_for(lock, std::chrono::seconds(5), stopped)) fatal("guest host thread failed to stop: timed out");
+        if (!rewind_cv_.wait_for(lock, std::chrono::seconds(5), stopped)) {
+            std::string left;
+            bool asleep = false;
+            for (const auto* list : {&threads_, &retired_}) for (const auto& t : *list) if (t->host_alive) {
+                char text[112]; std::snprintf(text, sizeof text, " %d%s (state %d, key %08X, lr %08X, exit step %d)", t->id, t.get() == running_ ? " running" : "", int(t->state), t->wait_key, t->ctx.lr, t->exit_step); left += text;
+                asleep |= t->exit_step == 0;
+            }
+#ifdef __vita__   // seen on the console: threads that wait here although shutdown() has woken all of them. A second call tells a lost wake-up from a thread that is stuck.
+            if (asleep) {
+                std::fprintf(stderr, "[end] still there after 5 s, waking again:%s\n", left.c_str()); std::fflush(stderr);
+                for (const auto* list : {&threads_, &retired_}) for (const auto& t : *list) if (t->host_alive) t->cv.notify_all();
+                if (rewind_cv_.wait_for(lock, std::chrono::seconds(5), stopped)) { std::fprintf(stderr, "[end] LOST WAKE-UP: the second call ended them\n"); std::fflush(stderr); }
+            }
+            if (!stopped())
+#else
+            (void)asleep;
+#endif
+            fatal("guest host thread failed to stop: timed out; still there:%s", left.c_str());
+        }
     }
+#endif
+#ifdef __vita__   // an end that hangs after this line hangs in pthread_join: the threads have left their code
+    std::fprintf(stderr, "[end] %u guest threads have ended, joining\n", unsigned(handles.size())); std::fflush(stderr);
 #endif
     for (void* handle : handles) {
 #ifdef _WIN32
@@ -468,6 +490,17 @@ bool Sched::set_interrupts(bool enabled) {
     return prev;
 }
 
+std::vector<std::pair<uint32_t, uint32_t>> Sched::dead_stacks() const {
+    std::vector<std::pair<uint32_t, uint32_t>> dead;
+    const auto ram = [](uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u); };
+    for (const auto& t : threads_) {
+        if (t->state == Thread::State::Dead || !t->entered || !ram(t->guest_addr) || !ram(t->guest_addr + 0x30B)) continue;
+        const uint32_t base = ppc::rd32(t->ctx, t->guest_addr + 0x304), end = ppc::rd32(t->ctx, t->guest_addr + 0x308), sp = t->ctx.r[1];   // OSThread stackBase (top) and stackEnd
+        if (ram(end) && ram(sp) && end < sp && sp <= base) dead.push_back({end, sp});
+    }
+    return dead;
+}
+
 std::string Sched::dump_threads() const {
     std::string s;
     static const char* names[] = {"suspended", "ready", "running", "waiting", "dead"};
@@ -595,8 +628,11 @@ void Sched::reschedule(Thread* self) {
 
 #ifdef _WIN32
 uint64_t Sched::thread_cycles() { ULONG64 cycles = 0; QueryThreadCycleTime(GetCurrentThread(), &cycles); return cycles; }
-#elif defined(__vita__)   // no per-thread CPU clock
-uint64_t Sched::thread_cycles() { return steady_ns(); }
+#elif defined(__vita__)   // the kernel counts microseconds a thread ran; in nanoseconds here, like below
+uint64_t Sched::thread_cycles() {
+    SceKernelThreadInfo info{}; info.size = sizeof info;
+    return sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) < 0 ? steady_ns() : uint64_t(info.runClocks) * 1000u;
+}
 #else
 // shortcut: thread CPU time in nanoseconds stands in for cycles (the only consumers are the frame log's per-thread shares); use the perf counter if cycles are ever needed
 uint64_t Sched::thread_cycles() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec); }
@@ -628,7 +664,7 @@ void Sched::handoff(Thread* self, Thread* next) {
     std::unique_lock<std::mutex> lk(baton_m_);
     self->cv.wait(lk, [&] { return running_ == self || shutdown_ || self->cancelled || self->rewind_requested; });
     if(self->rewind_requested && !shutdown_) throw ThreadRewind{};
-    if (shutdown_ || self->cancelled || running_ != self) throw ThreadExit{};
+    if (shutdown_ || self->cancelled || running_ != self) { self->exit_step = 1; throw ThreadExit{}; }
     run_started_ns_ = steady_ns(); cycle_started_ = thread_cycles(); wake_ns_ += run_started_ns_ - notified_ns_;
 }
 
@@ -671,6 +707,7 @@ void Sched::thread_main(Thread* t) {
         Sched& s; Thread& t;
         ~HostExit() { std::lock_guard lock(s.baton_m_); t.host_alive=false; s.rewind_cv_.notify_all(); }
     } host_exit{*this,*t};
+    if (start_hook_) start_hook_(t);
     perf_register_thread();   // UC_PERF_COUNTERS: hardware counters of this guest thread (runtime/perf_counters.h)
     for(;;) {
         {
@@ -701,7 +738,7 @@ void Sched::thread_main(Thread* t) {
         } catch(const ThreadRewind&) {
             std::lock_guard lock(baton_m_);
             t->rewound=true; rewind_cv_.notify_all();
-        } catch(const ThreadExit&) { return; }
+        } catch(const ThreadExit&) { std::lock_guard lock(baton_m_); t->exit_step=2; return; }
         catch(const std::exception& e) { fatal("uncaught C++ exception in guest thread %d: %s",t->id,e.what()); }
         catch(...) { fatal("uncaught non-standard exception in guest thread %d",t->id); }
     }

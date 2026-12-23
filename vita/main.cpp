@@ -71,6 +71,34 @@ void show_error(const std::string& message) {
     print_at(26, "details: ux0:data/umbrella/bench.log   start: exit");
     wait_for_exit();
 }
+// `cores` in bench.txt: the same work on each core, before the replay starts. A core that needs longer runs something else as well; "ran" is the kernel's own count.
+struct CoreTest { int core; double wall_ms = 0, ran_ms = 0; };
+int core_test(SceSize, void* argument) {
+    auto& test = **static_cast<CoreTest**>(argument);
+    const auto ran = [] { SceKernelThreadInfo info{}; info.size = sizeof info; sceKernelGetThreadInfo(sceKernelGetThreadId(), &info); return uint64_t(info.runClocks); };
+    const uint64_t wall = sceKernelGetProcessTimeWide(), before = ran();
+    uint32_t left = 40000000;
+    asm volatile("1: subs %0, %0, #1\n bne 1b" : "+r"(left) : : "cc");
+    test.ran_ms = double(ran() - before) / 1000; test.wall_ms = double(sceKernelGetProcessTimeWide() - wall) / 1000;
+    return 0;
+}
+void test_cores() {
+    SceKernelThreadInfo self{}; self.size = sizeof self; sceKernelGetThreadInfo(sceKernelGetThreadId(), &self);
+    for (int round = 0; round < 6; ++round) {
+        const bool together = round >= 3;
+        CoreTest tests[3] = {{0}, {1}, {2}}; SceUID ids[3];
+        for (int i = 0; i < 3; ++i) {
+            CoreTest* argument = &tests[i];
+            ids[i] = sceKernelCreateThread("core test", core_test, self.currentPriority, 0x2000, 0, SCE_KERNEL_CPU_MASK_USER_0 << i, nullptr);
+            sceKernelStartThread(ids[i], sizeof argument, &argument);
+            if (!together) sceKernelWaitThreadEnd(ids[i], nullptr, nullptr);
+        }
+        for (const SceUID id : ids) { if (together) sceKernelWaitThreadEnd(id, nullptr, nullptr); sceKernelDeleteThread(id); }
+        std::fprintf(stderr, "[cores] %s:", together ? "together" : "one by one");
+        for (const auto& t : tests) std::fprintf(stderr, "  core %d wall %.1f ran %.1f ms", t.core, t.wall_ms, t.ran_ms);
+        std::fprintf(stderr, "  priority %d\n", self.currentPriority); std::fflush(stderr);
+    }
+}
 double median(std::vector<double> values) {
     if (values.empty()) return 0;
     std::nth_element(values.begin(), values.begin() + values.size() / 2, values.end());
@@ -89,24 +117,28 @@ int main() {
 
     uc::ReplayOptions options;
     options.data = root / "DATA"; options.demo = root / "bench.demo"; options.saves = root / "saves";
-    bool profile = false;
+    bool profile = false, cores = false; int profiled = 1;
     uint64_t expect_retrace = 0; double expect_draws = 0;
     setenv("UC_SAVE_TRACE", "1", 1);   // the reason behind every save error goes to the log
+    setenv("UC_AX_DEFER", "1", 1);   // sound is mixed on another core, as in a live game (runtime/ax_audio.cpp); `env UC_AX_DEFER 0` mixes it inline
     std::ifstream config(root / "bench.txt");
     for (std::string line; std::getline(config, line);) {
         std::istringstream words(line); std::string name; words >> name;
         if (name == "stop") words >> options.stop_retrace;
         if (name == "env") { std::string key, value; words >> key >> value; setenv(key.c_str(), value.c_str(), 1); }   // env <NAME> <value>: the switches the other ports take from the environment
-        else if (name == "profile") profile = true;
+        else if (name == "profile") { profile = true; if (int id; words >> id) profiled = id; }   // profile [guest thread]: 1 is the main thread, 4 the sound's
+        else if (name == "cores") cores = true;
         else if (name == "expect") words >> expect_retrace >> expect_draws;
     }
     char text[160];
-    if (profile) { uc::vita_profile_start((root / "samples.bin").c_str()); options.on_retrace = uc::vita_profile_retrace; options.on_main_start = uc::vita_profile_main_thread; }
+    if (profile) { uc::vita_profile_start((root / "samples.bin").c_str()); options.on_retrace = uc::vita_profile_retrace; options.on_thread_start = [profiled](int id) { if (id == profiled) uc::vita_profile_this_thread(); }; options.on_stop = uc::vita_profile_leave; }
+    options.on_end_step = [](const char* name) { std::fprintf(stderr, "[end] %s\n", name); std::fflush(stderr); print_at(11, (std::string("ending: ") + name + "                    ").c_str()); };
     const char* model = sceKernelGetModel() == SCE_KERNEL_MODEL_VITATV ? "Vita TV" : "Vita";
     std::snprintf(text, sizeof text, "Umbrella Chronicles speed test   %s   CPU %d MHz", model, scePowerGetArmClockFrequency());
     print_at(0, text); std::fprintf(stderr, "%s\n", text);
     print_at(1, "No picture or sound: it replays a recorded game and times it.");
     print_at(3, "starting...");
+    if (cores) test_cores();
     for (const char* file : {"DATA/sys/main.dol", "DATA/sys/boot.bin", "DATA/files/opening.bnr", "bench.demo"}) {
         SceIoStat stat;
         if (sceIoGetstat((root / file).c_str(), &stat) < 0) uc::fatal("missing file: ux0:data/umbrella/%s", file);
