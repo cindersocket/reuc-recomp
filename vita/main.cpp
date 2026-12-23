@@ -96,6 +96,7 @@ int main() {
     for (std::string line; std::getline(config, line);) {
         std::istringstream words(line); std::string name; words >> name;
         if (name == "stop") words >> options.stop_retrace;
+        if (name == "env") { std::string key, value; words >> key >> value; setenv(key.c_str(), value.c_str(), 1); }   // env <NAME> <value>: the switches the other ports take from the environment
         else if (name == "profile") profile = true;
         else if (name == "expect") words >> expect_retrace >> expect_draws;
     }
@@ -133,6 +134,7 @@ int main() {
         print_at(6, text);
     });
     uc::vita_profile_stop();
+    uc::vita_pgo_write("ux0:data/umbrella/pgo.stream");
     const size_t last = std::min<size_t>(wall.size(), 30);
     std::snprintf(text, sizeof text, "RESULT %d: median of the last %u game seconds: wall %.2f ms a frame, all guest threads %.2f, main thread %.2f", result, unsigned(last),
                   median({wall.end() - last, wall.end()}), median({guest.end() - last, guest.end()}), median({game.end() - last, game.end()}));

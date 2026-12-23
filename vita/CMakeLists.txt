@@ -6,6 +6,14 @@ if(UC_VITA_CODE)
   add_compile_definitions(UC_VITA_MEMORY=1)
 endif()
 add_compile_options(-mthumb -ffp-contract=off -ffunction-sections -fdata-sections)
+set(UC_VITA_PGO "" CACHE STRING "profile-guided build (scripts/vita/pgo.sh): generate = count branches and write them to the console's memory card, use = build with the .gcda files next to the objects")
+if(UC_VITA_PGO STREQUAL "generate")
+  add_compile_options(-fprofile-arcs -fprofile-info-section=gcov_info -fprofile-update=single)
+elseif(UC_VITA_PGO STREQUAL "use")   # partial training: what the profiled run never reached is compiled as usual, not for size
+  add_compile_options(-fbranch-probabilities -fprofile-partial-training -Wno-coverage-mismatch -Wno-missing-profile)
+elseif(UC_VITA_PGO)
+  message(FATAL_ERROR "UC_VITA_PGO is generate, use or empty, not ${UC_VITA_PGO}")
+endif()
 include(${UC}/cmake/nlohmann_json.cmake)
 
 if(NOT UC_GENERATED_DIR)
@@ -27,7 +35,7 @@ target_link_libraries(uc_vita_common INTERFACE nlohmann_json::nlohmann_json)
 
 file(GLOB uc_runtime_sources CONFIGURE_DEPENDS ${UC}/runtime/*.cpp ${UC}/runtime/hle/*.cpp)
 list(FILTER uc_runtime_sources EXCLUDE REGEX "(_win|guest_mem_posix|fatal_posix|crash_report_posix)\\.cpp$")
-set(uc_sources main.cpp platform_vita.cpp profile.cpp ${uc_runtime_sources})
+set(uc_sources main.cpp platform_vita.cpp profile.cpp pgo.cpp ${uc_runtime_sources})
 foreach(name replay_main cpu_sampler game_pacing game_loop pacing_fixes counter_probe write_trap state_dump intro input_probe entry_probe audio_startup game_input test_state prompt_bridge prompt_hooks)
   list(APPEND uc_sources ${UC}/game/${name}.cpp)
 endforeach()
@@ -52,6 +60,11 @@ target_link_libraries(uc_vita PRIVATE uc_vita_game uc_vita_common
   -Wl,--whole-archive pthread -Wl,--no-whole-archive m   # whole: libstdc++ refers to it weakly, and std::thread throws when a piece is missing
   SceDisplay_stub SceCtrl_stub ScePower_stub SceProcessmgr_stub SceIofilemgr_stub SceLibKernel_stub)
 target_link_options(uc_vita PRIVATE -Wl,-q -Wl,--gc-sections -Wl,--defsym=__sce_headroom=0x4000 -Wl,--wrap=_write_r -Wl,--wrap=pthread_create)
+
+if(UC_VITA_PGO STREQUAL "generate")
+  target_compile_definitions(uc_vita PRIVATE UC_PGO_GENERATE=1)
+  target_link_libraries(uc_vita PRIVATE gcov)
+endif()
 
 set(UC_LIBPERF_DIR "" CACHE PATH "a built checkout of github.com/shoui520/libperf: CPU counters for the speed test's profile mode")
 if(UC_LIBPERF_DIR)
