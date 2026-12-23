@@ -149,3 +149,13 @@ if(APPLE AND TARGET translator)   # the platform that has the translator; ctest 
   target_include_directories(test_ppc_vita PRIVATE ${CMAKE_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}/..)
   add_test(NAME test_ppc_vita COMMAND test_ppc_vita)
 endif()
+
+# The Vita's generated fragment programs against GX's rules. The programs are Cg; clang's vector types have the same lanes, so it can run them here.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_executable(tev_cg_programs ${CMAKE_SOURCE_DIR}/tests/tev_cg_programs.cpp ${CMAKE_SOURCE_DIR}/renderer/tev_cg.cpp)
+    target_include_directories(tev_cg_programs PRIVATE ${CMAKE_SOURCE_DIR}/renderer)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tev_cg_programs.inc COMMAND $<TARGET_FILE:tev_cg_programs> ${CMAKE_CURRENT_BINARY_DIR}/tev_cg_programs.inc DEPENDS tev_cg_programs)
+    add_executable(test_tev_cg ${CMAKE_SOURCE_DIR}/tests/test_tev_cg.cpp ${CMAKE_SOURCE_DIR}/renderer/tev_cg.cpp ${CMAKE_CURRENT_BINARY_DIR}/tev_cg_programs.inc)
+    target_include_directories(test_tev_cg PRIVATE ${CMAKE_SOURCE_DIR}/renderer ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME test_tev_cg COMMAND test_tev_cg)
+endif()

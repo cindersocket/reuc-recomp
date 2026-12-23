@@ -953,6 +953,17 @@ private:
         }
     }
     void process(Job& job) {
+        // UC_GX_READER_TIME=1: the mean time a frame that the reader works, every 60 frames
+        struct Timer {
+            bool on; bool present; std::chrono::steady_clock::time_point start;
+            ~Timer() {
+                if(!on) return;
+                static double sum=0; static int frames=0; sum+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                if(present && ++frames==60) { std::fprintf(stderr,"[reader] %.2f ms a frame\n",sum/60); sum=0; frames=0; }
+            }
+        };
+        static const bool timed=std::getenv("UC_GX_READER_TIME")!=nullptr;
+        const Timer timer{timed,timed && job.end && job.end->seal.present,timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
         const Bytes commands=join(rest_,job.commands);
         rest_=discard_ ? Bytes{} : commands.subspan(processor_->run(commands));
         if(!job.end) return;

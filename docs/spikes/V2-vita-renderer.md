@@ -1,0 +1,84 @@
+# V2: what the Vita renderer has to draw
+
+Status 2026-12-23: measured on the Mac from the recorded fight; a benchmark is ready, the first part of the renderer is written (fragment programs), and nothing here was timed on the console. Goal: 30 frames a second with the original look, on the console's own GPU.
+
+## A frame of the fight
+
+120 frames each at two places of the recording, mean (largest):
+
+| | from frame 1500 | from frame 2400 |
+|---|---|---|
+| Draws | 854 (1060) | 972 (1024) |
+| Triangles | 79,000 (99,000) | 89,000 (94,000) |
+| Vertices, as decoded | 133,000 (162,000) | 144,000 (152,000) |
+| Changes of program or blending | 198 | 189 |
+| Programs in use / in the whole stretch | about 74 / 195 | about 73 / 129 |
+| of those, different fragment parts | 52 | 53 |
+| Draws with blending / alpha test / lighting / fog | 254 / 325 / 611 / 669 | 276 / 421 / 696 / 755 |
+| Draws with more than one texture stage (at most 5) | 498 | 618 |
+| Draws with indirect texturing (other places of the recording have some) | 0 | 0 |
+| Textures, texels in them | 193, 6.0 million | 175, 6.0 million |
+| Filled area in pictures, opaque / blended | 4.6 / 2.3 | 3.6 / 2.5 |
+| Copies of the picture | 16 | 16 |
+
+- Up to 10 position matrices a draw: 35 and 47% of the draws use more than one, chosen by an index in each vertex.
+- The filled area is an estimate: triangles that cross the eye are left out, others are clamped to the picture, and half of the culled ones are counted.
+- The copies are 5 of 640x360, 4 of about 320x180 and 7 of 160x90 in every frame. Each ends a scene on a tile-based GPU. They are 1.5 million pixels together, 1.6 pictures of 1280x720.
+- 1.6 to 1.7 vertices a triangle after decoding. How many are duplicates that an index buffer could share was not counted.
+
+## The core that feeds it
+
+The reader (`StreamReader`, core 1) turned out to matter as much as the GPU. When it left the game's thread it cost about 46 ms a frame (V1 document, 2026-12-22). In samples of the whole recording on the Mac it now works half as long as the game's thread. If that also holds on the console, it is very roughly 28 ms; `UC_GX_READER_TIME=1` prints the real number. At 30 frames a second it has 33 ms, and drawing comes on top.
+
+Where its time goes (Mac, inclusive, share of its working time): state and packets for the desktop renderers about half (`run` 48, with `refresh` 18, `bind_textures` 8, `decode_run` 11), matrix commands 18 (half of it copying the matrix block for the next packet), register commands 12, reading the commands themselves 14.
+
+## Design that follows
+
+1. No packets on the console. The reader's state goes straight to the GPU's commands, on the reader's thread. The packets stay the reference: the same recording drawn on the desktop.
+2. Meshes from display lists stay in GPU memory in the GPU's own vertex format, made once. Matrices go into a ring buffer; a draw points to them instead of copying them.
+3. One program for each combination of texture stages, coordinates and lights, made from source on the console with the user's own compiler module and kept there. About 75 a frame and 130 to 200 for a stretch of the fight is a number to compile ahead, not in play.
+4. Compressed game textures stay compressed. 6 million texels are 24 MB as RGBA and 3 MB at 4 bits.
+5. The 16 copies become passes into targets of our own (next section).
+
+## The 16 copies
+
+Draws between the copies of one frame (presented frame 1600). The number of copies and of draws that read one is 16 in each of the 240 frames surveyed; the order was looked at in this one only.
+
+| Copy | Drawn before it | Read by |
+|---|---|---|
+| 1, 2 (640x360) | the scene, 581 and 86 draws | nothing in this frame |
+| 3 (320x180) | 128 draws | the picture put together for copy 15 |
+| 4 (640x360) | nothing | the glow |
+| 5 to 14 (320x180 and 160x90) | 16 full-screen quads in all | each other: reduce, blur by adding, blend with the glow of the frame before, enlarge |
+| 15 (640x360) | copy 3, then the glow added | the colour correction |
+| 16 (640x360) | colour correction, one quad with 4 stages | nothing in this frame |
+
+43 more draws follow and are shown. So one scene pass, a short chain at a quarter and a sixteenth of the size, and one final pass could replace 16 breaks of the scene. Copies 1, 2 and 16 can only be left out if a draw that reads them is recognised in time: other scenes may use them. The glow of the frame before has to be kept.
+
+## Fragment programs
+
+`renderer/tev_cg.cpp` writes the fragment program of a material as Cg source: straight code for its texture stages, alpha test and fog, folded for the material. The whole recording has 89 different materials. Nothing uses it yet.
+
+The hardware rounds after every stage; the programs calculate in floats and only round where a rounded value decides. Three choices keep them short: the start values of the registers come a second time already cut to 8 bits, so most programs need no wrapping; a value that cannot leave 0 to 1 gets no clamp; and fog needs one division a pixel, because both sides of it are linear and can come from the vertex program.
+
+| Check | Result |
+|---|---|
+| `test_tev_cg`, part of the build with clang: 1,500 random materials, 200 random inputs each, against the hardware's rules in whole numbers | 298,608 pixels judged, 10 off by more than 4 of 255 |
+| The 89 recorded materials, 20,000 random inputs each (run by hand) | 1,747,503 judged, 2 off by more than 1 |
+| Six errors put into the generator on purpose | all found, at least 1,100 pixels each |
+| Compiled by the user's own compiler module in an emulator (`tools/tev_check`): 89 recorded, 300 random | all compile |
+
+The pixels that are off have a value exactly on the edge of a compare. About 0.5% of the random pixels and 2% of the recorded ones are not judged, because the exact result itself jumps when a stage is one step off.
+
+Not covered: indirect texturing (the generator returns nothing; the recording has it in some places outside the two that were counted), writing a fixed destination alpha, and the vertex programs. `tools/tev_check` also draws the programs and compares pixels, but the emulator does not give drawn pixels back, so that part has never run.
+
+## Benchmark, ready for the console
+
+A small program outside this repository draws frames of the size above with vitaGL: 900 draws of 90 triangles (270 blended), 74 programs with about 190 changes, up to ten matrices a draw, 192 compressed textures with 6 million texels, at 640x368 and 960x544, with and without a glow chain. It prints the time to give the commands and the time until the GPU is done. Seven cases, so that draw calls, matrices, filled area and glow can be told apart.
+
+It ran to the end in an emulator without a graphics error, with the user's own compiler module. That shows only that it works. Differences to the game: shared state is set for every draw, indices are 16 bits, and the shaders are made up after the survey and are not the game's materials.
+
+## Open
+- The library: vitaGL or vkvita, as decided. The cost of a draw call on the console decides, at about 900 a frame. The benchmark above answers it for vitaGL; vkvita has none yet.
+- Whether skinned draws can all use one matrix per vertex in the vertex program at this triangle count.
+- Every time in this document that is not marked as measured on the console.
