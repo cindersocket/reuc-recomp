@@ -866,15 +866,16 @@ void emit_draw(gx::DrawPacket&& draw) {
 #ifdef UC_GX_STREAM
 void post_finish(uc::Sched* sched, uint64_t serial,uint64_t generation);
 // Reads the command stream on a thread of its own, as the graphics chip does: draws, copies and the end of each batch. The guest's thread only hands over bytes. A batch that
-// asks for a draw-done signal gets it as soon as the batch of the request before has been read: the game keeps its display lists, matrices and vertices twice and changes a set only
-// a frame later, so the reader works beside the next frame's game code. UC_GX_STREAM_STRICT=1 signals when the renderer has finished everything before the request.
+// asks for a draw-done signal gets it when the renderer has finished everything before the request, so no input waits longer for its picture than on the console.
+// UC_GX_STREAM_AHEAD=1 signals as soon as the batch of the request before has been read: the game keeps its display lists, matrices and vertices twice and changes a set only a
+// frame later, so the reader then works beside the next frame's game code, at the price of up to a batch of delay.
 // UC_GX_STREAM_INLINE=1 reads on the guest's thread instead, at the last moment the
 // console allows; equal frames in both show that the game changes nothing the chip still has to read.
 class StreamReader final : public gx::CommandSink {
 public:
     struct End { SealParams seal; uint64_t finish=0,generation=0; };   // finish: the draw-done request, 0 for none
     ~StreamReader() { stop(); }
-    void start() { stop(); if(const char* late=std::getenv("UC_GX_STREAM_LATE")) late_=std::chrono::microseconds(std::atoi(late)); inline_=std::getenv("UC_GX_STREAM_INLINE")!=nullptr; discard_=std::getenv("UC_GX_STREAM_DISCARD")!=nullptr; processor_=std::make_unique<gx::CommandProcessor>(memory,*this); early_=std::getenv("UC_GX_STREAM_STRICT")==nullptr; if(early_ && !inline_) signaller_=std::thread([this] { signal(); }); }
+    void start() { stop(); if(const char* late=std::getenv("UC_GX_STREAM_LATE")) late_=std::chrono::microseconds(std::atoi(late)); inline_=std::getenv("UC_GX_STREAM_INLINE")!=nullptr; discard_=std::getenv("UC_GX_STREAM_DISCARD")!=nullptr; processor_=std::make_unique<gx::CommandProcessor>(memory,*this); early_=std::getenv("UC_GX_STREAM_AHEAD")!=nullptr; if(early_ && !inline_) signaller_=std::thread([this] { signal(); }); }
     void bytes(std::span<const std::byte> commands) { if(!inline_ && !commands.empty()) post({commands,{}}); else if(inline_) held_=join(held_,commands); }
     void careful() { careful_=2; }
     void end(std::span<const std::byte> commands,End&& end) {
@@ -964,7 +965,7 @@ private:
         seal_with(std::move(queue_),std::move(p)); queue_=gx::DrawQueue{}; ++copies;
     }
     bool inline_=false,discard_=false;
-    bool early_=true;
+    bool early_=false;
     std::deque<std::pair<uint64_t,uint64_t>> signals_; std::condition_variable signal_cv_; std::thread signaller_; uint64_t last_finish_=0;
     int careful_=0;   // frames whose batches the guest waits for
     std::chrono::microseconds late_{};   // UC_GX_STREAM_LATE=<microseconds>: a slow chip, to find memory the game changes before the reader has seen it

@@ -223,7 +223,7 @@ Until here the natives of the graphics library built the draws on the game's thr
 
 **Who owns what.** The guest's thread writes bytes and never reads the processor's state. The reader owns all registers and kept meshes, and only reads guest memory. Packets are published in order through the queue the renderer had before.
 
-**When the game may go on.** It waits for draw-done before it reuses memory. The signal comes when the batch of the request *before* has been read: the game keeps two sets of lists, matrices and vertices and changes a set only a frame later. `UC_GX_STREAM_STRICT=1` signals only when the renderer is done with everything before the request. The film player is the exception, it reuses a picture without waiting: while its decoder is alive (state other than 99 at 801426D4), the guest waits for the reader.
+**When the game may go on.** It waits for draw-done before it reuses memory. The signal comes when the renderer is done with everything before the request. `UC_GX_STREAM_AHEAD=1` signals already when the batch of the request *before* has been read: the game keeps two sets of lists, matrices and vertices and changes a set only a frame later. That was the default for a day; on the console it gains nothing (116.3 and 117.0 ms against 116.1) and could delay the picture, so it is off. The film player is the exception, it reuses a picture without waiting: while its decoder is alive (state other than 99 at 801426D4), the guest waits for the reader.
 
 **What marks a change.** Stores mark no pages in this mode. The real chip does not see a store either until the game flushes the range from the cache (DCFlushRange, DCStoreRange, `dcbf`, `dcbst`), so the flush marks it; disc reads, locked-cache transfers and recorded lists mark their own range. A stamp is taken before the bytes are read, because the guest runs meanwhile.
 
@@ -243,6 +243,18 @@ Until here the natives of the graphics library built the draws on the game's thr
 | Film rule only while a decoder is alive, stores mark no pages | **116.9** | **102.8** | second run 117.2 / 103.1 |
 | The same as a profile-guided build | **110.4** | **97.7** | one run |
 
+**Tried afterwards, without a gain on the console** (one run each, the blend two; runs of the same program differ by about 1 ms):
+
+| Change | Frame | Main thread | Kept |
+|---|---|---|---|
+| Starting point (reader ahead) | 116.3 ms | 102.4 ms | |
+| Cheaper safe points in the scheduler | 117.0 | 102.9 | yes, it is exact and simpler for the CPU, but shows no gain |
+| Signal only when the renderer is done | 116.1 | 102.1 | yes, now the default |
+| Skinning blend 8037AB90 as a native function, equal in all frames and memory marks | 116.7 / 115.9 | 103.0 / 102.2 | no |
+| The same with multiply-add in 32 bits (`UC_VITA_F32_FMA`) | 116.1 | 102.3 | no, and it rounds differently |
+
+The native blend took 3.7 ms in the profile with its matrix products. Replacing one flat function after the other does not reach the goal: work has to be left out or moved to another core in large pieces.
+
 **The three kinds of graphics work.** Removed: the page marks of all stores and the shadow bookkeeping. Moved to another core: decoding, state, textures, packets, about 46 ms. Left on the game's thread: the library writing its bytes and waiting for the signal. The library's functions are translated code and part of the 56 ms below.
 
 **The game's thread now (about 101 ms):** translated code 56 ms in 421 functions (the ten largest 11 ms), native replacements of game functions about 33 ms, waiting for other guest threads 12 ms. By call tree (Mac, share of the work without waiting): actors and logic 8003D1AC 27%, effects and draw calls 8003D2F4 22%, model animation with its hit tests 8003A864 21%, views and draw lists 8003A46C 15%, the rest 15%.
@@ -254,6 +266,7 @@ Until here the natives of the graphics library built the draws on the game's thr
 **Other guest threads (12.7 ms a frame).** Mostly the decoder of the streamed music (802FCE2C and below) and the sound thread (800F72BC). They take turns with the game thread.
 
 **Open**
-- The input of a frame can be a batch older when the game runs ahead of the reader. Measure trigger to picture with a live renderer before choosing between this and `UC_GX_STREAM_STRICT`.
-- Two of the first four full runs on the console did not end by themselves after the last checkpoint. Not reproduced on the Mac.
+- The strict order was timed with a stand-in renderer that finishes at once. With a real one the wait for the graphics chip comes on top.
+- The unit tests that look at the page marks of stores, and those that need the replaced graphics functions, fail in a `UC_GX_STREAM` build, which has neither. They pass in the normal build. They should be left out of the stream build by CMake.
+- Some full runs on the console (three so far) did not end by themselves after the last checkpoint. Not reproduced on the Mac.
 - Never measured: 444 MHz, a real renderer on core 2.
