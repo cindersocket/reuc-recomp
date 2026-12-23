@@ -505,3 +505,28 @@ A faster lookup for the private copy brought the second models from 19.6 to 14.9
 - The unit tests that look at the page marks of stores, and those that need the replaced graphics functions, fail in a `UC_GX_STREAM` build, which has neither. They pass in the normal build. They should be left out of the stream build by CMake.
 - Some full runs on the console (three so far) did not end by themselves after the last checkpoint. Not reproduced on the Mac.
 - Never measured: 444 MHz, a real renderer on core 2.
+
+## Threads on the console, and what the reader costs (Vita TV, 500 MHz, 2026-12-23)
+
+Recorded fight, retraces 1200 to 1440, headless, three alternating rounds in one program. Mean of the rounds in ms a frame; "main" is the game's own thread.
+
+| Setup | Wall | Main |
+|---|---|---|
+| default (`UC_EFFECTS_FROM=4`) | 63.1 | 54.0 |
+| effects from 0 | 63.6 | 47.5 |
+| effects and skinning (`-1`) | 63.4 | 47.4 |
+| default, two model workers | 68.7 | 50.4 |
+| effects from 0, two model workers | 71.6 | 42.6 |
+| effects and skinning, two model workers | 71.6 | 42.7 |
+
+The game's thread gets up to 11 ms shorter and the frame does not. The graphics reader (core 1) works 44 to 47 ms a frame, and 50 to 58 beside a second model worker, which runs on the same core. The game waits for it at the end of a frame. **Defaults stay as they are.**
+
+The same with `UC_GX_STREAM_DISCARD=1`, where the reader throws the commands away and nothing could be drawn:
+
+| Setup | Reader works | Reader discards |
+|---|---|---|
+| default | 63.1 | 59.0 |
+| effects and skinning, two model workers | 71.6 | 49.9 |
+
+- With the reader's core free, the threads are worth 9 ms. A cheaper reader and the threads belong together.
+- **50 ms remain without any graphics work at all.** A renderer alone cannot reach 33.3 ms: the game's own thread (42 ms with everything moved away) has to lose at least 10 ms more, and drawing has to fit beside it.

@@ -246,11 +246,11 @@ VertexCg vertex_cg(const VertexCgKey& key) {
     head+="void main("+in+"uniform float4 projection[4], uniform float4 position_rows["+(key.indexed ? "64" : "3")+"], uniform float4 normal_rows["+(key.indexed ? "32" : "3")+"], uniform float4 material[2], uniform float4 ambient[2], "
         "uniform float4 light_color[8], uniform float4 light_cosine[8], uniform float4 light_distance[8], uniform float4 light_position[8], uniform float4 light_direction[8], uniform float4 texture_rows[24], uniform float4 post_rows[24], uniform float2 fog_rows[2], "
         +out+"float4 out v_position : POSITION) {\n    float4 a=float4(a_position,1.0);\n";
-    const auto rows=[&](const char* name,const char* first,const char* v,const char* lanes) { std::string s; for(int i=0;i<3;++i) s+=std::string(i ? ",dot(" : "dot(")+name+"["+(key.indexed ? std::string(first)+"+"+number(uint32_t(i)) : number(uint32_t(i)))+"]"+lanes+","+v+")"; return s; };
-    if(key.indexed) head+="    int r=int(a_row+0.5);\n";
+    const auto rows=[&](const char* name,const char* first,const char* v,const char* lanes) { std::string s; for(int i=0;i<3;++i) s+=std::string(i ? ",dot(" : "dot(")+name+"["+(key.indexed ? std::string(first)+(i ? "_"+number(uint32_t(i)) : "") : number(uint32_t(i)))+"]"+lanes+","+v+")"; return s; };
+    if(key.indexed) head+="    int r=int(floor(a_row+0.5)), r_1=int(floor(a_row+1.5)), r_2=int(floor(a_row+2.5));\n";   // the console's chip reads a wrong row for r+1 and r+2, an emulator does not
     head+="    float4 e=float4("+rows("position_rows","r","a","")+",1.0);\n    v_position=float4(dot(projection[0],e),dot(projection[1],e),dot(projection[2],e),dot(projection[3],e));\n";
     if(normal) {   // the normal matrices have 32 rows
-        if(key.normals) { if(key.indexed) head+="    int m=r>=32 ? r-32 : r;\n"; head+="    float3 n=float3("+rows("normal_rows","m","a_normal",".xyz")+");\n"; } else head+="    float3 n=a_normal;\n";
+        if(key.normals) { if(key.indexed) head+="    int m=r>=32 ? r-32 : r, m_1=r_1>=32 ? r_1-32 : r_1, m_2=r_2>=32 ? r_2-32 : r_2;\n"; head+="    float3 n=float3("+rows("normal_rows","m","a_normal",".xyz")+");\n"; } else head+="    float3 n=a_normal;\n";
         head+="    if(dot(n,n)>0.0) n=normalize(n);\n";
     }
     result.source=head+body+"}\n"; return result;

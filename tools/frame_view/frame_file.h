@@ -9,7 +9,7 @@
 #include <unordered_map>
 
 namespace frame_file {
-constexpr char kHead[8]={'U','C','F','R','A','M','E','1'};
+constexpr char kHead[8]={'U','C','F','R','A','M','E','2'};
 class Writer {
 public:
     void open(std::FILE* file) { file_=file; raw(kHead); }
@@ -20,7 +20,7 @@ public:
         for(const auto& d:p.draws) {
             value(d.callsite); value(d.primitive); value(d.state->cull); value(d.state->descriptors); optional(d.state->viewport); optional(d.state->scissor);
             const auto& t=*d.transforms; value(t.projection); value(t.position_rows); value(uint64_t(t.loaded_rows.to_ullong())); value(t.current); value(t.normal_rows); value(uint64_t(t.loaded_normal_rows.to_ullong()));
-            value(d.material); value(*d.uniforms); value(d.blend); value(d.texture_wrap); many(d.vertex_view()); many(d.index_view());
+            value(d.material); value(*d.uniforms); value(d.blend); value(d.texture_wrap); mesh(d);
             texture(d.texture); for(const auto& m:d.texture_maps) texture(m);
         }
         if(p.texture_copy) { value(p.texture_copy->source); texture(p.texture_copy->target); }
@@ -31,6 +31,10 @@ private:
     template<class T> void value(const T& v) { static_assert(std::is_trivially_copyable_v<T>); bytes(&v,sizeof v); }
     template<class T> void optional(const std::optional<T>& v) { value(uint8_t(v.has_value())); if(v) value(*v); }
     template<class T> void many(std::span<const T> v) { value(uint32_t(v.size())); bytes(v.data(),v.size_bytes()); }
+    void mesh(const gx::DrawPacket& d) {   // 0: the draw's own
+        uint32_t id=0; bool fresh=true; if(d.mesh) { const auto [at,added]=meshes_.try_emplace(d.mesh.get(),uint32_t(meshes_.size()+1)); id=at->second; fresh=added; if(added) kept_meshes_.push_back(d.mesh); }
+        value(id); if(fresh) { many(d.vertex_view()); many(d.index_view()); }
+    }
     void texture(const std::shared_ptr<const gx::TexturePixels>& t) {
         if(!t) { value(uint32_t(0)); return; }
         const auto [at,fresh]=names_.try_emplace(t.get(),uint32_t(names_.size()+1)); value(at->second); if(!fresh) return;
@@ -38,6 +42,7 @@ private:
         value(t->gpu_only); value(t->channels); value(uint32_t(t->levels.size())); for(const auto& l:t->levels) { value(l.width); value(l.height); if(!t->gpu_only) many(std::span<const uint8_t>(l.rgba)); }
     }
     std::FILE* file_=nullptr; std::unordered_map<const gx::TexturePixels*,uint32_t> names_; std::vector<std::shared_ptr<const gx::TexturePixels>> kept_;   // kept: a name is an address
+    std::unordered_map<const gx::MeshBuffers*,uint32_t> meshes_; std::vector<std::shared_ptr<const gx::MeshBuffers>> kept_meshes_;
 };
 class Reader {
 public:
@@ -48,7 +53,7 @@ public:
         for(;draws;--draws) {
             auto& d=p.draws.emplace_back(); auto& s=d.state.edit(); value(d.callsite); value(d.primitive); value(s.cull); value(s.descriptors); optional(s.viewport); optional(s.scissor);
             auto& t=d.transforms.edit(); uint64_t mask; value(t.projection); value(t.position_rows); value(mask); t.loaded_rows=mask; value(t.current); value(t.normal_rows); value(mask); t.loaded_normal_rows=mask;
-            value(d.material); value(d.uniforms.edit()); value(d.blend); value(d.texture_wrap); many(d.vertices); many(d.indices); d.texture=texture(); for(auto& m:d.texture_maps) m=texture();
+            value(d.material); value(d.uniforms.edit()); value(d.blend); value(d.texture_wrap); mesh(d); d.texture=texture(); for(auto& m:d.texture_maps) m=texture();
         }
         if(flags&16) { p.texture_copy.emplace(); value(p.texture_copy->source); p.texture_copy->target=texture(); }
         return true;
@@ -59,11 +64,16 @@ private:
     template<class T> void value(T& v) { static_assert(std::is_trivially_copyable_v<T>); bytes(&v,sizeof v); }
     template<class T> void optional(std::optional<T>& v) { uint8_t has; value(has); if(has) value(v.emplace()); }
     template<class T> void many(std::vector<T>& v) { uint32_t n; value(n); if(n>(64u<<20)/sizeof(T)) throw std::runtime_error("damaged frame file"); v.resize(n); bytes(v.data(),n*sizeof(T)); }
+    void mesh(gx::DrawPacket& d) {
+        uint32_t id; const long at=std::ftell(file_); value(id); if(!id) { many(d.vertices); many(d.indices); return; }
+        if(id<=meshes_.size()) { if(const auto e=data_.find(at); e!=data_.end()) std::fseek(file_,e->second,SEEK_SET); d.mesh=meshes_[id-1]; return; } if(id!=meshes_.size()+1) throw std::runtime_error("damaged frame file");
+        auto m=std::make_shared<gx::MeshBuffers>(); many(m->vertices); many(m->indices); data_[at]=std::ftell(file_); d.mesh=meshes_.emplace_back(std::move(m));
+    }
     std::shared_ptr<const gx::TexturePixels> texture() {
         uint32_t id; const long at=std::ftell(file_); value(id); if(!id) return {}; if(id<=textures_.size()) { if(const auto d=data_.find(at); d!=data_.end()) std::fseek(file_,d->second,SEEK_SET); return textures_[id-1]; } if(id!=textures_.size()+1) throw std::runtime_error("damaged frame file");
         auto t=std::make_shared<gx::TexturePixels>(); uint32_t n; value(t->gpu_only); value(t->channels); value(n); if(n>15) throw std::runtime_error("damaged frame file"); t->levels.resize(n); for(auto& l:t->levels) { value(l.width); value(l.height); if(!t->gpu_only) many(l.rgba); }
         data_[at]=std::ftell(file_); return textures_.emplace_back(std::move(t));
     }
-    std::FILE* file_; std::vector<std::shared_ptr<const gx::TexturePixels>> textures_; std::unordered_map<long,long> data_;   // where a texture's pixels are in the file: their end
+    std::FILE* file_; std::vector<std::shared_ptr<const gx::TexturePixels>> textures_; std::vector<std::shared_ptr<const gx::MeshBuffers>> meshes_; std::unordered_map<long,long> data_;   // where the data of a texture or mesh ends in the file
 };
 }

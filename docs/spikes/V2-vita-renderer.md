@@ -106,7 +106,29 @@ Rules found on the way:
 
 **The running game.** With `-DUC_VITA_DRAW=ON` the speed test hands each frame to this renderer instead of dropping it. In the emulator the recorded game went from the start through the menus into the train fight: 1,020 frames, 115,659 draws, 131 not drawn (the background of the title screen, one draw a frame, which needs indirect texturing), 70 programs, no graphics error. With that added, a title frame differs from the desktop by 0.26 of 255 on average, and no draw of it is left out. The water has not been drawn yet: the recording does not go there. Seven pictures were looked at, none compared with the desktop's. The run was cut off after 7 minutes, early in the fight. Drawing with a scene for every draw took about 0.7 s a frame there, which says nothing about a console. Textures and copies the game has dropped are freed once a frame.
 
-Not drawn: texture matrices by vertex, prompts. Slow on purpose: a new vertex buffer for every draw, uncompressed textures, programs found by their source.
+Not drawn: texture matrices by vertex, prompts. Textures are uncompressed.
+
+## On the console (Vita TV, 444 MHz, 2026-12-23)
+
+`tools/frame_view` with the two pairs of frames above, second frame, against the desktop's picture. Read back from the console's memory (`shot.rgba`).
+
+| | Quiet frame | Busiest frame |
+|---|---|---|
+| Draws a frame | 734 | 1,096 |
+| Mean difference of 255 | 2.21 | 2.71 |
+| Pixels off by more than 16 / 48 | 0.71% / 0.05% | 0.67% / 0.02% |
+| Commands, first version | 586 ms | not measured |
+| Commands, now | 46 ms | 67 to 71 ms |
+| Then until the GPU is done | 5 ms | 5 ms |
+
+- **All draws of a scene arrive.** The lost draws are Vita3K's (or how vitaGL and it work together). A scene for every draw gives the same picture and costs 360 ms more: `separate_draws` is for the emulator only.
+- The GPU works while the commands are given, so its own time a frame is not known yet, only that it is not behind at the end.
+- **A bug that the emulator does not show:** with `int r=int(a_row+0.5)`, `position_rows[r+1]` and `[r+2]` read wrong rows on the console, and the characters were stretched. Three indices, each made from the float, are right. The cause (compiler or chip) was not looked into. Vertex programs have to be looked at on the console, not only in the emulator.
+- What made the first version slow: both programs' source was made and compared for every draw. Now a key of up to 108 words finds them. Meshes that the packets share stay in GPU memory: of 102,000 and 164,000 vertices a frame, 2,364 and 3,618 are in meshes that the frame before did not have.
+- Where the time goes now, quiet frame, with timers that cost about 4 ms themselves: vitaGL's draw call 15 ms, uniforms 12.5, finding the program 7, attributes 3.6, checks 2.6, fixed state 2.5, textures 1.8, vertices 1.
+- vitaGL built with `HAVE_VERTEX_LAYOUT_CACHE=1 NO_DEBUG=1` was not faster (51.7 against 49.7 ms with timers, one run each).
+
+About 63 microseconds a draw is far too much beside the reader's own work. vitaGL copies the whole uniform block of a program, about 3 KB, for every draw that changes one value. Next: GXM's own calls for the draws, uniforms in several buffers that change on their own (matrices, lights, constants), and no packets in between.
 
 ## Benchmark, ready for the console
 
