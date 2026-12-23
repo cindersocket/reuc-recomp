@@ -127,7 +127,7 @@ void vita_profile_start(const char* samples_path) {
     calibrate_all();
     g_file = sceIoOpen(samples_path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     g_sampling = g_file >= 0;
-    g_sampler = sceKernelCreateThread("sampler", sampler, 64, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_1, nullptr);
+    g_sampler = sceKernelCreateThread("sampler", sampler, 64, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr);
     if (g_sampler >= 0) sceKernelStartThread(g_sampler, 0, nullptr);
 }
 void vita_profile_main_thread() {

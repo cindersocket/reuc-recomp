@@ -37,11 +37,20 @@ _ssize_t __wrap__write_r(_reent* r, int fd, const void* data, size_t size) {
     return _ssize_t(size);
 }
 int __real_pthread_create(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*);
+// Core 0 is the game's (runtime/sched.cpp): the port's own threads start on the other two.
+struct HostThread { void* (*start)(void*); void* argument; };
+static void* host_thread(void* given) {
+    const HostThread thread = *static_cast<HostThread*>(given); delete static_cast<HostThread*>(given);
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
+    return thread.start(thread.argument);
+}
 // std::thread cannot ask for a stack size and VitaSDK's default is a few KB (linked with --wrap=pthread_create).
 int __wrap_pthread_create(pthread_t* thread, const pthread_attr_t* attributes, void* (*start)(void*), void* argument) {
     if (attributes) return __real_pthread_create(thread, attributes, start, argument);
     pthread_attr_t own; pthread_attr_init(&own); pthread_attr_setstacksize(&own, 256 << 10);
-    const int result = __real_pthread_create(thread, &own, start, argument);
+    auto* host = new HostThread{start, argument};
+    const int result = __real_pthread_create(thread, &own, host_thread, host);
+    if (result) delete host;
     pthread_attr_destroy(&own);
     return result;
 }
