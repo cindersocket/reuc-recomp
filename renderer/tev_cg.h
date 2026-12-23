@@ -49,6 +49,12 @@ struct VertexCgKey {
 struct VertexCg { std::string source; uint32_t projected=0,uv=0; bool normal=false,color0=false,color1=false; };   // the rest: the attributes it reads
 VertexCgKey vertex_cg_key(const gx::DrawUniform& uniforms,const TevCg& fragment,bool indexed,bool normals);
 VertexCg vertex_cg(const VertexCgKey& key);
+// The same program with its uniforms in GXM uniform buffers, by what changes them, so that a renderer sends only what is new. A buffer is one array of float4:
+//   vertex program:   0 own: projection 0..3, fog_rows 4..5 (xy); 1 position_rows; 2 normal_rows; 3 colors: material 0..1, ambient 2..3, light_color 4.., light_cosine 12..,
+//                     light_distance 20.., light_position 28.., light_direction 36..43; 4 coords: texture_rows 0..23, post_rows 24..47
+//   fragment program: 0 registers: reg 0..3, reg_low 4..7, konst 8..11; 1 few: 0 alpha_reference (xy), fog_offset (z), fixed_alpha (w), 1 fog_color, 2..9 map_size (xy), 10..15 ind_matrix, 16..19 ind_scale
+struct BufferedCg { std::string source; uint32_t used=0; };   // used: a bit for each buffer that the program reads
+BufferedCg buffered_cg(const std::string& source,bool vertex);
 // v_fog from the depth in eye space: v_fog[i] = rows[i][0]*z + rows[i][1]. In doubles once a draw: GX's own way subtracts two large numbers.
 std::array<std::array<float,2>,2> fog_rows(const gx::DrawUniform& uniforms,const gx::Projection& projection);
 }

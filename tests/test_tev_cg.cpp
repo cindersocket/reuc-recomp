@@ -7,14 +7,14 @@ typedef float float4 __attribute__((ext_vector_type(4)));
 typedef int int3 __attribute__((ext_vector_type(3)));
 namespace {
 struct sampler2D { const tev_check::Inputs* in; uint32_t map; };
-float2 v_fog,alpha_reference;
-float4 v_color0,v_color1,reg[4],reg_low[4],konst[4]; float3 fog_color; float fog_offset,fixed_alpha; bool dropped;
+struct Block { float4 v[64]; } b_own,b_rows,b_normals,b_colors,b_coords,b_registers,b_few;   // the uniform buffers, laid out as tev_cg.h says
+float2 v_fog; float4 v_color0,v_color1,*reg=b_registers.v,*reg_low=reg+4,*konst=reg+8; bool dropped;
 sampler2D map0,map1,map2,map3,map4,map5,map6,map7;
 float4 make4(float v) { return {v,v,v,v}; } float4 make4(float3 v,float a) { return {v.x,v.y,v.z,a}; }
 float4 pixel(const tev_check::Pixel& p) { return {p[0],p[1],p[2],p[3]}; }
 float3 make3(float v) { return {v,v,v}; } float3 make3(float a,float b,float c) { return {a,b,c}; } float3 make3(int3 v) { return {v.x ? 1.f : 0.f,v.y ? 1.f : 0.f,v.z ? 1.f : 0.f}; }
 float4 tex2D(sampler2D s,float2 uv) { return pixel(s.in->moving ? tev_check::wave(s.map,uv.x,uv.y,s.in->size[s.map]) : s.in->texel[s.map][size_t(uv.x)]); }
-float2 abs(float2 v) { return {std::abs(v.x),std::abs(v.y)}; } float2 map_size[8]; float4 ind_matrix[6],ind_scale[4];
+float2 abs(float2 v) { return {std::abs(v.x),std::abs(v.y)}; } float4 *map_size=b_few.v+2,*ind_matrix=b_few.v+10,*ind_scale=b_few.v+16;
 float saturate(float v) { return std::clamp(v,0.f,1.f); } float clamp(float v,float a,float b) { return std::clamp(v,a,b); }
 template<class F> float3 each(float3 v,F f) { return {f(v.x),f(v.y),f(v.z)}; }
 float3 saturate(float3 v) { return each(v,[](float x) { return saturate(x); }); } float3 clamp(float3 v,float a,float b) { return each(v,[=](float x) { return std::clamp(x,a,b); }); }
@@ -26,19 +26,19 @@ float2 make2(float a,float b) { return {a,b}; } float4 make4(float a,float b,flo
 float dot(float2 a,float2 b) { return a.x*b.x+a.y*b.y; } float dot(float4 a,float4 b) { return a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w; } float sqrt(float v) { return std::sqrt(v); } float3 normalize(float3 v) { return v/std::sqrt(dot(v,v)); }
 float max(float a,float b) { return std::max(a,b); } float4 saturate(float4 v) { return {saturate(v.x),saturate(v.y),saturate(v.z),saturate(v.w)}; }
 float3 a_position,a_normal; float2 a_uv0,a_uv1,a_uv2,a_uv3,a_uv4,a_uv5,a_uv6,a_uv7; float4 a_color0,a_color1; float a_row;
-float4 projection[4],position_rows[64],normal_rows[32],material[2],ambient[2],light_color[8],light_cosine[8],light_distance[8],light_position[8],light_direction[8],texture_rows[24],post_rows[24],v_position; float2 fog_rows[2];
+float4 v_position,*projection=b_own.v,*position_rows=b_rows.v,*normal_rows=b_normals.v,*material=b_colors.v,*ambient=material+2,*light_color=material+4,*light_cosine=material+12,*light_distance=material+20,*light_position=material+28,*light_direction=material+36,*texture_rows=b_coords.v,*post_rows=texture_rows+24;
 struct Coordinate { float3 v; bool three; Coordinate& operator=(float3 a) { v=a; three=true; return *this; } Coordinate& operator=(float2 a) { v={a.x,a.y,1}; three=false; return *this; } };   // the vertex program writes two or three lanes
 namespace pixels { float2 v_uv0,v_uv1,v_uv2,v_uv3,v_uv4,v_uv5,v_uv6,v_uv7; }
 namespace vertex { Coordinate v_uv0,v_uv1,v_uv2,v_uv3,v_uv4,v_uv5,v_uv6,v_uv7; }
 #define discard return (dropped=true,float4{})
 using Program=float4(*)();
 #include "tev_cg_programs.inc"
-template<size_t N,class A> void rows(float4 (&to)[N],const A& from,float scale=1) { for(size_t i=0;i<N;++i) to[i]=float4{from[i][0],from[i][1],from[i][2],from[i][3]}*scale; }
+template<class A> void rows(float4* to,const A& from,float scale=1) { for(size_t i=0;i<std::size(from);++i) to[i]=float4{from[i][0],from[i][1],from[i][2],from[i][3]}*scale; }
 int vertices() {
     std::mt19937 shape(5),values(6),inputs(8); const auto real=[&](float a,float b) { return a+(b-a)*float(inputs()%100001)/100000.f; }; long wrong=0,all=0; double worst[4]{};   // position, color, coordinate, fog
     for(size_t i=0;i<std::size(vertex_programs);++i) {
         const auto s=tev_check::random_setup(shape,values); uc::TevCg f; f.coords=shape()&255; f.color0=shape()%8; f.color1=shape()%2; f.fog=shape()%2; const auto key=uc::vertex_cg_key(s.uniforms,f,i%2,true); const auto cg=uc::vertex_cg(key); const auto& u=s.uniforms;
-        rows(projection,s.projection); rows(material,u.materials); rows(ambient,u.ambient); rows(texture_rows,u.tex_rows); rows(post_rows,u.post_rows); const auto fr=uc::fog_rows(u,s.projection); for(int k=0;k<2;++k) ::fog_rows[k]=float2{fr[k][0],fr[k][1]};
+        rows(projection,s.projection); rows(material,u.materials); rows(ambient,u.ambient); rows(texture_rows,u.tex_rows); rows(post_rows,u.post_rows); const auto fr=uc::fog_rows(u,s.projection); for(int k=0;k<2;++k) b_own.v[4+k].xy=float2{fr[k][0],fr[k][1]};
         for(int l=0;l<8;++l) { const auto& g=u.lights[l]; const auto v=[](const std::array<float,4>& a) { return float4{a[0],a[1],a[2],a[3]}; }; light_color[l]=v(g.color)/255.f; light_cosine[l]=v(g.cosine); light_distance[l]=v(g.distance); light_position[l]=v(g.position); light_direction[l]=v(g.direction); }
         const uint32_t current=inputs()%10*3;
         for(int n=0;n<200;++n) {
@@ -64,15 +64,15 @@ int main() {
     const auto report=[&](const char* what,size_t n) { std::printf("%zu %s, %ld pixels judged (%ld not): off by 0-1 step %ld, 2 %ld, 3-4 %ld, 5-8 %ld, more %ld\n",n,what,judged,open,steps[0],steps[1],steps[2],steps[3],steps[4]); };
     for(size_t i=0;i<std::size(programs);++i) {
         if(i==kMoving) { report("materials",i); failed|=wrong*10000L>judged || judged<open*20; wrong=0; judged=open=0; steps={}; }
-        const auto key=i<kMoving ? tev_check::random_material(rng) : tev_check::random_moving(rng); alpha_reference=float2{float(key.alpha&255),float(key.alpha>>8&255)};
+        const auto key=i<kMoving ? tev_check::random_material(rng) : tev_check::random_moving(rng); b_few.v[0].xy=float2{float(key.alpha&255),float(key.alpha>>8&255)};
         for(int n=0;n<200;++n) {
             tev_check::Inputs in; for(auto& m:in.texel) for(auto& t:m) for(auto& v:t) v=unit(); for(auto& c:in.color) for(auto& v:c) v=unit(); for(auto& k:in.konst) for(auto& v:k) v=unit();
             for(auto& r:in.registers) for(auto& v:r) v=n%2 ? (int(pick(2048))-1024)/255.f : unit();   // the registers are 11 bits wide
-            in.fog_depth=unit()*1.5f; in.fog_offset=pick(2)*.1f; fixed_alpha=in.fixed_alpha=unit(); for(auto& v:in.fog_color) v=unit();
+            in.fog_depth=unit()*1.5f; in.fog_offset=pick(2)*.1f; b_few.v[0].w=in.fixed_alpha=unit(); for(auto& v:in.fog_color) v=unit();
             sampler2D* maps[]={&map0,&map1,&map2,&map3,&map4,&map5,&map6,&map7}; for(int m=0;m<8;++m) *maps[m]={&in,uint32_t(m)};
-            if(i>=kMoving) { tev_check::random_movement(values,in); gx::DrawUniform u; u.indirect=in.indirect; const auto r=uc::indirect_rows(u); rows(ind_matrix,r.matrix); rows(ind_scale,r.scale); for(int k=0;k<8;++k) { *uvs[k]=float2{in.uv[k][0],in.uv[k][1]}; map_size[k]=float2{in.size[k][0],in.size[k][1]}; } }
+            if(i>=kMoving) { tev_check::random_movement(values,in); gx::DrawUniform u; u.indirect=in.indirect; const auto r=uc::indirect_rows(u); rows(ind_matrix,r.matrix); rows(ind_scale,r.scale); for(int k=0;k<8;++k) { *uvs[k]=float2{in.uv[k][0],in.uv[k][1]}; map_size[k].xy=float2{in.size[k][0],in.size[k][1]}; } }
             v_color0=pixel(in.color[0]); v_color1=pixel(in.color[1]); for(int r=0;r<4;++r) { auto low=in.registers[r]; for(auto& v:low) v=tev_check::byte(v)/255.f; reg[r]=pixel(in.registers[r]); reg_low[r]=pixel(low); konst[r]=pixel(in.konst[r]); }
-            v_fog=float2{in.fog_depth*3,3}; fog_offset=in.fog_offset; fog_color=float3{in.fog_color[0],in.fog_color[1],in.fog_color[2]}; dropped=false;
+            v_fog=float2{in.fog_depth*3,3}; b_few.v[0].z=in.fog_offset; b_few.v[1].xyz=float3{in.fog_color[0],in.fog_color[1],in.fog_color[2]}; dropped=false;
             const float4 p=programs[i](); const auto got=dropped ? std::nullopt : std::optional(tev_check::Pixel{p.x,p.y,p.z,p.w}); const auto j=tev_check::judge(key,in,got);
             if(!j.judged) { ++open; continue; } ++judged; ++steps[j.difference<=1 ? 0 : j.difference<=2 ? 1 : j.difference<=4 ? 2 : j.difference<=8 ? 3 : 4];
             if(j.difference>4 && ++wrong<=5) std::fprintf(stderr,"material %zu, inputs %d: off by %d\n%s\n",i,n,j.difference,uc::tev_cg(key).source.c_str());

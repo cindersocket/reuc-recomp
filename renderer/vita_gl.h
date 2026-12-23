@@ -1,8 +1,10 @@
 #pragma once
-// PS Vita: draws frame packets with vitaGL, with the programs of tev_cg.h. Compiled programs are found by the state that they are
+// PS Vita: draws frame packets with the programs of tev_cg.h. vitaGL sets the console up and does textures, picture copies and clears; the draws go to its GXM context directly,
+// because vitaGL sends every uniform of a program again for each draw. Compiled programs are found by the state that they are
 // made from, meshes that the packets share stay in GPU memory, everything else is streamed. Textures are RGBA. Not drawn: texture matrix indices by vertex, prompts. The game's glow is left out as in the desktop renderer.
 #include "gx_packets.h"
 #include "tev_cg.h"
+#include <psp2/gxm.h>
 #include <vitaGL.h>
 #include <bit>
 #include <map>
@@ -23,23 +25,37 @@ public:
     const Stats& stats() const { return stats_; }
 private:
     struct Target { GLuint texture=0,frame=0; int width=0,height=0; };
-    enum Uniform { projection,position_rows,normal_rows,material,ambient,light_color,light_cosine,light_distance,light_position,light_direction,texture_rows,post_rows,fog_rows,
-        reg,reg_low,konst,alpha_reference,fog_offset,fog_color,fixed_alpha,map_size,ind_matrix,ind_scale,map0,part=map0+8,flip,kUniforms };
-    struct Program { GLuint id=0; std::array<GLint,kUniforms> at{}; };
+    struct Copier { GLuint id=0; GLint part=-1,flip=-1; };   // a program for a whole picture
+    struct Shader { SceGxmShaderPatcherId id=nullptr; const SceGxmProgram* code=nullptr; };
+    struct Program {
+        Shader vertex,fragment; SceGxmVertexProgram* attributes=nullptr; std::vector<std::pair<uint32_t,SceGxmFragmentProgram*>> blended;   // by SceGxmBlendInfo
+        std::array<uint8_t,8> unit{}; uint32_t vertex_buffers=0,fragment_buffers=0;   // bits: BufferedCg::used
+    };
     // What the choice of programs depends on, as whole words, and the programs made for it
     using Key=std::array<uint32_t,108>; struct KeyHash { size_t operator()(const Key& k) const { uint32_t h=0; for(size_t i=0;i<28+(k[0]&15)*5+5;++i) h=(std::rotl(h,5)^k[i])*0x9E3779B1u; return h^h>>15; } };
     struct Pair { Program* program=nullptr; uint32_t maps=0,uv=0; bool indirect=false,normal=false,color0=false,color1=false; };   // no program: the draw is left out
-    struct Mesh { std::shared_ptr<const gx::MeshBuffers> mesh; uint64_t rows=0; struct Form { uint32_t uses=0; GLuint vertices=0,indices=0; }; std::vector<Form> forms; };   // rows: the matrices that its vertices choose; a form: the attributes that one kind of program reads
+    struct Mesh { std::shared_ptr<const gx::MeshBuffers> mesh; uint64_t rows=0; struct Form { uint32_t uses=0; std::byte* data=nullptr;  }; std::vector<Form> forms; uint32_t born=0; };   // rows: the matrices that its vertices choose; a form: the attributes that one kind of program reads, the indices after them; born: a mesh gets its memory in the second frame that draws it
     Target target(int width,int height,bool depth);
-    Program* program(const std::string& vertex,const std::string& fragment);
-    GLuint texture(const std::shared_ptr<const gx::TexturePixels>& pixels);
+    Copier copier(const char* fragment);
+    Shader shader(const std::string& source,bool vertex);
+    Program* program(const std::string& vertex,const std::string& fragment,const Pair& reads,bool indexed);
+    SceGxmFragmentProgram* blended(Program& program,const SceGxmBlendInfo& blend);
+    const SceGxmTexture& texture(const std::shared_ptr<const gx::TexturePixels>& pixels,uint8_t mode);
+    std::byte* ring(size_t size);   // memory for one use by the GPU
+    void retire(void* memory) { retired_.emplace_back(frame_,memory); }
+    void begin(const std::array<int,4>& clip);   // the scene and the part of the picture to draw in; forgets what GXM was told
+    void end();   // GXM's state as vitaGL left it
     const Pair& programs(const gx::DrawPacket& draw,bool indexed,bool normals,bool fixed_alpha);
     void draw(const gx::DrawPacket& draw);
     void quad(GLuint from,const Target& to,const std::array<float,4>& part,int kind,bool flip);
     void clear(const gx::FramePacket& packet,const std::array<uint32_t,4>& region);
     std::array<int,4> pixels(const std::array<uint32_t,4>& region) const;
-    Target efb_; Program* copies_[3]{}; GLuint blank_=0; std::map<std::pair<std::string,std::string>,Program> programs_; struct Copy { Target target; std::shared_ptr<const gx::TexturePixels> pixels; }; std::map<const gx::TexturePixels*,Copy> copied_; Stats stats_; Say say_=nullptr;
+    Target efb_; Copier copies_[3]{}; std::map<std::string,Shader> shaders_; std::map<std::pair<std::string,std::string>,Program> programs_;
+    struct Sampled { std::vector<std::pair<uint8_t,SceGxmTexture>> modes; }; struct Copy : Sampled { Target target; std::shared_ptr<const gx::TexturePixels> pixels; }; std::unordered_map<const gx::TexturePixels*,Copy> copied_; Stats stats_; Say say_=nullptr;
     std::unordered_map<Key,Pair,KeyHash> pairs_; std::unordered_map<const gx::MeshBuffers*,Mesh> meshes_;
-    struct Kept { GLuint id; std::shared_ptr<const gx::TexturePixels> pixels; }; std::map<const gx::TexturePixels*,Kept> textures_;
+    std::byte* ring_=nullptr; size_t ring_at_=0; uint32_t frame_=0; std::vector<std::pair<uint32_t,void*>> retired_;
+    // what GXM was told last; -1 or null: nothing
+    struct Told { bool open=false; std::array<int,4> clip{}; const void *vertex=nullptr,*fragment=nullptr,*rows=nullptr,*normals=nullptr,*colors=nullptr,*coords=nullptr,*registers=nullptr; bool indexed=false; uint32_t row=~0u,depth=~0u,cull=~0u; int bias=-1; std::array<const SceGxmTexture*,16> maps{}; } told_;
+    struct Kept : Sampled { GLuint id=0; std::shared_ptr<const gx::TexturePixels> pixels; }; std::unordered_map<const gx::TexturePixels*,Kept> textures_; Kept blank_;
 };
 }

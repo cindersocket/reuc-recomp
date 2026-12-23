@@ -5,11 +5,16 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
+#include <vitashark.h>
+// vitaGL's own, not in its header
+extern "C" { extern SceGxmContext* gxm_context; extern SceGxmShaderPatcher* gxm_shader_patcher; void scene_reset(void); }
 
 namespace uc {
 namespace {
 const char* kQuadVertex="void main(float2 a_position, uniform float4 part, uniform float flip, float2 out v_uv : TEXCOORD0, float4 out v_position : POSITION) { v_uv=part.xy+a_position*part.zw; v_position=float4(a_position.x*2.0-1.0,(a_position.y*2.0-1.0)*flip,0.0,1.0); }";
 const char* kQuadFragment[]={"return c;","return c.aaaa;","return float4(c.rgb,1.0);"};   // TextureChannels
+constexpr size_t kRing=8*1024*1024;   // a frame of the fight needs about 1 MB; the GPU is at most two frames behind
 float fog_float(uint32_t v) { return std::bit_cast<float>((v>>19&1)<<31|(v>>11&255)<<23|(v&2047)<<12); }
 }
 VitaGl::Target VitaGl::target(int width,int height,bool depth) {
@@ -18,46 +23,78 @@ VitaGl::Target VitaGl::target(int width,int height,bool depth) {
     if(depth) { GLuint d; glGenRenderbuffers(1,&d); glBindRenderbuffer(GL_RENDERBUFFER,d); glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,width,height); glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,d); vglSetFramebufferStoreLoadMode(t.frame,GL_TRUE,GL_TRUE); }   // the depth has to outlive the picture copies
     return t;
 }
-VitaGl::Program* VitaGl::program(const std::string& vertex,const std::string& fragment) {
-    const auto [found,fresh]=programs_.try_emplace({vertex,fragment}); Program& p=found->second; if(!fresh) return p.id ? &p : nullptr;
-    const auto compile=[&](GLenum type,const std::string& text) { const GLuint s=glCreateShader(type); const char* t=text.c_str(); glShaderSource(s,1,&t,nullptr); glCompileShader(s); GLint ok=0; glGetShaderiv(s,GL_COMPILE_STATUS,&ok); if(!ok) say_("does not compile:\n%s\n",t); return ok ? s : 0; };
-    const GLuint v=compile(GL_CG_VERTEX_SHADER_EXT,vertex),f=compile(GL_CG_FRAGMENT_SHADER_EXT,fragment); ++stats_.programs; if(!v || !f) { ++stats_.failed; return nullptr; }
-    const GLuint id=glCreateProgram(); glAttachShader(id,v); glAttachShader(id,f); const char* names[]={"a_position","a_normal","a_color0","a_color1","a_row","a_uv0","a_uv1","a_uv2","a_uv3","a_uv4","a_uv5","a_uv6","a_uv7"};
-    for(int i=0;i<13;++i) if(vertex.find(names[i])!=std::string::npos) glBindAttribLocation(id,i,names[i]);
-    glLinkProgram(id); GLint ok=0; glGetProgramiv(id,GL_LINK_STATUS,&ok); if(!ok) { ++stats_.failed; say_("does not link:\n%s\n%s\n",vertex.c_str(),fragment.c_str()); return nullptr; }
-    const char* uniforms[]={"projection","position_rows","normal_rows","material","ambient","light_color","light_cosine","light_distance","light_position","light_direction","texture_rows","post_rows","fog_rows",
-        "reg","reg_low","konst","alpha_reference","fog_offset","fog_color","fixed_alpha","map_size","ind_matrix","ind_scale","map0","map1","map2","map3","map4","map5","map6","map7","part","flip"};
-    static_assert(std::size(uniforms)==kUniforms); p.id=id; for(int i=0;i<kUniforms;++i) p.at[i]=glGetUniformLocation(id,uniforms[i]);
-    glUseProgram(id); for(int m=0;m<8;++m) if(p.at[map0+m]>=0) glUniform1i(p.at[map0+m],m);
+VitaGl::Copier VitaGl::copier(const char* fragment) {
+    const std::string text=std::string("float4 main(float2 v_uv : TEXCOORD0, uniform sampler2D map0) : COLOR { float4 c=tex2D(map0,v_uv); ")+fragment+" }"; const GLuint id=glCreateProgram();
+    const auto attach=[&](GLenum type,const char* t) { const GLuint s=glCreateShader(type); glShaderSource(s,1,&t,nullptr); glCompileShader(s); glAttachShader(id,s); }; attach(GL_CG_VERTEX_SHADER_EXT,kQuadVertex); attach(GL_CG_FRAGMENT_SHADER_EXT,text.c_str());
+    glBindAttribLocation(id,0,"a_position"); glLinkProgram(id); GLint ok=0; glGetProgramiv(id,GL_LINK_STATUS,&ok); if(!ok) throw std::runtime_error("the program for picture copies does not link");
+    glUseProgram(id); glUniform1i(glGetUniformLocation(id,"map0"),0); return {id,glGetUniformLocation(id,"part"),glGetUniformLocation(id,"flip")};
+}
+VitaGl::Shader VitaGl::shader(const std::string& source,bool vertex) {
+    const auto [found,fresh]=shaders_.try_emplace(source); Shader& s=found->second; if(!fresh) return s;
+    uint32_t size=source.size(); const SceGxmProgram* out=shark_compile_shader_extended(source.c_str(),&size,vertex ? SHARK_VERTEX_SHADER : SHARK_FRAGMENT_SHADER,SHARK_OPT_FAST,SHARK_ENABLE,SHARK_DISABLE,SHARK_ENABLE);
+    if(!out) { say_("does not compile:\n%s\n",source.c_str()); shark_clear_output(); return s; }
+    void* code=std::malloc(size); std::memcpy(code,out,size); shark_clear_output(); s.code=static_cast<const SceGxmProgram*>(code); if(sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher,s.code,&s.id)<0) s.code=nullptr; return s;
+}
+VitaGl::Program* VitaGl::program(const std::string& vertex,const std::string& fragment,const Pair& reads,bool indexed) {
+    const auto [found,fresh]=programs_.try_emplace({vertex,fragment}); Program& p=found->second; if(!fresh) return p.attributes ? &p : nullptr;
+    const BufferedCg v=buffered_cg(vertex,true),f=buffered_cg(fragment,false); p.vertex_buffers=v.used; p.fragment_buffers=f.used; p.vertex=shader(v.source,true); p.fragment=shader(f.source,false); ++stats_.programs; if(!p.vertex.code || !p.fragment.code) { ++stats_.failed; return nullptr; }
+    const auto find=[](const Shader& s,const char* n) { return sceGxmProgramFindParameterByName(s.code,n); };
+    for(int m=0;m<8;++m) { const char name[]={'m','a','p',char('0'+m),0}; const auto* q=find(p.fragment,name); p.unit[m]=q ? sceGxmProgramParameterGetResourceIndex(q) : 255; }
+    SceGxmVertexAttribute attributes[13]; int count=0; uint16_t at=0;
+    const auto add=[&](const std::string& name,bool used,SceGxmAttributeFormat format,uint8_t size,uint16_t bytes) { if(!used) return; if(const auto* q=find(p.vertex,name.c_str())) attributes[count++]={0,at,uint8_t(format),size,uint16_t(sceGxmProgramParameterGetResourceIndex(q))}; at+=bytes; };
+    add("a_position",true,SCE_GXM_ATTRIBUTE_FORMAT_F32,3,12); add("a_normal",reads.normal,SCE_GXM_ATTRIBUTE_FORMAT_F32,3,12); add("a_color0",reads.color0,SCE_GXM_ATTRIBUTE_FORMAT_U8N,4,4); add("a_color1",reads.color1,SCE_GXM_ATTRIBUTE_FORMAT_U8N,4,4);
+    add("a_row",indexed,SCE_GXM_ATTRIBUTE_FORMAT_F32,1,4); for(int i=0;i<8;++i) add("a_uv"+std::to_string(i),reads.uv>>i&1,SCE_GXM_ATTRIBUTE_FORMAT_F32,2,8);
+    const SceGxmVertexStream stream{at,SCE_GXM_INDEX_SOURCE_INDEX_16BIT}; if(const int e=sceGxmShaderPatcherCreateVertexProgram(gxm_shader_patcher,p.vertex.id,attributes,count,&stream,1,&p.attributes); e<0) { p.attributes=nullptr; ++stats_.failed; say_("vertex program: %X\n",unsigned(e)); return nullptr; }
     return &p;
 }
-GLuint VitaGl::texture(const std::shared_ptr<const gx::TexturePixels>& pixels) {
-    if(!pixels) return blank_;
-    if(pixels->gpu_only) { const auto c=copied_.find(pixels.get()); if(c!=copied_.end()) return c->second.target.texture; ++stats_.lost_copies; return blank_; }
-    const auto found=textures_.find(pixels.get()); if(found!=textures_.end()) return found->second.id;
-    pixels->wait(); GLuint id; glGenTextures(1,&id); glBindTexture(GL_TEXTURE_2D,id); ++stats_.textures;
-    for(size_t l=0;l<pixels->levels.size();++l) { const auto& level=pixels->levels[l]; glTexImage2D(GL_TEXTURE_2D,GLint(l),GL_RGBA,level.width,level.height,0,GL_RGBA,GL_UNSIGNED_BYTE,level.rgba.data()); }
-    textures_.emplace(pixels.get(),Kept{id,pixels}); return id;
+SceGxmFragmentProgram* VitaGl::blended(Program& p,const SceGxmBlendInfo& blend) {
+    uint32_t key; static_assert(sizeof key==sizeof blend); std::memcpy(&key,&blend,4); for(const auto& [k,f]:p.blended) if(k==key) return f;
+    SceGxmFragmentProgram* f=nullptr; if(const int e=sceGxmShaderPatcherCreateFragmentProgram(gxm_shader_patcher,p.fragment.id,SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,SCE_GXM_MULTISAMPLE_NONE,&blend,p.vertex.code,&f); e<0) { ++stats_.failed; say_("fragment program: %X\n",unsigned(e)); f=nullptr; }
+    p.blended.emplace_back(key,f); return f;
+}
+const SceGxmTexture& VitaGl::texture(const std::shared_ptr<const gx::TexturePixels>& pixels,uint8_t mode) {
+    Sampled* from=&blank_; GLuint id=blank_.id; bool several=false;
+    if(pixels && pixels->gpu_only) { const auto c=copied_.find(pixels.get()); if(c!=copied_.end()) { from=&c->second; id=c->second.target.texture; } else ++stats_.lost_copies; }
+    else if(pixels) {
+        Kept& k=textures_[pixels.get()]; from=&k; several=pixels->levels.size()>1;
+        if(!k.id) { pixels->wait(); k.pixels=pixels; glGenTextures(1,&k.id); glBindTexture(GL_TEXTURE_2D,k.id); ++stats_.textures;
+            for(size_t l=0;l<pixels->levels.size();++l) { const auto& level=pixels->levels[l]; glTexImage2D(GL_TEXTURE_2D,GLint(l),GL_RGBA,level.width,level.height,0,GL_RGBA,GL_UNSIGNED_BYTE,level.rgba.data()); } }
+        id=k.id;
+    }
+    for(const auto& [m,t]:from->modes) if(m==mode) return t;
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,id); const GLint wrap[]={GL_CLAMP_TO_EDGE,GL_REPEAT,GL_MIRRORED_REPEAT,GL_CLAMP_TO_EDGE}; const bool mips=(mode>>5&3) && several,linear=mode&128;
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,wrap[mode&3]); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,wrap[mode>>2&3]); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,mode&16 ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,!mips ? (linear ? GL_LINEAR : GL_NEAREST) : (mode>>5&3)==2 ? (linear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR) : (linear ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST));
+    from->modes.reserve(8); return from->modes.emplace_back(mode,*vglGetGxmTexture(GL_TEXTURE_2D)).second;
+}
+std::byte* VitaGl::ring(size_t size) { size=(size+15)&~size_t(15); if(size>kRing) throw std::runtime_error("a draw is larger than the ring"); if(ring_at_+size>kRing) ring_at_=0; std::byte* p=ring_+ring_at_; ring_at_+=size; return p; }
+void VitaGl::begin(const std::array<int,4>& clip) {
+    glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); glViewport(0,0,efb_.width,efb_.height); glEnable(GL_SCISSOR_TEST); glScissor(clip[0],clip[1],clip[2],clip[3]); scene_reset(); told_=Told{}; told_.open=true; told_.clip=clip;
+}
+void VitaGl::end() {
+    if(!told_.open) return; auto* c=gxm_context; sceGxmSetCullMode(c,SCE_GXM_CULL_NONE); sceGxmSetFrontDepthFunc(c,SCE_GXM_DEPTH_FUNC_ALWAYS); sceGxmSetBackDepthFunc(c,SCE_GXM_DEPTH_FUNC_ALWAYS);
+    sceGxmSetFrontDepthWriteEnable(c,SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetBackDepthWriteEnable(c,SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetFrontDepthBias(c,0,0); sceGxmSetBackDepthBias(c,0,0); told_=Told{};
 }
 void VitaGl::initialize(int width,int height,Say say) {
-    say_=say; efb_=target(width,height,true); const uint8_t none[4]={}; glGenTextures(1,&blank_); glBindTexture(GL_TEXTURE_2D,blank_); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,none);
-    for(int i=0;i<3;++i) copies_[i]=program(kQuadVertex,std::string("float4 main(float2 v_uv : TEXCOORD0, uniform sampler2D map0) : COLOR { float4 c=tex2D(map0,v_uv); ")+kQuadFragment[i]+" }");
+    say_=say; efb_=target(width,height,true); const uint8_t none[4]={}; glGenTextures(1,&blank_.id); glBindTexture(GL_TEXTURE_2D,blank_.id); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,none);
+    for(int i=0;i<3;++i) copies_[i]=copier(kQuadFragment[i]);
+    ring_=static_cast<std::byte*>(vglAlloc(kRing,VGL_MEM_RAM)); if(!ring_) throw std::runtime_error("no memory for the ring");
     glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); glDisable(GL_SCISSOR_TEST); glColorMask(1,1,1,1); glDepthMask(1); glClearColor(0,0,0,0); glClearDepthf(1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
 }
 std::array<int,4> VitaGl::pixels(const std::array<uint32_t,4>& r) const {
     const int x=r[0]*efb_.width/640,y=r[1]*efb_.height/480; return {x,y,std::max(1,int((r[0]+r[2])*efb_.width/640)-x),std::max(1,int((r[1]+r[3])*efb_.height/480)-y)};
 }
 void VitaGl::quad(GLuint from,const Target& to,const std::array<float,4>& part,int kind,bool flip) {
-    static const float corners[]={0,0,1,0,0,1,1,1}; Program* p=copies_[kind]; if(!p) return;
+    static const float corners[]={0,0,1,0,0,1,1,1}; const Copier& p=copies_[kind]; end();
     const int w=(to.width+1)&~1,h=(to.height+1)&~1; const float area[]={part[0],part[1],part[2]*w/to.width,part[3]*h/to.height};   // vitaGL halves a viewport in whole numbers: an odd one is a pixel short, and the copy no longer meets the texels
     glBindFramebuffer(GL_FRAMEBUFFER,to.frame); glViewport(0,0,w,h); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_POLYGON_OFFSET_FILL); glColorMask(1,1,1,1);
-    glUseProgram(p->id); glUniform4fv(p->at[Uniform::part],1,area); glUniform1f(p->at[Uniform::flip],flip ? -1.f : 1.f); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,from);
+    glUseProgram(p.id); glUniform4fv(p.part,1,area); glUniform1f(p.flip,flip ? -1.f : 1.f); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,from);
     for(GLenum f:{GL_TEXTURE_MIN_FILTER,GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D,f,GL_LINEAR);
     for(GLenum w:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D,w,GL_CLAMP_TO_EDGE);
     glBindBuffer(GL_ARRAY_BUFFER,0); for(int i=1;i<13;++i) glDisableVertexAttribArray(i); glEnableVertexAttribArray(0); glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,corners); glDrawArrays(GL_TRIANGLE_STRIP,0,4);
 }
 void VitaGl::clear(const gx::FramePacket& packet,const std::array<uint32_t,4>& region) {
-    const auto r=pixels(region); glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); glEnable(GL_SCISSOR_TEST); glScissor(r[0],r[1],r[2],r[3]); glColorMask(1,1,1,1); glDepthMask(1);
+    end(); const auto r=pixels(region); glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); glEnable(GL_SCISSOR_TEST); glScissor(r[0],r[1],r[2],r[3]); glColorMask(1,1,1,1); glDepthMask(1);
     const auto& c=packet.clear_color; glClearColor(c[0]/255.f,c[1]/255.f,c[2]/255.f,c[3]/255.f); glClearDepthf(packet.clear_depth/float(0xFFFFFF)); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
 }
 const VitaGl::Pair& VitaGl::programs(const gx::DrawPacket& d,bool indexed,bool normals,bool fixed_alpha) {
@@ -74,41 +111,38 @@ const VitaGl::Pair& VitaGl::programs(const gx::DrawPacket& d,bool indexed,bool n
     TevCg fragment=tev_cg(key); if(fragment.source.empty()) return pair;
     const VertexCg vertex=vertex_cg(vertex_cg_key(u,fragment,indexed,normals)); if(vertex.source.empty()) return pair;
     if(vertex.projected) { key.projected=vertex.projected; fragment=tev_cg(key); }
-    pair={program(vertex.source,fragment.source),fragment.maps,vertex.uv,fragment.indirect,vertex.normal,vertex.color0,vertex.color1}; return pair;
+    pair={nullptr,fragment.maps,vertex.uv,fragment.indirect,vertex.normal,vertex.color0,vertex.color1}; pair.program=program(vertex.source,fragment.source,pair,indexed); return pair;
 }
 void VitaGl::draw(const gx::DrawPacket& d) {
     const auto vertices=d.vertex_view(); const auto indices=d.index_view(); if(indices.empty() || gx::bloom_composite(d) || d.state->cull==3) return; const auto& u=*d.uniforms;
     if(vertices.size()>65535 || gx::has_texture_matrix_index(*d.state)) { ++stats_.skipped; return; }
     // the programs
-    const bool indexed=d.state->descriptors[0]!=gx::Mode::none; const uint32_t row=d.transforms->current; bool normals=true;
+    const bool indexed=d.state->descriptors[0]!=gx::Mode::none; const uint32_t row=d.transforms->current&63; bool normals=true;
     const auto loaded=[&](uint32_t r) { r&=31; for(uint32_t i=0;i<3;++i) if(!d.transforms->loaded_normal_rows[r+i]) return false; return true; };
     Mesh* mesh=nullptr;
-    if(d.mesh) { mesh=&meshes_[d.mesh.get()]; if(!mesh->mesh) { mesh->mesh=d.mesh; for(const auto& v:vertices) mesh->rows|=uint64_t(1)<<(v.position_matrix&63); } }
+    if(d.mesh) { mesh=&meshes_[d.mesh.get()]; if(!mesh->mesh) { mesh->mesh=d.mesh; mesh->born=frame_; for(const auto& v:vertices) mesh->rows|=uint64_t(1)<<(v.position_matrix&63); } }
     if(indexed) { uint64_t used=0; if(mesh) used=mesh->rows; else for(const auto& v:vertices) used|=uint64_t(1)<<(v.position_matrix&63); for(;used && normals;used&=used-1) normals=loaded(uint32_t(std::countr_zero(used))); } else normals=loaded(row);
     auto blend=d.blend; if(blend.mode==2) { constexpr uint8_t exact[8][2]={{0,0},{2,0},{3,0},{1,0},{0,3},{0,1},{3,3},{1,3}}; blend.source=blend.logic<8 ? exact[blend.logic][0] : 1; blend.destination=blend.logic<8 ? exact[blend.logic][1] : 0; blend.mode=1; }
     // GX can write a fixed alpha beside the blended color. The program writes it, unless the blending needs the draw's own alpha: then 0 is still possible in one pass.
     const bool fixed=(u.pixel[2]&256) && blend.alpha_write,needs_alpha=blend.mode==1 && ((blend.source&6)==4 || (blend.destination&6)==4),zero=fixed && needs_alpha && !(u.pixel[2]&255),second=fixed && needs_alpha && !zero;
     const Pair& pair=programs(d,indexed,normals,fixed && !needs_alpha); Program* p=pair.program; if(!p) { ++stats_.skipped; return; }
-    // the vertices, with what the program reads
-    static std::vector<float> data; static std::vector<uint16_t> small; size_t stride=3+(pair.normal ? 3 : 0)+pair.color0+pair.color1+indexed; for(int i=0;i<8;++i) stride+=(pair.uv>>i&1)*2;
-    const auto pack=[&] {
-        data.resize(stride*vertices.size()); float* to=data.data(); const auto put=[&](const float* from,int n) { for(int i=0;i<n;++i) *to++=from[i]; };
+    // the vertices, with what the program reads, and the indices after them
+    size_t stride=3+(pair.normal ? 3 : 0)+pair.color0+pair.color1+indexed; for(int i=0;i<8;++i) stride+=(pair.uv>>i&1)*2; const size_t index_at=stride*4*vertices.size(),bytes=index_at+indices.size()*2;
+    const auto pack=[&](std::byte* data) {
+        float* to=reinterpret_cast<float*>(data); const auto put=[&](const float* from,int n) { for(int i=0;i<n;++i) *to++=from[i]; };
         for(const auto& v:vertices) {
             put(v.position.data(),3); if(pair.normal) put(v.normal.data(),3); if(pair.color0) *to++=std::bit_cast<float>(v.color[0]); if(pair.color1) *to++=std::bit_cast<float>(v.color[1]); if(indexed) *to++=v.position_matrix;
             for(uint32_t left=pair.uv;left;left&=left-1) put(v.texcoord[std::countr_zero(left)].data(),2);
         }
-        small.assign(indices.begin(),indices.end());
+        std::copy(indices.begin(),indices.end(),reinterpret_cast<uint16_t*>(data+index_at));
     };
-    const std::byte* base=nullptr;
-    if(mesh) {
+    std::byte* geometry=nullptr;
+    if(mesh && mesh->born!=frame_) {
         const uint32_t uses=1u<<31|pair.uv|uint32_t(pair.normal)<<8|uint32_t(pair.color0)<<9|uint32_t(pair.color1)<<10|uint32_t(indexed)<<11; auto form=std::ranges::find(mesh->forms,uses,&Mesh::Form::uses);
-        if(form==mesh->forms.end()) { pack(); form=mesh->forms.insert(form,{uses}); glGenBuffers(1,&form->vertices); glGenBuffers(1,&form->indices); glBindBuffer(GL_ARRAY_BUFFER,form->vertices); glBufferData(GL_ARRAY_BUFFER,data.size()*4,data.data(),GL_STATIC_DRAW);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,form->indices); glBufferData(GL_ELEMENT_ARRAY_BUFFER,small.size()*2,small.data(),GL_STATIC_DRAW); }
-        glBindBuffer(GL_ARRAY_BUFFER,form->vertices); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,form->indices);
-    } else { pack(); base=reinterpret_cast<const std::byte*>(data.data()); glBindBuffer(GL_ARRAY_BUFFER,0); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0); }   // vitaGL copies them into its ring
-    glUseProgram(p->id); size_t at=0; const auto attribute=[&](int i,bool used,int size,GLenum type) {
-        if(!used) { glDisableVertexAttribArray(i); return; } glEnableVertexAttribArray(i); glVertexAttribPointer(i,size,type,type==GL_UNSIGNED_BYTE,stride*4,base+at*4); at+=type==GL_FLOAT ? size : 1; };
-    attribute(0,true,3,GL_FLOAT); attribute(1,pair.normal,3,GL_FLOAT); attribute(2,pair.color0,4,GL_UNSIGNED_BYTE); attribute(3,pair.color1,4,GL_UNSIGNED_BYTE); attribute(4,indexed,1,GL_FLOAT); for(int i=0;i<8;++i) attribute(5+i,pair.uv>>i&1,2,GL_FLOAT);
+        if(form==mesh->forms.end()) { form=mesh->forms.insert(form,{uses,static_cast<std::byte*>(vglAlloc(bytes,VGL_MEM_RAM))}); if(form->data) pack(form->data); }
+        geometry=form->data;
+    }
+    if(!geometry) pack(geometry=ring(bytes));
     // where it lands: one viewport for everything, the draw's own goes into the projection
     gx::Projection projection=d.transforms->projection; const auto fog=uc::fog_rows(u,projection); const auto v=d.state->viewport.value_or(std::array<float,6>{0,0,640,480,0,1}); const auto area=efb_viewport(v,efb_.width,efb_.height); const float w=efb_.width,h=efb_.height;
     const float sx=area.width/w,sy=area.height/h,tx=(2*area.x+area.width)/w-1,ty=(2*area.y+area.height)/h-1,near=v[4],depth=v[5]-v[4];
@@ -116,52 +150,64 @@ void VitaGl::draw(const gx::DrawPacket& d) {
     int left=std::max(0,int(std::ceil(area.x-.5f))),top=std::max(0,int(std::ceil(area.y-.5f))),right=std::min(efb_.width,int(std::ceil(area.x+area.width-.5f))),bottom=std::min(efb_.height,int(std::ceil(area.y+area.height-.5f)));
     if(const auto& s=d.state->scissor) { left=std::max(left,(*s)[0]*efb_.width/640); top=std::max(top,(*s)[1]*efb_.height/480); right=std::min(right,((*s)[0]+(*s)[2])*efb_.width/640); bottom=std::min(bottom,((*s)[1]+(*s)[3])*efb_.height/480); }
     if(right<=left || bottom<=top) return;
-    glViewport(0,0,efb_.width,efb_.height); glEnable(GL_SCISSOR_TEST); glScissor(left,top,right-left,bottom-top);
-    // uniforms
-    const auto rows=[&](int n,const float* data,int count) { const GLint l=p->at[n]; if(l>=0) glUniform4fv(l,count,data); }; const auto& t=*d.transforms;
-    rows(Uniform::projection,projection[0].data(),4); if(p->at[Uniform::normal_rows]>=0) { std::array<std::array<float,4>,32> n{}; const uint32_t first=indexed ? 0 : row&31; for(uint32_t i=0;i<(indexed ? 32u : 3u) && first+i<t.normal_rows.size();++i) std::copy(t.normal_rows[first+i].begin(),t.normal_rows[first+i].end(),n[i].begin()); rows(Uniform::normal_rows,n[0].data(),indexed ? 32 : 3); }
-    rows(Uniform::position_rows,t.position_rows[indexed ? 0 : row].data(),indexed ? 64 : 3); rows(Uniform::material,u.materials[0].data(),2); rows(Uniform::ambient,u.ambient[0].data(),2); rows(Uniform::texture_rows,u.tex_rows[0].data(),24); rows(Uniform::post_rows,u.post_rows[0].data(),24);
-    if(p->at[Uniform::light_color]>=0) { std::array<std::array<float,4>,8> light[5]; for(int i=0;i<8;++i) { const auto& g=u.lights[i]; light[0][i]=g.color; for(auto& x:light[0][i]) x/=255; light[1][i]=g.cosine; light[2][i]=g.distance; light[3][i]=g.position; light[4][i]=g.direction; }
-    for(int i=0;i<5;++i) rows(Uniform::light_color+i,light[i][0].data(),8); }
-    if(const GLint l=p->at[Uniform::fog_rows]; l>=0) glUniform2fv(l,2,fog[0].data());
-    rows(Uniform::reg,u.registers[0].data(),4); rows(Uniform::konst,u.konst[0].data(),4); if(p->at[Uniform::reg_low]>=0) { auto low=u.registers; for(auto& r:low) for(auto& x:r) x=float(int(std::floor(x*255+.5f))&255)/255; rows(Uniform::reg_low,low[0].data(),4); }
-    if(const GLint l=p->at[Uniform::alpha_reference]; l>=0) glUniform2f(l,float(u.pixel[0]&255),float(u.pixel[0]>>8&255));
-    if(const GLint l=p->at[Uniform::fog_offset]; l>=0) glUniform1f(l,fog_float(u.fog[3]&0xFFFFF));
-    if(const GLint l=p->at[Uniform::fixed_alpha]; l>=0) glUniform1f(l,(u.pixel[2]&255)/255.f);
-    if(const GLint l=p->at[Uniform::fog_color]; l>=0) glUniform3f(l,(u.fog[4]>>16&255)/255.f,(u.fog[4]>>8&255)/255.f,(u.fog[4]&255)/255.f);
-    if(pair.indirect) {
-        const auto r=indirect_rows(u); rows(Uniform::ind_matrix,r.matrix[0].data(),6); rows(Uniform::ind_scale,r.scale[0].data(),4); std::array<float,16> size; size.fill(1);
-        for(int m=0;m<8;++m) if(const auto& t=m ? d.texture_maps[m-1] : d.texture; t && !t->levels.empty()) { size[m*2]=t->levels[0].width; size[m*2+1]=t->levels[0].height; }
-        if(const GLint l=p->at[Uniform::map_size]; l>=0) glUniform2fv(l,8,size.data());
+    if(const std::array<int,4> clip{left,top,right-left,bottom-top}; !told_.open || told_.clip!=clip) begin(clip);
+    // Uniforms: a buffer is sent when its source is another block than before; blocks that packets share have not changed.
+    auto* c=gxm_context; const auto& t=*d.transforms; const auto vertex_buffer=[&](int i,const void* data) { sceGxmSetVertexUniformBuffer(c,i,data); };
+    {   // the draw's own
+        std::byte* b=ring(96); std::memcpy(b,projection.data(),64); for(int i=0;i<2;++i) std::memcpy(b+64+16*i,fog[i].data(),8); vertex_buffer(0,b);
     }
-    for(uint32_t m=0;m<8;++m) if(pair.maps>>m&1) {
-        const auto& pixels=m ? d.texture_maps[m-1] : d.texture; const GLuint id=texture(pixels); glActiveTexture(GL_TEXTURE0+m); glBindTexture(GL_TEXTURE_2D,id);
-        const uint32_t mode=d.texture_wrap[m]; const GLint wrap[]={GL_CLAMP_TO_EDGE,GL_REPEAT,GL_MIRRORED_REPEAT,GL_CLAMP_TO_EDGE}; const bool mips=(mode>>5&3) && pixels && !pixels->gpu_only && pixels->levels.size()>1,linear=mode&128;
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,wrap[mode&3]); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,wrap[mode>>2&3]); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,mode&16 ? GL_LINEAR : GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,!mips ? (linear ? GL_LINEAR : GL_NEAREST) : (mode>>5&3)==2 ? (linear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR) : (linear ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST));
+    if(told_.rows!=&t || told_.indexed!=indexed || (!indexed && told_.row!=row)) { told_.rows=&t; told_.indexed=indexed; told_.row=row; told_.normals=nullptr; const size_t n=(indexed ? 64 : 3)*16; std::byte* b=ring(n); std::memcpy(b,t.position_rows[indexed ? 0 : row].data(),n); vertex_buffer(1,b); }
+    if((p->vertex_buffers&4) && told_.normals!=&t) {
+        told_.normals=&t; const uint32_t first=indexed ? 0 : row&31,n=indexed ? 32 : 3; float* b=reinterpret_cast<float*>(ring(n*16)); for(uint32_t i=0;i<n;++i) { for(int k=0;k<3;++k) *b++=t.normal_rows[first+i][k]; *b++=0; } vertex_buffer(2,b-n*4);
     }
+    if((p->vertex_buffers&8) && told_.colors!=&u) {
+        told_.colors=&u; auto* b=reinterpret_cast<std::array<float,4>*>(ring(44*16)); vertex_buffer(3,b); std::copy(u.materials.begin(),u.materials.end(),b); std::copy(u.ambient.begin(),u.ambient.end(),b+2);
+        for(int i=0;i<8;++i) { const auto& g=u.lights[i]; auto light=g.color; for(auto& x:light) x/=255; b[4+i]=light; b[12+i]=g.cosine; b[20+i]=g.distance; b[28+i]=g.position; b[36+i]=g.direction; }
+    }
+    if((p->vertex_buffers&16) && told_.coords!=&u) { told_.coords=&u; std::byte* b=ring(48*16); std::memcpy(b,u.tex_rows.data(),24*16); std::memcpy(b+24*16,u.post_rows.data(),24*16); vertex_buffer(4,b); }
+    if((p->fragment_buffers&1) && told_.registers!=&u) {
+        told_.registers=&u; auto* b=reinterpret_cast<float*>(ring(12*16)); sceGxmSetFragmentUniformBuffer(c,0,b); std::memcpy(b,u.registers.data(),64); for(int i=0;i<16;++i) b[16+i]=float(int(std::floor(u.registers[i/4][i%4]*255+.5f))&255)/255; std::memcpy(b+32,u.konst.data(),64);
+    }
+    if(p->fragment_buffers&2) {
+        auto* b=reinterpret_cast<std::array<float,4>*>(ring((pair.indirect ? 20 : 2)*16)); sceGxmSetFragmentUniformBuffer(c,1,b); b[0]={float(u.pixel[0]&255),float(u.pixel[0]>>8&255),fog_float(u.fog[3]&0xFFFFF),(u.pixel[2]&255)/255.f}; b[1]={(u.fog[4]>>16&255)/255.f,(u.fog[4]>>8&255)/255.f,(u.fog[4]&255)/255.f,0};
+        if(pair.indirect) {
+            for(int m=0;m<8;++m) { const auto& x=m ? d.texture_maps[m-1] : d.texture; const bool there=x && !x->levels.empty(); b[2+m]={there ? float(x->levels[0].width) : 1.f,there ? float(x->levels[0].height) : 1.f,0,0}; }
+            const auto r=indirect_rows(u); std::copy(r.matrix.begin(),r.matrix.end(),b+10); std::copy(r.scale.begin(),r.scale.end(),b+16);
+        }
+    }
+    for(uint32_t left_maps=pair.maps;left_maps;left_maps&=left_maps-1) { const int m=std::countr_zero(left_maps); if(p->unit[m]<16) sceGxmSetFragmentTexture(c,p->unit[m],&texture(m ? d.texture_maps[m-1] : d.texture,d.texture_wrap[m])); }
     // fixed state
-    constexpr GLenum sources[]={GL_ZERO,GL_ONE,GL_DST_COLOR,GL_ONE_MINUS_DST_COLOR,GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_DST_ALPHA,GL_ONE_MINUS_DST_ALPHA},destinations[]={GL_ZERO,GL_ONE,GL_SRC_COLOR,GL_ONE_MINUS_SRC_COLOR,GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_DST_ALPHA,GL_ONE_MINUS_DST_ALPHA};
-    if(blend.mode) { glEnable(GL_BLEND); const GLenum from=blend.mode==3 ? GL_ONE : sources[blend.source&7],to=blend.mode==3 ? GL_ONE : destinations[blend.destination&7];
-        glBlendFuncSeparate(from,to,zero ? GL_ZERO : fixed ? GL_ONE : from,fixed ? GL_ZERO : to); glBlendEquationSeparate(blend.mode==3 ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD,blend.mode==3 && !fixed ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD); } else glDisable(GL_BLEND);
-    glColorMask(blend.color_write,blend.color_write,blend.color_write,blend.alpha_write && !second); if(second) ++stats_.alpha_passes;
-    const uint32_t z=u.pixel[1]&31; if(z&1) { glEnable(GL_DEPTH_TEST); glDepthFunc(GL_NEVER+(z>>1&7)); } else glDisable(GL_DEPTH_TEST); glDepthMask((z&17)==17);
-    if(blend.mode==1 && (z&17)==1) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(-2,-8); } else glDisable(GL_POLYGON_OFFSET_FILL);   // decal_bias.h
-    if(d.state->cull) { glEnable(GL_CULL_FACE); glFrontFace(GL_CCW); glCullFace(d.state->cull==1 ? GL_BACK : GL_FRONT); } else glDisable(GL_CULL_FACE);   // Vulkan's clockwise in a picture that counts lines downwards
-    glDrawElements(d.primitive>=0xA8 ? GL_LINES : GL_TRIANGLES,indices.size(),GL_UNSIGNED_SHORT,d.mesh ? nullptr : small.data()); ++stats_.draws; if(separate_draws) glFlush();
-    if(const GLenum e=glGetError(); e!=GL_NO_ERROR && stats_.errors++<10) say_("GL error %X at a draw of %d vertices\n",unsigned(e),int(vertices.size()));
+    constexpr uint8_t sources[]={SCE_GXM_BLEND_FACTOR_ZERO,SCE_GXM_BLEND_FACTOR_ONE,SCE_GXM_BLEND_FACTOR_DST_COLOR,SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_COLOR,SCE_GXM_BLEND_FACTOR_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_DST_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_ALPHA},
+        destinations[]={SCE_GXM_BLEND_FACTOR_ZERO,SCE_GXM_BLEND_FACTOR_ONE,SCE_GXM_BLEND_FACTOR_SRC_COLOR,SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,SCE_GXM_BLEND_FACTOR_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_DST_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_ALPHA};
+    SceGxmBlendInfo mix{}; mix.colorMask=(blend.color_write ? SCE_GXM_COLOR_MASK_R|SCE_GXM_COLOR_MASK_G|SCE_GXM_COLOR_MASK_B : 0)|(blend.alpha_write && !second ? SCE_GXM_COLOR_MASK_A : 0); if(second) ++stats_.alpha_passes;
+    mix.colorFunc=mix.alphaFunc=SCE_GXM_BLEND_FUNC_NONE; mix.colorSrc=mix.alphaSrc=SCE_GXM_BLEND_FACTOR_ONE; mix.colorDst=mix.alphaDst=SCE_GXM_BLEND_FACTOR_ZERO;
+    if(blend.mode) { const bool minus=blend.mode==3; const uint8_t from=minus ? SCE_GXM_BLEND_FACTOR_ONE : sources[blend.source&7],to=minus ? SCE_GXM_BLEND_FACTOR_ONE : destinations[blend.destination&7];
+        mix.colorFunc=minus ? SCE_GXM_BLEND_FUNC_REVERSE_SUBTRACT : SCE_GXM_BLEND_FUNC_ADD; mix.alphaFunc=minus && !fixed ? SCE_GXM_BLEND_FUNC_REVERSE_SUBTRACT : SCE_GXM_BLEND_FUNC_ADD; mix.colorSrc=from; mix.colorDst=to; mix.alphaSrc=zero ? SCE_GXM_BLEND_FACTOR_ZERO : fixed ? SCE_GXM_BLEND_FACTOR_ONE : from; mix.alphaDst=fixed ? SCE_GXM_BLEND_FACTOR_ZERO : to; }
+    SceGxmFragmentProgram* fragment=blended(*p,mix); if(!fragment) { ++stats_.skipped; return; }
+    if(told_.vertex!=p->attributes) { told_.vertex=p->attributes; sceGxmSetVertexProgram(c,p->attributes); } if(told_.fragment!=fragment) { told_.fragment=fragment; sceGxmSetFragmentProgram(c,fragment); }
+    const uint32_t z=u.pixel[1]&31; if(told_.depth!=z) {
+        told_.depth=z; const auto func=z&1 ? SceGxmDepthFunc((z>>1&7)<<22) : SCE_GXM_DEPTH_FUNC_ALWAYS; const auto write=(z&17)==17 ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED;
+        sceGxmSetFrontDepthFunc(c,func); sceGxmSetBackDepthFunc(c,func); sceGxmSetFrontDepthWriteEnable(c,write); sceGxmSetBackDepthWriteEnable(c,write);
+    }
+    if(const int bias=blend.mode==1 && (z&17)==1; told_.bias!=bias) { told_.bias=bias; sceGxmSetFrontDepthBias(c,bias*-2,bias*-8); sceGxmSetBackDepthBias(c,bias*-2,bias*-8); }   // decal_bias.h
+    if(told_.cull!=d.state->cull) { told_.cull=d.state->cull; sceGxmSetCullMode(c,d.state->cull==1 ? SCE_GXM_CULL_CCW : d.state->cull ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE); }
+    sceGxmSetVertexStream(c,0,geometry); const bool lines=d.primitive>=0xA8; const auto mode=[&](SceGxmPolygonMode m) { sceGxmSetFrontPolygonMode(c,m); sceGxmSetBackPolygonMode(c,m); };
+    if(lines) mode(SCE_GXM_POLYGON_MODE_LINE);
+    if(const int e=sceGxmDraw(c,lines ? SCE_GXM_PRIMITIVE_LINES : SCE_GXM_PRIMITIVE_TRIANGLES,SCE_GXM_INDEX_FORMAT_U16,geometry+index_at,indices.size()); e<0 && stats_.errors++<10) say_("GXM error %X at a draw of %d vertices\n",unsigned(e),int(vertices.size()));
+    if(lines) mode(SCE_GXM_POLYGON_MODE_TRIANGLE_FILL); ++stats_.draws; if(separate_draws) { end(); glFlush(); }
 }
 void VitaGl::render(const gx::FramePacket& packet) {
-    glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); for(const auto& d:packet.draws) draw(d);
+    for(const auto& d:packet.draws) draw(d); end();   // the addresses of blocks count within a packet only
     if(const auto& c=packet.texture_copy) {
         const auto& pixels=*c->target; auto& kept=copied_[c->target.get()]; kept.pixels=c->target; auto& t=kept.target; if(!t.texture) t=target(pixels.levels[0].width,pixels.levels[0].height,false); ++stats_.copies;
         const auto& r=c->source; quad(efb_.texture,t,{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},int(pixels.channels),false);
     }
 }
 void VitaGl::release_unused() {
-    std::erase_if(meshes_,[](const auto& m) { if(m.second.mesh.use_count()>1) return false; for(const auto& f:m.second.forms) { glDeleteBuffers(1,&f.vertices); glDeleteBuffers(1,&f.indices); } return true; });
+    std::erase_if(retired_,[&](const auto& m) { if(frame_-m.first<3) return false; vglFree(m.second); return true; });   // the GPU has read it
+    std::erase_if(meshes_,[&](const auto& m) { if(m.second.mesh.use_count()>1) return false; for(const auto& f:m.second.forms) retire(f.data); return true; });
     std::erase_if(textures_,[](const auto& t) { if(t.second.pixels.use_count()>1) return false; glDeleteTextures(1,&t.second.id); return true; });
     std::erase_if(copied_,[](const auto& c) { if(c.second.pixels.use_count()>1) return false; const Target& t=c.second.target; glDeleteFramebuffers(1,&t.frame); glDeleteTextures(1,&t.texture); return true; });
 }
-void VitaGl::show(int width,int height,const std::array<uint32_t,4>& r) { quad(efb_.texture,Target{0,0,width,height},{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},2,true); }
+void VitaGl::show(int width,int height,const std::array<uint32_t,4>& r) { ++frame_; quad(efb_.texture,Target{0,0,width,height},{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},2,true); }
 }

@@ -1,5 +1,8 @@
 #include "tev_cg.h"
 #include <algorithm>
+#include <cctype>
+#include <span>
+#include <algorithm>
 #include <bit>
 #include <cmath>
 
@@ -254,6 +257,30 @@ VertexCg vertex_cg(const VertexCgKey& key) {
         head+="    if(dot(n,n)>0.0) n=normalize(n);\n";
     }
     result.source=head+body+"}\n"; return result;
+}
+BufferedCg buffered_cg(const std::string& source,bool vertex) {
+    struct Member { const char* name; uint32_t buffer,at; const char* lanes; };
+    static constexpr Member vertices[]={{"projection",0,0,""},{"fog_rows",0,4,".xy"},{"position_rows",1,0,""},{"normal_rows",2,0,""},{"material",3,0,""},{"ambient",3,2,""},{"light_color",3,4,""},{"light_cosine",3,12,""},{"light_distance",3,20,""},
+        {"light_position",3,28,""},{"light_direction",3,36,""},{"texture_rows",4,0,""},{"post_rows",4,24,""}},
+        fragments[]={{"reg",0,0,""},{"reg_low",0,4,""},{"konst",0,8,""},{"alpha_reference",1,0,".xy"},{"fog_offset",1,0,".z"},{"fixed_alpha",1,0,".w"},{"fog_color",1,1,".xyz"},{"map_size",1,2,".xy"},{"ind_matrix",1,10,""},{"ind_scale",1,16,""}};
+    static constexpr const char *vertex_names[]={"own","rows","normals","colors","coords"},*fragment_names[]={"registers","few"}; const std::span<const Member> members=vertex ? std::span<const Member>(vertices) : std::span<const Member>(fragments); const auto names=vertex ? vertex_names : fragment_names;
+    uint32_t sizes[]={6,3,3,44,48}; if(!vertex) sizes[0]=12,sizes[1]=20;
+    BufferedCg result; std::string out; const auto word=[](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c=='_'; };
+    for(size_t i=0;i<source.size();) {
+        if(!word(source[i])) { out+=source[i++]; continue; }
+        size_t end=i; while(end<source.size() && word(source[end])) ++end; const std::string text=source.substr(i,end-i);
+        if(text=="uniform" && source.compare(i,16,"uniform sampler2")) {   // a parameter of main: gone, with the comma after it or before it
+            size_t close=i; while(source[close]!=',' && source[close]!=')') ++close; const std::string parameter=source.substr(i,close-i);
+            for(uint32_t b=1;b<3 && vertex;++b) if(parameter.find(b==1 ? "position_rows[64]" : "normal_rows[32]")!=std::string::npos) sizes[b]=b==1 ? 64 : 32;
+            if(source[close]==',') i=close+2; else { while(!out.empty() && (out.back()==' ' || out.back()==',')) out.pop_back(); i=close; }
+            continue;
+        }
+        const auto m=std::ranges::find_if(members,[&](const Member& x) { return text==x.name; }); i=end; if(m==members.end()) { out+=text; continue; }
+        result.used|=1u<<m->buffer; std::string index="0"; if(i<source.size() && source[i]=='[') { const size_t close=source.find(']',i); index=source.substr(i+1,close-i-1); i=close+1; }
+        out+=std::string("b_")+names[m->buffer]+".v["+(std::isdigit(static_cast<unsigned char>(index[0])) ? number(m->at+uint32_t(std::stoul(index))) : index)+"]"+m->lanes;   // the arrays with a computed index start at 0
+    }
+    for(uint32_t b=0;b<(vertex ? 5u : 2u);++b) if(result.used>>b&1) result.source+=std::string("uniform b_")+names[b]+" { float4 v["+number(sizes[b])+"]; } b_"+names[b]+" : BUFFER["+number(b)+"];\n";
+    result.source+=out; return result;
 }
 std::array<std::array<float,2>,2> fog_rows(const gx::DrawUniform& u,const gx::Projection& p) {
     const uint32_t v=u.fog[0]; const double a=std::bit_cast<float>((v>>19&1)<<31|(v>>11&255)<<23|(v&2047)<<12);

@@ -118,17 +118,39 @@ Not drawn: texture matrices by vertex, prompts. Textures are uncompressed.
 | Mean difference of 255 | 2.21 | 2.71 |
 | Pixels off by more than 16 / 48 | 0.71% / 0.05% | 0.67% / 0.02% |
 | Commands, first version | 586 ms | not measured |
-| Commands, now | 46 ms | 67 to 71 ms |
-| Then until the GPU is done | 5 ms | 5 ms |
+| Commands, vitaGL's draw calls | 46 ms | 67 to 71 ms |
+| Commands, GXM's draw calls (now) | 25 ms | 37 ms |
+| Then until the GPU is done | 2.5 ms | 2.4 ms |
 
 - **All draws of a scene arrive.** The lost draws are Vita3K's (or how vitaGL and it work together). A scene for every draw gives the same picture and costs 360 ms more: `separate_draws` is for the emulator only.
 - The GPU works while the commands are given, so its own time a frame is not known yet, only that it is not behind at the end.
 - **A bug that the emulator does not show:** with `int r=int(a_row+0.5)`, `position_rows[r+1]` and `[r+2]` read wrong rows on the console, and the characters were stretched. Three indices, each made from the float, are right. The cause (compiler or chip) was not looked into. Vertex programs have to be looked at on the console, not only in the emulator.
 - What made the first version slow: both programs' source was made and compared for every draw. Now a key of up to 108 words finds them. Meshes that the packets share stay in GPU memory: of 102,000 and 164,000 vertices a frame, 2,364 and 3,618 are in meshes that the frame before did not have.
-- Where the time goes now, quiet frame, with timers that cost about 4 ms themselves: vitaGL's draw call 15 ms, uniforms 12.5, finding the program 7, attributes 3.6, checks 2.6, fixed state 2.5, textures 1.8, vertices 1.
+- Where the time went with vitaGL's draw calls, quiet frame, with timers that cost about 4 ms themselves: vitaGL's draw call 15 ms, uniforms 12.5, finding the program 7, attributes 3.6, checks 2.6, fixed state 2.5, textures 1.8, vertices 1.
 - vitaGL built with `HAVE_VERTEX_LAYOUT_CACHE=1 NO_DEBUG=1` was not faster (51.7 against 49.7 ms with timers, one run each).
 
-About 63 microseconds a draw is far too much beside the reader's own work. vitaGL copies the whole uniform block of a program, about 3 KB, for every draw that changes one value. Next: GXM's own calls for the draws, uniforms in several buffers that change on their own (matrices, lights, constants), and no packets in between.
+vitaGL copies the whole uniform block of a program, about 3 KB, for every draw that changes one value. So the draws now go to GXM directly, in vitaGL's own context:
+
+- vitaGL still starts the console's graphics, makes textures, copies pictures and clears. `begin` opens its scene with the scissor, `end` puts GXM's state back as vitaGL expects it.
+- `buffered_cg` moves the uniforms of a program into GXM uniform buffers by what changes them: the draw's own (projection, fog), position rows, normal rows, colors and lights, texture matrices; registers, and a few values of the fragment program. A buffer is sent when its source is another block than for the draw before. The layout is in `tev_cg.h`.
+- Uniforms and meshes of one frame are in a ring of 8 MB. A mesh gets its own memory in the second frame that draws it.
+- The frame files now keep which draws share their matrices and uniforms (`UCFRAME3`), because the renderer uses that. Sharing took the uniforms from 10.9 to 7.1 ms in the quiet frame. Older files have to be recorded again.
+- `test_tev_cg` runs the programs in this form and fills the buffers by the documented layout: 2,200 materials and 600 vertex programs, result as before.
+
+Where the time goes now, with timers that cost 3 to 5 ms themselves:
+
+| ms | Quiet | Busiest |
+|---|---|---|
+| Uniforms | 7.1 | 12.6 |
+| Finding the program | 5.6 | 9.5 |
+| Viewport, scissor, projection | 4.2 | 5.5 |
+| GXM's draw call | 2.5 | 3.8 |
+| Checks | 2.4 | 3.9 |
+| Textures, fixed state, vertices | 3.0 | 4.6 |
+
+GXM itself is a small part. Most of the rest finds out again what changed since the draw before, which the reader knew when it read the registers. Next: the reader gives its state to these calls without packets in between.
+
+Not repeated for this version: the emulator, and 960x544.
 
 ## Benchmark, ready for the console
 
@@ -137,6 +159,6 @@ A small program outside this repository draws frames of the size above with vita
 It ran to the end in an emulator without a graphics error, with the user's own compiler module. That shows only that it works. Differences to the game: shared state is set for every draw, indices are 16 bits, and the shaders are made up after the survey and are not the game's materials.
 
 ## Open
-- The library: vitaGL or vkvita, as decided. The cost of a draw call on the console decides, at about 900 a frame. The benchmark above answers it for vitaGL; vkvita has none yet.
+- vkvita was not measured. With GXM's own draw calls the library matters only for textures, copies and clears.
 - Whether skinned draws can all use one matrix per vertex in the vertex program at this triangle count.
 - Every time in this document that is not marked as measured on the console.
