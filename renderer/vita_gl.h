@@ -51,7 +51,8 @@ private:
     void clear(const gx::FramePacket& packet,const std::array<uint32_t,4>& region);
     std::array<int,4> pixels(const std::array<uint32_t,4>& region) const;
     Target efb_; Copier copies_[3]{}; std::map<std::string,Shader> shaders_; std::map<std::pair<std::string,std::string>,Program> programs_;
-    struct Sampled { std::vector<std::pair<uint8_t,SceGxmTexture>> modes; }; struct Copy : Sampled { Target target; std::shared_ptr<const gx::TexturePixels> pixels; }; std::unordered_map<const gx::TexturePixels*,Copy> copied_; Stats stats_; Say say_=nullptr;
+    // spare_: targets of copies that nobody samples any more, for the next copy of that size; vitaGL has 47 and gives a deleted one back late
+    struct Sampled { std::vector<std::pair<uint8_t,SceGxmTexture>> modes; }; struct Copy : Sampled { Target target; std::shared_ptr<const gx::TexturePixels> pixels; }; std::unordered_map<const gx::TexturePixels*,Copy> copied_; std::vector<Copy> spare_; Stats stats_; Say say_=nullptr;
     std::unordered_map<Key,Pair,KeyHash> pairs_; std::unordered_map<const gx::MeshBuffers*,Mesh> meshes_;
     std::byte* ring_=nullptr; size_t ring_at_=0; uint32_t frame_=0; std::vector<std::pair<uint32_t,void*>> retired_;
     // what GXM was told last; -1 or null: nothing

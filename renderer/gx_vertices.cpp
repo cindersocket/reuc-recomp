@@ -104,6 +104,9 @@ std::span<const std::byte> Memory::read(uint32_t address, size_t size) const {
     size_t offset = physical - base;
     if (offset > region.size() || size > region.size() - offset)
         throw Error(ErrorCode::array_bounds, address, size, offset > region.size() ? 0 : region.size() - offset);
+#ifdef UC_GX_TAP
+    if (log) log->push_back({address, size});
+#endif
     return region.subspan(offset, size);
 }
 

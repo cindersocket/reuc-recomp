@@ -19,26 +19,43 @@ constexpr uint8_t kTopology[] = {0x90, 0xA8, 0xB8};   // the lists of each: what
 CommandProcessor::CommandProcessor(Memory memory, CommandSink& sink) : memory_(memory), sink_(sink), tmem_(1u << 20), verify_(std::getenv("UC_GX_CACHE_VERIFY") != nullptr) {}
 float CommandProcessor::value(uint32_t address) const { return std::bit_cast<float>(xf_[address]); }
 
+void CommandProcessor::restored() {
+    auto& t = transforms_.edit(); t.current = xf_[0x1018] & 63;
+    for (uint32_t row = 0; row < 64; ++row) for (uint32_t k = 0; k < 4; ++k) t.position_rows[row][k] = value(row * 4 + k);
+    for (uint32_t row = 0; row < 32; ++row) for (uint32_t k = 0; k < 3; ++k) t.normal_rows[row][k] = value(0x400 + row * 3 + k);
+    state_dirty_ = stages_dirty_ = uniforms_dirty_ = matrices_dirty_ = projection_dirty_ = textures_dirty_ = bank_dirty_ = true; formats_dirty_ = lights_dirty_ = 0xFF; layouts_known_ = 0; rows_written_ = 0; normal_rows_written_ = 0;
+}
 void CommandProcessor::cp(uint32_t reg, uint32_t value) {
     if (cp_[reg] == value) return;
-    cp_[reg] = value; state_dirty_ = true; layouts_known_ = 0;
+    cp_[reg] = value;
+    if (reg == 0x50 || reg == 0x60 || reg >= 0xA0) { state_dirty_ = true; layouts_known_ = 0; }   // which attributes there are, and the arrays
+    else if (reg >= 0x70 && reg < 0xA0 && (reg & 15) < 8) { state_dirty_ = true; formats_dirty_ |= uint8_t(1u << (reg & 7)); layouts_known_ &= uint8_t(~(1u << (reg & 7))); }
 }
 void CommandProcessor::xf(uint32_t address, const std::byte* words, uint32_t count) {
     if (address >= xf_.size() || count > xf_.size() - address) throw Error(ErrorCode::layout, address, xf_.size(), count);
-    for (uint32_t i = 0; i < count; ++i) xf_[address + i] = be32(words + i * 4);
+    // Most writes repeat what is there. Only a change makes the next draw build a block again.
+    uint32_t changed = 0;
+    for (uint32_t i = 0; i < count; ++i) { const uint32_t word = be32(words + i * 4); changed |= xf_[address + i] ^ word; xf_[address + i] = word; }
     const uint32_t end = address + count;
     if (address < 0x100) {   // position and texture matrices share these rows
-        auto& t = transforms_.edit();
-        for (uint32_t row = address / 4; row < std::min(64u, (end + 3) / 4); ++row) { for (uint32_t k = 0; k < 4; ++k) t.position_rows[row][k] = value(row * 4 + k); t.loaded_rows.set(row); }
+        const uint32_t first = address / 4, last = std::min(64u, (end + 3) / 4); const uint64_t rows = (last - first == 64 ? ~uint64_t(0) : (uint64_t(1) << (last - first)) - 1) << first;
+        if (!changed && !(rows & ~rows_written_)) return;
+        rows_written_ |= rows; auto& t = transforms_.edit(); std::memcpy(&t.position_rows[first], &xf_[first * 4], (last - first) * 16);
+        for (uint32_t row = first; row < last; ++row) t.loaded_rows.set(row);
         matrices_dirty_ = bank_dirty_ = true;
     } else if (address >= 0x400 && address < 0x460) {
-        auto& t = transforms_.edit();
-        for (uint32_t row = (address - 0x400) / 3; row < std::min(32u, (end - 0x400 + 2) / 3); ++row) { for (uint32_t k = 0; k < 3; ++k) t.normal_rows[row][k] = value(0x400 + row * 3 + k); t.loaded_normal_rows.set(row); }
-    } else if (address >= 0x500 && address < 0x600) matrices_dirty_ = bank_dirty_ = true;
+        const uint32_t first = (address - 0x400) / 3, last = std::min(32u, (end - 0x400 + 2) / 3); const uint32_t rows = uint32_t(((uint64_t(1) << (last - first)) - 1) << first);
+        if (!changed && !(rows & ~normal_rows_written_)) return;
+        normal_rows_written_ |= rows; auto& t = transforms_.edit(); std::memcpy(&t.normal_rows[first], &xf_[0x400 + first * 3], (last - first) * 12);
+        for (uint32_t row = first; row < last; ++row) t.loaded_normal_rows.set(row);
+    } else if (!changed) return;
+    else if (address >= 0x500 && address < 0x600) matrices_dirty_ = bank_dirty_ = true;
     else if (address >= 0x600) {
-        material_dirty_ = true;
+        if (address < 0x680) for (uint32_t light = (address - 0x600) / 16; light < std::min(8u, (end - 0x600 + 15) / 16); ++light) lights_dirty_ |= uint8_t(1u << light);
+        if (address <= 0x1011 && end > 0x1009) uniforms_dirty_ = true;
+        if (end > 0x1040) uniforms_dirty_ = true;
         if (address <= 0x101F && end > 0x101A) state_dirty_ = true;
-        if (address <= 0x1019 && end > 0x1018) { matrices_dirty_ = true; transforms_.edit().current = xf_[0x1018] & 63; }
+        if (address <= 0x1019 && end > 0x1018) { matrices_dirty_ = true; const uint32_t current = xf_[0x1018] & 63; if (transforms_->current != current) transforms_.edit().current = current; }
         if (address <= 0x1026 && end > 0x1020) projection_dirty_ = true;
         if (end > 0x1050) matrices_dirty_ = true;
     }
@@ -50,9 +67,10 @@ void CommandProcessor::bp(uint32_t word) {
     mask_ = 0xFFFFFF; bp_[reg] = after;
     if (reg >= kColorRegister && reg <= 0xE7) {   // two banks behind one address, so the old value says nothing
         const uint32_t index = (reg - kColorRegister) / 2;
-        auto& u = uniforms_.edit(); auto& color = after & 0x800000 ? u.konst[index] : u.registers[index];
-        if (reg & 1) { color[2] = signed_color(after); color[1] = signed_color(after >> 12); }
-        else { color[0] = signed_color(after); color[3] = signed_color(after >> 12); }
+        const bool konst = after & 0x800000; const auto& now = konst ? uniforms_->konst[index] : uniforms_->registers[index];   // the library writes some of them three times
+        const uint32_t a = reg & 1 ? 2 : 0, b = reg & 1 ? 1 : 3; const float low = signed_color(after), high = signed_color(after >> 12);
+        if (std::bit_cast<uint32_t>(now[a]) == std::bit_cast<uint32_t>(low) && std::bit_cast<uint32_t>(now[b]) == std::bit_cast<uint32_t>(high)) return;
+        auto& u = uniforms_.edit(); auto& color = konst ? u.konst[index] : u.registers[index]; color[a] = low; color[b] = high;
         return;
     }
     if (reg == 0x52) { copy(); return; }
@@ -68,17 +86,20 @@ void CommandProcessor::bp(uint32_t word) {
     if (reg == 0x20 || reg == 0x21 || reg == 0x59) state_dirty_ = true;
     else if (reg >= 0x80 && reg <= 0xBB) textures_dirty_ = true;
     else if (reg < 0x20 || (reg >= 0x25 && reg <= 0x2F) || reg == 0x40 || reg == 0x41 || reg == 0x42 || reg >= 0xC0) {
-        material_dirty_ = true; if (reg == 0) state_dirty_ = true;
+        if (reg == 0 || (reg >= 0x10 && reg < 0x20) || (reg >= 0x27 && reg <= 0x2F) || (reg >= 0xC0 && reg < 0xE0) || reg >= 0xF6) stages_dirty_ = true;
+        if ((reg >= 6 && reg < 0xF) || (reg >= 0x25 && reg <= 0x27) || (reg >= 0x40 && reg <= 0x42) || (reg >= 0xEE && reg <= 0xF3)) uniforms_dirty_ = true;
+        if (reg == 0) state_dirty_ = true;
         if ((reg >= 0x10 && reg < 0x20) || reg == 0 || reg == 0x27 || (reg >= 0x28 && reg <= 0x2F)) textures_dirty_ = true;
     }
 }
 void CommandProcessor::refresh_state() {
-    State s;
+    State& s = state_.edit(); s.viewport.reset(); s.scissor.reset();
     const uint32_t low = cp_[0x50], high = cp_[0x60];
     for (size_t i = 0; i < 9; ++i) s.descriptors[i] = low & (1u << i) ? Mode::direct : Mode::none;
     for (size_t i = 0; i < 4; ++i) s.descriptors[9 + i] = Mode((low >> (9 + i * 2)) & 3);
     for (size_t i = 0; i < 8; ++i) s.descriptors[13 + i] = Mode((high >> (i * 2)) & 3);
     for (size_t vat = 0; vat < 8; ++vat) {
+        if (!(formats_dirty_ >> vat & 1)) continue;
         const uint32_t a = cp_[0x70 + vat], b = cp_[0x80 + vat], c = cp_[0x90 + vat]; auto& f = s.formats[vat];
         f[9] = {Type((a >> 1) & 7), uint8_t(2 + (a & 1)), uint8_t((a >> 4) & 31)};
         f[10] = {Type((a >> 10) & 7), uint8_t(a & 512 ? 9 : 3), 0, Color::rgba8, bool(a >> 31)};
@@ -103,30 +124,37 @@ void CommandProcessor::refresh_state() {
         const int32_t left = int32_t((top >> 12) & 2047), upper = int32_t(top & 2047), right = int32_t((bottom >> 12) & 2047), lower = int32_t(bottom & 2047);
         s.scissor = std::array<int32_t, 4>{left - x, upper - y, right - left + 1, lower - upper + 1};
     }
-    state_ = s; state_dirty_ = false; bank_dirty_ = true;
+    state_dirty_ = false; formats_dirty_ = 0; bank_dirty_ = true;
 }
-void CommandProcessor::refresh_material() {
-    TevMaterial m; auto& u = uniforms_.edit();
+void CommandProcessor::refresh_stages() {
+    TevMaterial m;
     m.stages = ((bp_[0] >> 10) & 15) + 1; m.indirect_order = bp_[0x27];
     for (size_t i = 0; i < 4; ++i) m.swaps[i] = uint8_t((bp_[0xF6 + i * 2] & 15) | ((bp_[0xF7 + i * 2] & 15) << 4));
-    for (size_t i = 0; i < 16; ++i) u.ind_cmd[i] = i < m.stages ? bp_[0x10 + i] : 0;
     for (size_t i = 0; i < m.stages; ++i) m.stage[i] = {bp_[0xC0 + i * 2], bp_[0xC1 + i * 2], (bp_[0x28 + i / 2] >> ((i % 2) * 12)) & 4095, (bp_[0xF6 + i / 2] >> (4 + (i % 2) * 10)) & 1023, bp_[0x10 + i]};
-    material_ = m;
+    material_ = m; stages_dirty_ = false;
+    std::array<uint32_t, 16> commands{}; std::copy_n(&bp_[0x10], m.stages, commands.begin());
+    if (!std::equal(commands.begin(), commands.end(), uniforms_->ind_cmd.begin())) std::copy(commands.begin(), commands.end(), uniforms_.edit().ind_cmd.begin());
+}
+void CommandProcessor::refresh_uniforms() {
+    auto& u = uniforms_.edit();
     u.pixel = {bp_[0xF3], bp_[0x40] & 31, bp_[0x42] & 511, xf_[0x1009] & 3};
     for (size_t i = 0; i < 5; ++i) u.fog[i] = bp_[0xEE + i];
     for (size_t i = 0; i < 9; ++i) u.indirect[i] = bp_[6 + i];
     u.indirect[9] = bp_[0x27]; u.indirect[10] = bp_[0x25]; u.indirect[11] = bp_[0x26];
     for (size_t i = 0; i < 2; ++i) { u.materials[i] = rgba(xf_[0x100C + i]); u.ambient[i] = rgba(xf_[0x100A + i]); }
     for (size_t i = 0; i < 4; ++i) u.channels[i] = xf_[0x100E + i];
-    for (uint32_t i = 0; i < 8; ++i) {
-        auto& light = u.lights[i]; const uint32_t base = 0x600 + i * 16;
-        for (uint32_t lane = 0; lane < 4; ++lane) light.color[lane] = float((xf_[base + 3] >> (24 - lane * 8)) & 255);
-        for (uint32_t k = 0; k < 3; ++k) { light.cosine[k] = value(base + 4 + k); light.distance[k] = value(base + 7 + k); light.position[k] = value(base + 10 + k); light.direction[k] = value(base + 13 + k); }
-        u.tex_gens[i] = xf_[0x1040 + i]; u.tex_posts[i] = xf_[0x1050 + i];
-    }
+    for (uint32_t i = 0; i < 8; ++i) { u.tex_gens[i] = xf_[0x1040 + i]; u.tex_posts[i] = xf_[0x1050 + i]; }
     const uint32_t b = bp_[0x41];
     blend_ = {uint8_t(b & 0x800 ? 3 : b & 2 ? 2 : b & 1 ? 1 : 0), uint8_t((b >> 8) & 7), uint8_t((b >> 5) & 7), uint8_t((b >> 12) & 15), bool(b & 8), bool(b & 16)};
-    material_dirty_ = false;
+    uniforms_dirty_ = false;
+}
+void CommandProcessor::refresh_lights() {
+    auto& u = uniforms_.edit();
+    for (; lights_dirty_; lights_dirty_ &= uint8_t(lights_dirty_ - 1)) {
+        const uint32_t i = uint32_t(std::countr_zero(lights_dirty_)), base = 0x600 + i * 16; auto& light = u.lights[i];
+        for (uint32_t lane = 0; lane < 4; ++lane) light.color[lane] = float((xf_[base + 3] >> (24 - lane * 8)) & 255);
+        for (uint32_t k = 0; k < 3; ++k) { light.cosine[k] = value(base + 4 + k); light.distance[k] = value(base + 7 + k); light.position[k] = value(base + 10 + k); light.direction[k] = value(base + 13 + k); }
+    }
 }
 void CommandProcessor::refresh() {
     if (state_dirty_) refresh_state();
@@ -134,7 +162,9 @@ void CommandProcessor::refresh() {
         std::array<float, 6> p; for (uint32_t i = 0; i < 6; ++i) p[i] = value(0x1020 + i);
         transforms_.edit().projection = make_projection(p, xf_[0x1026]); projection_dirty_ = false;
     }
-    if (material_dirty_) refresh_material();
+    if (stages_dirty_) refresh_stages();
+    if (uniforms_dirty_) refresh_uniforms();
+    if (lights_dirty_) refresh_lights();
     if (matrices_dirty_) {
         std::array<std::array<float, 4>, 24> rows, posts;
         for (uint32_t i = 0; i < 8; ++i) {
@@ -269,7 +299,8 @@ size_t CommandProcessor::walk(std::span<const std::byte> bytes, List* list) {
         const auto op = std::to_integer<uint8_t>(data[p]);
         if (op & 0x80) { p = run(bytes, p, list); if (p == start) return p; continue; }
         ++p;
-        if (op == 0 || op == 0x44 || op == 0x48) continue;
+        if (op == 0) { while (p < end && data[p] == std::byte{}) ++p; continue; }
+        if (op == 0x44 || op == 0x48) continue;
         if (op == 0x61) { if (need(4)) { bp(be32(data + p)); p += 4; } }
         else if (op == 0x08) { if (need(5)) { cp(std::to_integer<uint8_t>(data[p]), be32(data + p + 1)); p += 5; } }
         else if (op == 0x10) {

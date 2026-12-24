@@ -152,6 +152,21 @@ GXM itself is a small part. Most of the rest finds out again what changed since 
 
 Not repeated for this version: the emulator, and 960x544.
 
+### The command reader alone (444 MHz)
+
+`uc_replay --stream <file> <first frame> <end frame>` records the command bytes of some frames with the guest memory they read (9 and 13 MB for three frames). `tools/frame_view` plays such a file: the reader alone, or the reader and the drawing on one thread. The quiet frame's picture differs from the desktop's by 2.22 of 255 (2.21 from recorded packets), the busiest one's by 2.71.
+
+| ms a frame | Quiet | Busiest |
+|---|---|---|
+| Reader at first | 38 | 60 to 61 |
+| Reader now | 33 to 34 | 51 to 53 |
+| Drawing the packets | 34 to 35 | 43 |
+
+- The first row of the busiest frame comes from a round with drawing, the others from both kinds of rounds. Drawing costs more here than with recorded packets (25 and 37 ms), where meshes and blocks lie ready in memory.
+- Of about 80,000 and 140,000 commands a frame, 30,000 and 59,000 are padding. Most register writes repeat the value that is there. Now only a change makes the next draw build a block again. This is in the shared reader, for every platform with the command stream. Recorded fight: 0 of 2,924 frames differ.
+- That gained less than expected. The reader cut off at different depths, busiest frame: reading commands and decoding 275 small meshes 30 ms, state blocks 9, packets 13. On a Mac the same frame takes 10.8 million instructions.
+- **Found on the way:** the renderer made a new render target for every picture copy, 16 a frame, and vitaGL hung at the 48th. Targets are used again now. Only the player ran into it, because it did not call `release_unused`; the game calls it once a frame.
+
 ## Benchmark, ready for the console
 
 A small program outside this repository draws frames of the size above with vitaGL: 900 draws of 90 triangles (270 blended), 74 programs with about 190 changes, up to ten matrices a draw, 192 compressed textures with 6 million texels, at 640x368 and 960x544, with and without a glow chain. It prints the time to give the commands and the time until the GPU is done. Seven cases, so that draw calls, matrices, filled area and glow can be told apart.

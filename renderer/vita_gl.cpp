@@ -199,7 +199,9 @@ void VitaGl::draw(const gx::DrawPacket& d) {
 void VitaGl::render(const gx::FramePacket& packet) {
     for(const auto& d:packet.draws) draw(d); end();   // the addresses of blocks count within a packet only
     if(const auto& c=packet.texture_copy) {
-        const auto& pixels=*c->target; auto& kept=copied_[c->target.get()]; kept.pixels=c->target; auto& t=kept.target; if(!t.texture) t=target(pixels.levels[0].width,pixels.levels[0].height,false); ++stats_.copies;
+        std::erase_if(copied_,[&](auto& c) { if(c.second.pixels.use_count()>1) return false; c.second.pixels.reset(); spare_.push_back(std::move(c.second)); return true; });   // the GPU works in order, so a new copy cannot overtake a draw that samples the old one
+        const auto& pixels=*c->target; auto& kept=copied_[c->target.get()]; auto& t=kept.target; const int width=pixels.levels[0].width,height=pixels.levels[0].height; ++stats_.copies;
+        if(!t.texture) { if(const auto s=std::ranges::find_if(spare_,[&](const Copy& x) { return x.target.width==width && x.target.height==height; }); s!=spare_.end()) { kept=std::move(*s); spare_.erase(s); } else t=target(width,height,false); } kept.pixels=c->target;
         const auto& r=c->source; quad(efb_.texture,t,{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},int(pixels.channels),false);
     }
 }
@@ -207,7 +209,6 @@ void VitaGl::release_unused() {
     std::erase_if(retired_,[&](const auto& m) { if(frame_-m.first<3) return false; vglFree(m.second); return true; });   // the GPU has read it
     std::erase_if(meshes_,[&](const auto& m) { if(m.second.mesh.use_count()>1) return false; for(const auto& f:m.second.forms) retire(f.data); return true; });
     std::erase_if(textures_,[](const auto& t) { if(t.second.pixels.use_count()>1) return false; glDeleteTextures(1,&t.second.id); return true; });
-    std::erase_if(copied_,[](const auto& c) { if(c.second.pixels.use_count()>1) return false; const Target& t=c.second.target; glDeleteFramebuffers(1,&t.frame); glDeleteTextures(1,&t.texture); return true; });
 }
 void VitaGl::show(int width,int height,const std::array<uint32_t,4>& r) { ++frame_; quad(efb_.texture,Target{0,0,width,height},{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},2,true); }
 }

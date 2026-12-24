@@ -14,6 +14,7 @@
 #include "game_pacing.h"
 #include "gx_packet_digest.h"
 #include "../tools/frame_view/frame_file.h"
+#include "../tools/frame_view/stream_file.h"
 #include "guest_mem.h"
 #include "hle/gx.h"
 #include "hle/os.h"
@@ -246,13 +247,13 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
 
 #ifndef __vita__
 int main(int argc, char** argv) {
-    if (argc < 4) { std::fprintf(stderr, "usage: uc_replay <data folder> <demo> <save folder, written to> [stop retrace] [--digest <file>] [--packets <file> <first frame> <end frame>] [--frames <file> <first frame> <end frame>]\n"); return 2; }
+    if (argc < 4) { std::fprintf(stderr, "usage: uc_replay <data folder> <demo> <save folder, written to> [stop retrace] [--digest <file>] [--packets <file> <first frame> <end frame>] [--frames <file> <first frame> <end frame>] [--stream <file> <first frame> <end frame>]\n"); return 2; }
     uc::install_crash_handlers();
     uc::ReplayOptions options;
     options.data = argv[1]; options.demo = argv[2]; options.saves = argv[3];
     int at = 4;
     if (argc > at && argv[at][0] != '-') options.stop_retrace = std::strtoull(argv[at++], nullptr, 10);
-    std::unique_ptr<std::FILE, int (*)(std::FILE*)> digest(nullptr, std::fclose), packets(nullptr, std::fclose), frames(nullptr, std::fclose);
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> digest(nullptr, std::fclose), packets(nullptr, std::fclose), frames(nullptr, std::fclose), stream(nullptr, std::fclose);
     const auto open = [](auto& file, const char* path) { file.reset(std::fopen(path, "wb")); if (!file) { std::fprintf(stderr, "cannot write %s\n", path); std::exit(2); } return file.get(); };
     for (; at < argc; ++at) {
         const std::string option = argv[at];
@@ -263,6 +264,11 @@ int main(int argc, char** argv) {
         } else if (option == "--frames" && at + 3 < argc) {
             options.frames = open(frames, argv[++at]);
             options.frames_from = std::strtoull(argv[++at], nullptr, 10); options.frames_to = std::strtoull(argv[++at], nullptr, 10);
+#ifdef UC_GX_TAP
+        } else if (option == "--stream" && at + 3 < argc) {
+            std::FILE* const to = open(stream, argv[++at]); const uint64_t from = std::strtoull(argv[++at], nullptr, 10); static std::unique_ptr<stream_file::Writer> writer;
+            writer = std::make_unique<stream_file::Writer>(to, from, std::strtoull(argv[++at], nullptr, 10)); gx::stream_tap = writer.get();
+#endif
         } else { std::fprintf(stderr, "unknown or incomplete option %s\n", option.c_str()); return 2; }
     }
     return uc::replay_run(options, [](const uc::ReplayMark& m) { std::printf("%s\n", uc::replay_line(m).c_str()); std::fflush(stdout); });

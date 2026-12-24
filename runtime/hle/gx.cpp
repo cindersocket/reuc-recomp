@@ -965,6 +965,9 @@ private:
         static const bool timed=std::getenv("UC_GX_READER_TIME")!=nullptr;
         const Timer timer{timed,timed && job.end && job.end->seal.present,timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
         const Bytes commands=join(rest_,job.commands);
+#ifdef UC_GX_TAP
+        if(gx::stream_tap) { const SealParams none,&s=job.end ? job.end->seal : none; gx::stream_tap->job(commands,memory,bool(job.end),s.present,s.clear,s.black,s.display_source); }
+#endif
         rest_=discard_ ? Bytes{} : commands.subspan(processor_->run(commands));
         if(!job.end) return;
         if(!rest_.empty()) throw gx::Error(gx::ErrorCode::truncated,0xCC008000,0,rest_.size());   // a batch ends between commands

@@ -39,8 +39,15 @@ inline bool has_texture_matrix_index(const State& state) {
     for (size_t a = 1; a < 9; ++a) if (state.descriptors[a] != Mode::none) return true;
     return false;
 }
+#if defined(UC_GX_STREAM) && !defined(__vita__)
+#define UC_GX_TAP   // uc_replay --stream: what the command processor reads, for a file (tools/frame_view/stream_file.h)
+#endif
 struct Memory {
     std::span<const std::byte> mem1, mem2, locked_cache;
+#ifdef UC_GX_TAP
+    struct Read { uint32_t address; size_t size; };
+    static inline thread_local std::vector<Read>* log = nullptr;
+#endif
     std::span<const std::byte> read(uint32_t address, size_t size) const;
 };
 size_t encoded_draw_size(const State& state, uint8_t primitive, uint8_t vat, uint16_t count, uint32_t callsite);
