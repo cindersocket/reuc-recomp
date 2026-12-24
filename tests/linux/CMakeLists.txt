@@ -13,6 +13,8 @@ endfunction()
 uc_linux_test(test_compat_bswap)
 uc_linux_test(test_gx_command uc_gx)
 target_include_directories(test_gx_command PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+uc_linux_test(test_front_map uc_gx)
+target_include_directories(test_front_map PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 uc_linux_test(test_gx_vertices uc_gx)
 target_include_directories(test_gx_vertices PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 uc_linux_test(test_gx_packets uc_gx)

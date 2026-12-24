@@ -225,3 +225,19 @@ All of it is the default on the console now; the second helper only where a plug
 - **Dropped:** the port's other threads on the fourth core (`UC_FOURTH_CORE`, no gain) and the only model helper there (1 ms slower).
 - **`runClocks` is not to be trusted here.** The kernel's count of a thread's running time was 0.0 ms on cores 1 and 2 while a test loop kept them busy for 82 ms. The "cpu" values of the `[threads]` lines come from it.
 - **Pictures:** with the effects on the helper, 19 of 2,924 frames of the recording have one empty packet less, and so another digest. Without the empty packets all frames are the same, with one helper and with two.
+
+### Where the reader's time goes, and the scan of the kept meshes
+
+Probes around the parts of the reader, live, in ms a picture. They cost 13 to 18 ms a picture themselves, mostly in the first two rows:
+
+| Part | Pictures 1081 to 1440 | 2041 to 2520 |
+|---|---|---|
+| Commands: reading, state, vertices | 38.0 | 40.8 |
+| Draws | 22.2 | 21.9 |
+| Release of what is no longer used | 5.6 | 12.9 |
+| Copies | 2.9 | 3.0 |
+| Packets | 2.7 | 2.6 |
+
+In the fight the probes made the frame longer by the time they added to the reader: there the reader alone decides the frame rate.
+
+The release asked every kept mesh, about 20,000 in the late scenes, in every picture. Now new meshes are asked after each of their first pictures and the others in 64 parts. Two runs each, frame in ms: fight 58.8 to 58.0, 2400 to 2820 75.3 to 72.0, 3720 to 4080 81.4 to 75.8. The heap's peak stays at 105 MB. Asking a new mesh only once was not enough: something still holds it then, the heap grew to 125 MB and the fight gained nothing.

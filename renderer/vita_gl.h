@@ -62,7 +62,7 @@ private:
     Target efb_; Copier copies_[3]{}; std::map<std::string,Shader> shaders_; std::map<std::pair<std::string,std::string>,Program> programs_;
     // spare_: targets of copies that nobody samples any more, for the next copy of that size; vitaGL has 47 and gives a deleted one back late
     struct Sampled { std::vector<std::pair<uint8_t,SceGxmTexture>> modes; }; struct Copy : Sampled { Target target; std::shared_ptr<const gx::TexturePixels> pixels; }; std::unordered_map<const gx::TexturePixels*,Copy> copied_; std::vector<Copy> spare_; Stats stats_; Say say_=nullptr;
-    std::unordered_map<Key,Pair,KeyHash> pairs_; gx::FrontMap<uintptr_t,Mesh,11> meshes_;   // by address
+    std::unordered_map<Key,Pair,KeyHash> pairs_; gx::FrontMap<uintptr_t,Mesh,11> meshes_; std::vector<std::pair<uint32_t,uintptr_t>> young_; size_t sweep_=0;   // by address; the new ones
     std::byte* ring_=nullptr; size_t ring_at_=0; uint32_t frame_=0; std::vector<std::pair<uint32_t,void*>> retired_;
     // what GXM was told last; -1 or null: nothing
     struct Told {

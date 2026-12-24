@@ -154,7 +154,7 @@ void VitaGl::draw_now(const gx::CurrentDraw& d) {
     // the programs
     const bool indexed=d.state.descriptors[0]!=gx::Mode::none; const uint32_t row=t.current&63; bool normals=true;
     const auto loaded=[&](uint32_t r) { r&=31; for(uint32_t i=0;i<3;++i) if(!t.loaded_normal_rows[r+i]) return false; return true; };
-    Mesh& mesh=meshes_[uintptr_t(d.mesh.get())]; if(!mesh.mesh) { mesh.mesh=d.mesh; mesh.born=frame_; for(const auto& v:vertices) mesh.rows|=uint64_t(1)<<(v.position_matrix&63); }
+    Mesh& mesh=meshes_[uintptr_t(d.mesh.get())]; if(!mesh.mesh) { mesh.mesh=d.mesh; mesh.born=frame_; young_.emplace_back(frame_,uintptr_t(d.mesh.get())); for(const auto& v:vertices) mesh.rows|=uint64_t(1)<<(v.position_matrix&63); }
     if(indexed) for(uint64_t used=mesh.rows;used && normals;used&=used-1) normals=loaded(uint32_t(std::countr_zero(used))); else normals=loaded(row);
     auto blend=d.blend; if(blend.mode==2) { constexpr uint8_t exact[8][2]={{0,0},{2,0},{3,0},{1,0},{0,3},{0,1},{3,3},{1,3}}; blend.source=blend.logic<8 ? exact[blend.logic][0] : 1; blend.destination=blend.logic<8 ? exact[blend.logic][1] : 0; blend.mode=1; }
     // GX can write a fixed alpha beside the blended color. The program writes it, unless the blending needs the draw's own alpha: then 0 is still possible in one pass.
@@ -243,7 +243,11 @@ void VitaGl::render(const gx::FramePacket& packet) {
 }
 void VitaGl::release_unused() {
     std::erase_if(retired_,[&](const auto& m) { if(frame_-m.first<3) return false; vglFree(m.second); return true; });   // the GPU has read it
-    meshes_.erase_if([&](uintptr_t,const Mesh& m) { if(m.mesh.use_count()>1) return false; for(const auto& f:m.forms) retire(f.data); return true; });
+    // Late scenes keep about 20,000 meshes, and to ask each of them costs the reader's thread a cache miss or two. Most meshes that go were made for one picture: those are asked
+    // after each of their first pictures. The others take turns. A mesh that stays longer only costs memory: it is held here, so its address cannot become another one's.
+    const auto unused=[&](uintptr_t,const Mesh& m) { if(m.mesh.use_count()>1) return false; for(const auto& f:m.forms) retire(f.data); return true; };
+    std::erase_if(young_,[&](const auto& y) { return meshes_.erase_one(y.second,unused) || frame_-y.first>=4; });
+    meshes_.erase_part(sweep_++%64,64,unused);
     textures_.erase_if([](uintptr_t,const Kept& t) { if(t.pixels.use_count()>1) return false; glDeleteTextures(1,&t.id); return true; });
 }
 void VitaGl::show(int width,int height,const std::array<uint32_t,4>& r) { ++frame_; quad(efb_.texture,Target{0,0,width,height},{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},2,true); }
