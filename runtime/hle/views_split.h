@@ -40,6 +40,9 @@ struct Split {
     bool open = false;          // started and not waited for yet; the game's thread only
     uint32_t arcs = 0, arcs_step = 0;   // the update of the arcs that waits for the views: its object (0: none) and time step
     uint32_t particles = 0;     // frames that had their particles here (UC_VIEWS_TIME)
+    std::atomic<uint32_t> own_effects{0};   // how often these views have drawn effects of their own (views_own_effects)
+    uint32_t own_effects_before = 0;        // and the views before
+    std::atomic<bool> wanted{false};        // the game's thread waits for the end of the views (UC_VIEWS_HOLD)
     uint32_t flags = 0;         // the library's state that views_copy_clear has to change after the views; 0: none
     bool drops = false;         // the views may drop a segment of an arc
     bool threaded = false;      // the worker draws this frame
@@ -216,7 +219,7 @@ void views_wait(Ctx& c, uint32_t at) {
     Split& s = state;
     if (views_thread(c) || !s.open) return;
     if (&c != s.game) throw std::logic_error("another guest thread changes what the views read");
-    s.open = false; const Time asked = now();
+    s.open = false; s.wanted = true; const Time asked = now();
     finish(s);
     if (timing() && s.views) measure(s, at, asked);
     struct Flags { Ctx& c; Split& s; ~Flags() { if (s.flags) ppc::wr16(c, std::exchange(s.flags, 0), 0); } } flags{c, s};
@@ -260,6 +263,31 @@ void views_wait_picture(Ctx& c, uint32_t at) {
     else while (due()) run(s);
     if (s.error || !s.copied) return;   // an error is thrown by views_wait
     const Time asked = now(); gx_stream_wait_present(); s.read += since(asked); s.copied = false;
+}
+// The views draw some effects themselves: one object of the scene calls 800AA140 for its layer, which also gives them their colour. Nothing after it in the views looks at an effect.
+// UC_VIEWS_HOLD=1 (test, two threads): the views stop behind it until the game's thread waits for them, so that a wait that is missing shows.
+bool views_own_effects(Ctx& c) {
+    using namespace views_split;
+    Split& s = state;
+    static bool inside = false;   // the views' thread only
+    if (!views_thread(c) || !s.views || &c != &s.views->ctx || inside) return false;
+    struct Inside { Inside() { inside = true; } ~Inside() { inside = false; } };
+    { Inside here; uc::call_translated(c, 0x800AA140u); }
+    s.own_effects.fetch_add(1, std::memory_order_release);
+    static const bool hold = std::getenv("UC_VIEWS_HOLD") != nullptr;
+    if (hold && s.threaded) for (unsigned turns = 0; !s.wanted;) model_split::pause(turns);
+    return true;
+}
+// Before 803455E0 moves an effect: the views must have drawn theirs. They do it once in a frame; if it was another number of times in the frame before, the whole views are waited for. UC_VIEWS_EFFECTS=0: always.
+void views_wait_effects(Ctx& c) {
+    using namespace views_split;
+    constexpr uint32_t kMove = 0x803455E0u;
+    Split& s = state;
+    if (views_thread(c) || !s.open) return;
+    static const bool on = [] { const char* text = std::getenv("UC_VIEWS_EFFECTS"); return !text || text[0] != '0'; }();
+    if (!on || !s.views || &c != s.game || !s.threaded || s.own_effects_before != 1) { views_wait(c, kMove); return; }
+    views_wait_picture(c, kMove);
+    for (unsigned turns = 0; s.open && !s.own_effects.load(std::memory_order_acquire) && s.finished.load(std::memory_order_acquire) != s.posted;) model_split::pause(turns);
 }
 // 8015FE34 moves the arcs, which the views draw late, and nothing in the logic needs the result: it runs as soon as the views are done.
 bool views_arcs(Ctx& c) {
@@ -392,6 +420,7 @@ bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set 
     const bool beside = settled(c, view, camera);
     s.drops = arc_drops(c);
     if (!s.open) open(s, c, beside && mode() == 2); else s.ahead += since(s.opened);
+    s.own_effects_before = s.own_effects.exchange(0); s.wanted = false;
     s.views = &prepare(s, c, kViews); s.views->ctx.r[3] = view; s.views->ctx.lr = 0x8003F6BCu; s.began = now();
     post(s);
     if (!beside) views_wait(c, 1);

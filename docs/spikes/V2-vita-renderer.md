@@ -311,6 +311,19 @@ Vita TV, order on off off on, frame / main thread in ms:
 
 Checked with `UC_VIEWS_SPLIT=1`, which runs the views as late as the waits allow, and with two threads: all 2,924 frames are the same. The late order finds a wait that is missing: with 803455E0 in the list 1,375 frames differ, nearly all in materials only. That function moves one effect and is called from the particle update itself, so in most frames the logic still waits there, 3.4 ms a frame. Letting only that call pass fails too (1,507 frames). What the views read of it is not known yet.
 
+**What was left, and why.** With the views' writes hidden from the logic by address range, only particle memory mattered: for each effect that they draw themselves the views clear a flag (80347C88) and set a colour (80144538), and the logic goes on from there. They do this in one call, 800AA140, made once a frame by an object of the scene and finished at 60 to 70% of the views' time. 803455E0 now waits for that call instead of the whole views (`views_own_effects`, `views_wait_effects`; `UC_VIEWS_EFFECTS=0`: off). If the frame before made another number of such calls, it waits for all of the views as before; the one frame in which a second call first appears is not covered.
+
+Order on off off on: the wait for the views falls from 3.60 to 0.33 ms a frame. Frame / main thread in ms:
+
+| | Fight | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| Off | 54.4, 54.2 / 43.9, 43.8 | 66.6, 67.0 / 54.1, 54.1 | 70.4, 70.2 / 58.9, 59.0 |
+| On | 53.2, 53.4 / 42.5, 42.7 | 66.7, 66.5 / 52.7, 52.7 | 70.0, 69.7 / 58.3, 58.3 |
+
+The frame gains less than the wait was. The logic and the views now overlap more and slow each other, and in the crowded scenes the game waits about 1 ms longer for the reader, which takes 45 ms a picture there.
+
+Check: `UC_VIEWS_HOLD=1` stops the views behind that call until the logic asks for them, at its end in 2,631 frames. All 2,924 frames are the same, also with a reader that is slowed down (`UC_GX_STREAM_LATE=300`) and without the hold. With all effects on the helper the known 19 frames differ. Six pictures of the console were looked at.
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.
