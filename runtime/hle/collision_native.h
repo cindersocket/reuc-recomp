@@ -3,6 +3,9 @@
 #pragma once
 #include <algorithm>
 #include <bit>
+#ifdef UC_VITA_SLOT_LIMIT
+#include "collision_extent.h"
+#endif
 namespace collision {
 inline bool overlap(uint32_t a, uint32_t n, uint32_t b, uint32_t m) { return a < b + m && b < a + n; }
 
@@ -18,7 +21,18 @@ inline bool slot_scan(Ctx& c) {
     c.r[1] = frame;
     const uint8_t* const table = ppc::hp(c, base + 336);
     uint32_t hit = 0, polls = c.poll_count;
+#ifdef UC_VITA_SLOT_LIMIT
+    uint32_t limit = overlap(base, 336 + kSlots * kSize, buffer, 3700) ||
+        overlap(base, 336 + kSlots * kSize, frame - 144, 248) ? kSlots : collision_extent::begin(base, table);
+#endif
     for (uint32_t i = 0; i < kSlots; ++i) {
+#ifdef UC_VITA_SLOT_LIMIT
+        if (i >= limit && !collision_extent::resume(table, i, limit, polls, [&](uint32_t at) {
+            c.poll_count = at;
+            ppc::poll_slow(c);
+            return c.poll_count;
+        })) break;
+#endif
         const uint8_t* const slot = table + i * kSize;
         __builtin_prefetch(slot + 8 * kSize);
         if (slot[0] != 0 && slot[1] == mask) [[unlikely]] {
@@ -140,14 +154,14 @@ struct SphereSkip {
         return float(ppc::fused(d5, d2, -double(d1 * d6))) > 0 && float(ppc::fused(d3, d6, -double(d5 * d4))) > 0;
     }
     // The slot to go on with, from `start`; it never passes the next safe point.
-    static uint32_t next(Ctx& c, uint32_t frame, const uint8_t* table, uint32_t mask, uint32_t start) {
+    static uint32_t next(Ctx& c, uint32_t frame, const uint8_t* table, uint32_t mask, uint32_t start, uint32_t limit = 1024) {
         if (value(ppc::hp(c, c.r[2] - 26264)) != 0 || *ppc::hp(c, frame + 4132) != 0) return start;
         const uint8_t* const sphere = ppc::hp(c, frame + 16);
         const V p = load(sphere);
         const float r = value(sphere + 12);
         if (!(r > 0 && r < 1000 && std::fabs(p.x) < 10000 && std::fabs(p.y) < 10000 && std::fabs(p.z) < 10000)) return start;
         const float high = p.x + r + 1, low = p.x - r - 1;
-        const uint32_t end = std::min(1024u, start + 2048u - (c.poll_count & 2047u));
+        const uint32_t end = std::min(limit, start + 2048u - (c.poll_count & 2047u));
         uint32_t n = 0, last[8] = {};
         for (uint32_t i = start; i < end; ++i) {
             const uint8_t* const slot = table + i * 60;
@@ -182,9 +196,21 @@ inline bool sphere_scan(Ctx& c) {
     put_f32(sphere, x); put_f32(sphere + 4, y); put_f32(sphere + 8, z); put_f32(sphere + 12, radius);
     const uint8_t* const table = ppc::hp(c, base + 336);
     bool called = false;
-    uint32_t polls = c.poll_count, i = every ? 0 : SphereSkip::next(c, frame, table, mask, 0);
+#ifdef UC_VITA_SLOT_LIMIT
+    uint32_t limit = every ? kSlots : collision_extent::begin(base, table);
+#else
+    constexpr uint32_t limit = kSlots;
+#endif
+    uint32_t polls = c.poll_count, i = every ? 0 : SphereSkip::next(c, frame, table, mask, 0, limit);
     polls += i;
     for (; i < kSlots; ++i) {
+#ifdef UC_VITA_SLOT_LIMIT
+        if (i >= limit && !collision_extent::resume(table, i, limit, polls, [&](uint32_t at) {
+            c.poll_count = at;
+            ppc::poll_slow(c);
+            return c.poll_count;
+        })) break;
+#endif
         const uint8_t* const slot = table + i * kSize;
         __builtin_prefetch(slot + 8 * kSize);
         if (slot[0] != 0 && slot[1] == mask) [[unlikely]] {
@@ -205,7 +231,14 @@ inline bool sphere_scan(Ctx& c) {
             c.poll_count = polls;
             ppc::poll_slow(c);
             polls = c.poll_count;
-            if (!every) { const uint32_t to = SphereSkip::next(c, frame, table, mask, i + 1); polls += to - (i + 1); i = to - 1; }
+            if (!every) {
+#ifdef UC_VITA_SLOT_LIMIT
+                if (limit < kSlots) limit = collision_extent::extent.limit(table);
+#endif
+                const uint32_t to = SphereSkip::next(c, frame, table, mask, i + 1, limit);
+                polls += to - (i + 1);
+                i = to - 1;
+            }
         }
     }
     c.poll_count = polls;

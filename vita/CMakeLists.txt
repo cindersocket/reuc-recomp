@@ -53,6 +53,7 @@ foreach(name hook_registry mod_guest_call input_api)
   list(APPEND uc_sources ${UC}/modding/${name}.cpp)
 endforeach()
 
+include(${UC}/cmake/vita_collision.cmake)
 add_library(uc_vita_game STATIC ${UC_GENERATED_SOURCES})
 target_include_directories(uc_vita_game PUBLIC ${UC_GENERATED_INCLUDE_DIR})
 target_link_libraries(uc_vita_game PUBLIC uc_vita_common)

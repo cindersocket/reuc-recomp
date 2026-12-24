@@ -9,6 +9,8 @@
 #include "profile.h"
 #include "fatal.h"
 #include "replay.h"
+#include "vita_cores.h"
+#include <span>
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -89,16 +91,16 @@ void test_cores() {
     SceKernelThreadInfo self{}; self.size = sizeof self; sceKernelGetThreadInfo(sceKernelGetThreadId(), &self);
     for (int round = 0; round < 6; ++round) {
         const bool together = round >= 3;
-        CoreTest tests[3] = {{0}, {1}, {2}}; SceUID ids[3];
-        for (int i = 0; i < 3; ++i) {
+        CoreTest tests[4] = {{0}, {1}, {2}, {3}}; SceUID ids[4]; const int count = uc::vita_fourth_core() ? 4 : 3;
+        for (int i = 0; i < count; ++i) {
             CoreTest* argument = &tests[i];
             ids[i] = sceKernelCreateThread("core test", core_test, self.currentPriority, 0x2000, 0, SCE_KERNEL_CPU_MASK_USER_0 << i, nullptr);
             sceKernelStartThread(ids[i], sizeof argument, &argument);
             if (!together) sceKernelWaitThreadEnd(ids[i], nullptr, nullptr);
         }
-        for (const SceUID id : ids) { if (together) sceKernelWaitThreadEnd(id, nullptr, nullptr); sceKernelDeleteThread(id); }
+        for (int i = 0; i < count; ++i) { if (together) sceKernelWaitThreadEnd(ids[i], nullptr, nullptr); sceKernelDeleteThread(ids[i]); }
         std::fprintf(stderr, "[cores] %s:", together ? "together" : "one by one");
-        for (const auto& t : tests) std::fprintf(stderr, "  core %d wall %.1f ran %.1f ms", t.core, t.wall_ms, t.ran_ms);
+        for (const auto& t : std::span(tests, count)) std::fprintf(stderr, "  core %d wall %.1f ran %.1f ms", t.core, t.wall_ms, t.ran_ms);
         std::fprintf(stderr, "  priority %d\n", self.currentPriority); std::fflush(stderr);
     }
 }

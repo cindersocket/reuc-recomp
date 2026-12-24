@@ -37,3 +37,7 @@ endif()
 # Real hook implementations for uc.exe (ppc::trap, mmio_*, timebase); tests use tests/mmio_stub.cpp instead.
 add_library(uc_platform STATIC platform.cpp)
 target_link_libraries(uc_platform PUBLIC uc_runtime)
+
+if(UC_VITA_COLLISION)
+  set_property(SOURCE hle/sdk_math.cpp APPEND PROPERTY COMPILE_DEFINITIONS UC_VITA_SLOT_LIMIT=1)
+endif()

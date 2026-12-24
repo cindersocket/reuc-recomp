@@ -269,7 +269,12 @@ bool views_effects(Ctx& c, uint32_t at) {
     Split& s = state;
     static constexpr std::pair<uint32_t, uint32_t> kParts[] = {{0x8003A900u, 0x8003F818u}, {0x800F323Cu, 0x80066AF0u}, {0x801AEF8Cu, 0x80066AFCu}, {0x800503D0u, 0x80066B04u}, {kDisplay, 0x80066B08u}, {kParticles, 0x80066B0Cu}};   // function, return address
     static const bool on = [] { const char* text = std::getenv("UC_PARTICLES_SPLIT"); return !text || std::atoi(text) != 0; }();   // UC_PARTICLES_SPLIT=0: only the views
-    static const int from = [] { const char* text = std::getenv("UC_EFFECTS_FROM"); return text ? std::atoi(text) : 4; }();   // the first part, 0 to 4
+#ifdef __vita__
+    constexpr int kFirst = -1;   // everything from the skinning matrices on: 2.0 to 3.4 ms a frame less on a Vita TV (docs/spikes/V2-vita-renderer.md)
+#else
+    constexpr int kFirst = 4;
+#endif
+    static const int from = [] { const char* text = std::getenv("UC_EFFECTS_FROM"); return text ? std::atoi(text) : kFirst; }();   // the first part, -1 to 4
     if (!on || !mode() || views_thread(c)) return false;
     const int part = int(std::find_if(std::begin(kParts), std::end(kParts), [&](const auto& p) { return p.first == at; }) - std::begin(kParts)) - 1;
     if (part < from || c.lr != kParts[part + 1].second) return false;

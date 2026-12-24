@@ -16,5 +16,22 @@ inline void vita_short_jobs_first() {
     SceKernelThreadInfo self{}; self.size = sizeof self;
     if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &self) >= 0) sceKernelChangeThreadPriority(sceKernelGetThreadId(), self.currentPriority - 8);
 }
-inline int vita_other_mask() { return SCE_KERNEL_CPU_MASK_USER_ALL & ~vita_game_mask(); }
+// The system keeps a fourth core for itself; the CapUnlocker plugin opens it to programs. Without the plugin the kernel refuses the mask, and everything stays on three.
+inline bool vita_fourth_core() {
+    static const bool open = [] {
+        const SceUID self = sceKernelGetThreadId(); const int before = sceKernelGetThreadCpuAffinityMask(self);
+        if (sceKernelChangeThreadCpuAffinityMask(self, SCE_KERNEL_CPU_MASK_SYSTEM) < 0) return false;
+        sceKernelChangeThreadCpuAffinityMask(self, before > 0 ? before : SCE_KERNEL_CPU_MASK_USER_ALL); return true;
+    }();
+    return open;
+}
+// UC_FOURTH_CORE: 0 not used, 1 the other threads get it as well, 2 they get it instead of the reader's core
+inline int vita_other_mask() {
+    static const int mask = [] {
+        const char* text = std::getenv("UC_FOURTH_CORE"); const int wish = text ? std::atoi(text) : 0, three = SCE_KERNEL_CPU_MASK_USER_ALL & ~vita_game_mask();
+        if (!wish || !vita_fourth_core()) return three;
+        return (wish == 2 ? three & ~vita_reader_mask() : three) | SCE_KERNEL_CPU_MASK_SYSTEM;
+    }();
+    return mask;
+}
 }

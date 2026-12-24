@@ -1,4 +1,5 @@
 #pragma once
+#include "basis_product.h"
 #include "joint_step.h"
 void hle_Leaf_80137BC4(ppc::Ctx &);
 void hle_Leaf_80138AF8(ppc::Ctx &);
@@ -115,7 +116,7 @@ inline bool run(ppc::Ctx &c) {
     c.r[3] = frame + 472;
     c.r[4] = frame + 536;
     c.lr = 0x801804fc;
-    hle_Leaf_80137BC4(c);
+    basis_product::multiply<true>(c);
     translate(712, 56, 0x8018050c);
     c.r[3] = frame + 472;
     c.r[4] = frame + 56;

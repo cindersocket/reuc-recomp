@@ -1,0 +1,26 @@
+# UC_VITA_COLLISION: two translated files get a native collision pre-check (tools/vita_hit_filter.py) and a bound on the occupied triangle slots (tools/vita_slot_limit.py).
+# The scripts know the code they replace by its hash and stop at another translation. The environment (bench.txt on the console) switches them: UC_VITA_HIT_FILTER and
+# UC_VITA_SLOT_LIMIT, 0 off, 1 on, 2 run both ways and compare. Included after game_sources.cmake.
+if(UC_VITA_COLLISION)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  foreach(pair "game_001|vita_hit_filter" "game_003|vita_slot_limit")
+    string(REPLACE "|" ";" pair ${pair})
+    list(GET pair 0 file)
+    list(GET pair 1 tool)
+    set(from ${UC_GENERATED_INCLUDE_DIR}/${file}.cpp)
+    set(to ${CMAKE_CURRENT_BINARY_DIR}/collision/${file}.cpp)
+    list(FIND UC_GENERATED_SOURCES ${from} at)
+    if(at EQUAL -1)
+      message(FATAL_ERROR "${from} is not a source of the translated game")
+    endif()
+    file(GLOB inputs ${CMAKE_SOURCE_DIR}/tools/${tool}.*)
+    add_custom_command(OUTPUT ${to} COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/collision COMMAND ${CMAKE_COMMAND} -E rm -f ${to}
+      COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/${tool}.py ${from} ${to} DEPENDS ${from} ${inputs} VERBATIM)
+    list(REMOVE_AT UC_GENERATED_SOURCES ${at})
+    list(APPEND UC_GENERATED_SOURCES ${to})
+  endforeach()
+  set_property(SOURCE ${CMAKE_CURRENT_BINARY_DIR}/collision/game_003.cpp APPEND PROPERTY COMPILE_DEFINITIONS UC_VITA_SLOT_LIMIT=1)
+  if(VITA)
+    set_property(SOURCE ${CMAKE_SOURCE_DIR}/runtime/hle/sdk_math.cpp APPEND PROPERTY COMPILE_DEFINITIONS UC_VITA_SLOT_LIMIT=1)
+  endif()
+endif()

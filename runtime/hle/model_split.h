@@ -8,7 +8,9 @@
 //   safe points (interrupts, thread switches) none while both cores work; the ones that came due follow after the group
 // What a group leaves in the scratch memory and below the stack pointer depends on which core ran which child, and the game copies such bytes along with structures it has not
 // filled in completely. UC_MODEL_WIPE=1 (test) overwrites both, the stack also before every child, and gives the two cores stacks with the same lower address halves: then the memory of two runs can be compared word by word.
-// UC_MODEL_SPLIT=0 off, 1 the same steps on one core (every second child as the worker would run it), 2 two cores (the default on the console). UC_MODEL_CORE=<0..2>: the worker's core on the console.
+// UC_MODEL_SPLIT=0 off, 1 serial replay of the split, 2 threaded (console default).
+// UC_MODEL_CORE and UC_MODEL_CORE2 select cores 0..3. The first helper has core 2. The second one works by default only where the system's core is open to programs, and there;
+// on core 1 it holds up the graphics reader. UC_MODEL_WORKERS=1 or 2 decides otherwise.
 #if !defined(UC_TRACE_MEM)
 #include "../doorbell.h"
 #include <atomic>
@@ -112,7 +114,20 @@ void* thread(void* argument) {
     Split& s = state; const int index = int(reinterpret_cast<intptr_t>(argument));
 #ifdef __vita__
     const char* const text = std::getenv(index ? "UC_MODEL_CORE2" : "UC_MODEL_CORE");
-    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), uc::vita_core_mask(text && text[0] >= '0' && text[0] <= '2' ? text[0] - '0' : 2 - index));
+    // The second high-priority helper otherwise preempts the graphics reader on core 1.
+    const int usual = 2 - index;
+    const int core = text && text[0] >= '0' && text[0] <= '3' && !text[1] ? text[0] - '0' : index && uc::vita_fourth_core() ? 3 : usual;
+    const int mask = core == 3 ? SCE_KERNEL_CPU_MASK_SYSTEM : uc::vita_core_mask(core);
+    const SceUID self = sceKernelGetThreadId();
+    const int rc = sceKernelChangeThreadCpuAffinityMask(self, mask);
+    if (core == 3) {
+        const int got = sceKernelGetThreadCpuAffinityMask(self);
+        const bool fallback = core == 3 && (rc < 0 || got != mask);
+        const int retry = fallback ? sceKernelChangeThreadCpuAffinityMask(self, uc::vita_core_mask(usual)) : 0;
+        const int actual = fallback ? sceKernelGetThreadCpuAffinityMask(self) : got;
+        std::fprintf(stderr, "[model-core] worker=%d request=%d rc=%08X got=%08X fallback=%d retry=%08X actual=%08X\n",
+                     index + 1, core, unsigned(rc), unsigned(got), int(fallback), unsigned(retry), unsigned(actual));
+    }
     uc::vita_short_jobs_first();   // the views may be drawing on the same core (views_split.h), at the end of a frame for 7 ms
 #endif
 #ifdef UC_MODEL_AUDIT
@@ -199,7 +214,12 @@ bool vita_model_group(Ctx& c) {
     using namespace model_split;
     if (views_thread(c)) return false;   // skinning on the views' thread: the helper belongs to the game's
     static const bool on = (mode = [] { const char* text = std::getenv("UC_MODEL_SPLIT"); wipe = std::getenv("UC_MODEL_WIPE") != nullptr; return text ? std::atoi(text) : kDefault; }()) != 0;
-    static const int helpers = [] { const char* text = std::getenv("UC_MODEL_WORKERS"); return text && text[0] == '2' ? 2 : 1; }();
+    static const int helpers = [] { const char* text = std::getenv("UC_MODEL_WORKERS");
+#ifdef __vita__
+        if (!text) return uc::vita_fourth_core() ? 2 : 1;
+#endif
+        return text && text[0] == '2' ? 2 : 1;
+    }();
     const uint32_t pass = c.r[4];
     static const uint32_t passes = [] { const char* text = std::getenv("UC_MODEL_PASSES"); return text ? uint32_t(std::strtoul(text, nullptr, 0)) : 0x16u; }();   // bit n: pass n (test)
     if (!on || (pass != 1 && pass != 2 && pass != 4) || !(passes >> pass & 1) || uc::rollback_memory_base) return false;

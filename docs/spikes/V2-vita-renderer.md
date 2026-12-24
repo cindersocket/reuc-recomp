@@ -108,7 +108,9 @@ Rules found on the way:
 
 Not drawn: texture matrices by vertex, prompts. Textures are uncompressed.
 
-## On the console (Vita TV, 444 MHz, 2026-12-23)
+## On the console (Vita TV, 500 MHz, 2026-12-23)
+
+**The clock.** The programs ask for 444 MHz, and earlier versions of this page and the messages of the commits 056cc72, a14980c, 0ae684d and 1684d89 say 444. The console ran at 500: the speed test prints the clock it got, and the counters of `frame_view` give 495 million cycles a second. Every console time on this page is at 500 MHz. At 444 the processor's part would take up to 13% longer; that was not measured.
 
 `tools/frame_view` with the two pairs of frames above, second frame, against the desktop's picture. Read back from the console's memory (`shot.rgba`).
 
@@ -152,7 +154,7 @@ GXM itself is a small part. Most of the rest finds out again what changed since 
 
 Not repeated for this version: the emulator, and 960x544.
 
-### The command reader alone (444 MHz)
+### The command reader alone (500 MHz)
 
 `uc_replay --stream <file> <first frame> <end frame>` records the command bytes of some frames with the guest memory they read (9 and 13 MB for three frames). `tools/frame_view` plays such a file: the reader alone, or the reader and the drawing on one thread. The quiet frame's picture differs from the desktop's by 2.22 of 255 (2.21 from recorded packets), the busiest one's by 2.71.
 
@@ -176,7 +178,7 @@ Not repeated for this version: the emulator, and 960x544.
 - Checks: 0 of 2,924 recorded frames differ. `UC_GX_CACHE_VERIFY=1` now also compares every part with the last draw's when its version is the same, and every texture and palette that was found without looking; the whole fight gives no report. With the version of the textures taken out on purpose it reports at once; the other parts were not tried that way. The pictures from the console differ from the desktop's as before (2.22 and 2.71).
 - The first frame after a scene change is still slow: 170 ms, mostly new meshes and textures.
 
-## The live game with its picture (Vita TV, 444 MHz, 2026-12-23)
+## The live game with its picture (Vita TV, 500 MHz, 2026-12-23)
 
 `-DUC_VITA_DRAW=ON`: the reader's thread draws while it reads (`runtime/gx_direct.h`), the game runs on another core. The recorded level plays from start to end, 82 game seconds, without an error and with no draw left out. Nine saved pictures were looked at and show nothing wrong. No sound is played and the input is the recording's.
 
@@ -203,3 +205,23 @@ It ran to the end in an emulator without a graphics error, with the user's own c
 - vkvita was not measured. With GXM's own draw calls the library matters only for textures, copies and clears.
 - Whether skinned draws can all use one matrix per vertex in the vertex program at this triangle count.
 - Every time in this document that is not marked as measured on the console.
+
+### Less work for the game's thread, and the fourth core
+
+Vita TV, 500 MHz, live with the picture and the reader's thread, the whole recording up to retrace 4140, each row the mean of two runs in the order a b c d d c b a (the last row: a second series with its own control). Frame / main thread in ms:
+
+| Setting | Fight, 1200 to 1440 | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| Before | 61.7 / 52.8 | 79.6 / 67.5 | 87.9 / 76.4 |
+| All effects and the skinning matrices on the helper (`UC_EFFECTS_FROM=-1`) | 59.6 / 46.8 | 77.5 / 61.2 | 84.6 / 69.4 |
+| and three native parts in the collision and joint code | 59.3 / 45.1 | 76.6 / 58.6 | 83.0 / 66.8 |
+| and a second model helper on the system's core | 58.8 / 42.5 | 75.3 / 55.5 | 81.4 / 63.6 |
+
+All of it is the default on the console now; the second helper only where a plugin (CapUnlocker) opens the fourth core.
+
+- **The three parts:** the product of a joint matrix with a constant axis change (`runtime/hle/basis_product.h`), the owner and category checks before a collision test (`tools/vita_hit_filter.py`) and a bound on the occupied triangle slots (`tools/vita_slot_limit.py`). `UC_VITA_COLLISION=ON` builds the last two; the scripts know the code they replace by its hash. Value 2 of each switch runs both ways and compares: no difference in the whole recording.
+- **The main thread lost 10 to 13 ms, the frame 3 to 6.5.** The rest went into waiting for the graphics reader, whose own time is 40 to 70 ms a frame. In the fight it is now the longer part.
+- **A second model helper used to be slower (66.0 instead of 63.0 ms):** it was bound to core 1, the reader's, with a higher priority than the reader.
+- **Dropped:** the port's other threads on the fourth core (`UC_FOURTH_CORE`, no gain) and the only model helper there (1 ms slower).
+- **`runClocks` is not to be trusted here.** The kernel's count of a thread's running time was 0.0 ms on cores 1 and 2 while a test loop kept them busy for 82 ms. The "cpu" values of the `[threads]` lines come from it.
+- **Pictures:** with the effects on the helper, 19 of 2,924 frames of the recording have one empty packet less, and so another digest. Without the empty packets all frames are the same, with one helper and with two.

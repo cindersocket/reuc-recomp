@@ -1,4 +1,5 @@
 #pragma once
+#include "basis_product.h"
 #include "gx_write_watch.h"
 #include "ppc_rt.h"
 #include <bit>
@@ -89,7 +90,7 @@ inline bool run(ppc::Ctx &c) {
         c.r[4] = c.r[3];
         c.r[3] = frame + 248;
         c.lr = 0x80058378;
-        hle_Leaf_80137BC4(c);
+        basis_product::multiply<false>(c);
         c.r[1] = sp;
         c.lr = lr;
     }

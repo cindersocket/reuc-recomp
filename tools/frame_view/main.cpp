@@ -53,7 +53,7 @@ int main() {
     try {
         char head[8]{}; std::fread(head,1,8,file); std::rewind(file);
         if(!std::memcmp(head,stream_file::kHead,8)) {
-            std::fseek(file,0,SEEK_END); std::vector<std::byte> bytes(std::ftell(file)); std::rewind(file); std::fread(bytes.data(),1,bytes.size(),file); gl.initialize(640,480,say); clocks(); StreamView view(gl); view.run(std::move(bytes));
+            std::fseek(file,0,SEEK_END); std::vector<std::byte> bytes(std::ftell(file)); std::rewind(file); std::fread(bytes.data(),1,bytes.size(),file); gl.initialize(640,480,say); clocks(); say("processor at %d MHz\n",scePowerGetArmClockFrequency()); StreamView view(gl); view.run(std::move(bytes));
             say("shown\nend\n"); for(;;) sceKernelDelayThread(1000000);
         }
         frame_file::Reader reader(file); std::array<uint32_t,4> source{0,0,640,480}; int packets=0; gl.initialize(640,480,say);
