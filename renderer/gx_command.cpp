@@ -174,12 +174,27 @@ void CommandProcessor::refresh_lights() {
         for (uint32_t k = 0; k < 3; ++k) { light.cosine[k] = value(base + 4 + k); light.distance[k] = value(base + 7 + k); light.position[k] = value(base + 10 + k); light.direction[k] = value(base + 13 + k); }
     }
 }
+void CommandProcessor::refresh_projection() {
+    std::array<float, 6> p; for (uint32_t i = 0; i < 6; ++i) p[i] = value(0x1020 + i);
+    transforms_.edit().projection = make_projection(p, xf_[0x1026]); projection_dirty_ = false; ++versions_.projection;
+}
+// Whether nothing of a kept mesh can be in the picture. Only what this needs is made up to date; the rest waits for the next draw, with its textures. Small viewports are
+// left alone: they belong to shadows and other textures. So are points and lines, whose width the vertices do not tell.
+bool CommandProcessor::outside(const Run& run) {
+    if (clip_ < 0) { const char* text = std::getenv("UC_GX_CLIP"); clip_ = text ? std::atoi(text) : sink_.at_once(); }
+    if (!clip_ || !run.box.valid || kTopology[kind(run.op)] >= 0xA8) return false;
+    if (state_dirty_) refresh_state();
+    if (projection_dirty_) refresh_projection();
+    if (const auto& v = state_->viewport; v && !((*v)[2] >= 128 && (*v)[3] >= 128)) return false;
+    const bool indexed = state_->descriptors[0] != Mode::none; const unsigned sides = run.box.outside(*transforms_, indexed);
+    if (!sides) return false;
+    ++stats.outside; if (clip_ == 1) return true;
+    if (!beyond_side(run.mesh->vertices, *transforms_, indexed, sides)) throw std::logic_error("a mesh that would be left out is in the picture");
+    return false;
+}
 void CommandProcessor::refresh() {
     if (state_dirty_) refresh_state();
-    if (projection_dirty_) {
-        std::array<float, 6> p; for (uint32_t i = 0; i < 6; ++i) p[i] = value(0x1020 + i);
-        transforms_.edit().projection = make_projection(p, xf_[0x1026]); projection_dirty_ = false; ++versions_.projection;
-    }
+    if (projection_dirty_) refresh_projection();
     if (stages_dirty_) refresh_stages();
     if (uniforms_dirty_) refresh_uniforms();
     if (lights_dirty_) refresh_lights();
@@ -360,7 +375,7 @@ bool CommandProcessor::draw_kept(Run& kept, const List& list, std::span<const st
         if (const auto again = decode_run(bytes, kept.begin, layout(kept.op & 7), true, nullptr).first; again->indices != kept.mesh->indices || std::memcmp(again->vertices.data(), kept.mesh->vertices.data(), again->vertices.size() * sizeof(Vertex)))
             if (++stats.stale <= 8) std::fprintf(stderr, "[gx-stream] a kept mesh is out of date: list %08X offset %zu, %zu vertices\n", list.address, kept.begin, again->vertices.size());
     }
-    ++stats.kept; if (!kept.mesh->indices.empty()) draw(kTopology[kind(kept.op)], kept.op & 7, kept.mesh);
+    ++stats.kept; if (!kept.mesh->indices.empty() && !outside(kept)) draw(kTopology[kind(kept.op)], kept.op & 7, kept.mesh);
     return true;
 }
 size_t CommandProcessor::run(std::span<const std::byte> bytes, size_t at, List* list) {
@@ -378,7 +393,7 @@ size_t CommandProcessor::run(std::span<const std::byte> bytes, size_t at, List* 
     auto [mesh, p] = decode_run(bytes, at, format, list != nullptr, list ? &sources : nullptr);
     ++stats.decoded; stats.decoded_vertices += mesh->vertices.size();
     if (kept) {
-        kept->end = p; kept->key = layout_key(op & 7, format); kept->mesh = mesh; kept->stamp = stamp; kept->sources.clear();
+        kept->end = p; kept->key = layout_key(op & 7, format); kept->mesh = mesh; kept->box.build(mesh->vertices); kept->stamp = stamp; kept->sources.clear();
         for (const auto& s : sources) if (s.size) kept->sources.push_back(s);
     }
     if (!mesh->indices.empty()) draw(kTopology[kind(op)], op & 7, std::move(mesh));

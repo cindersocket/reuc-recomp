@@ -7,6 +7,7 @@
 #include "gx_direct.h"
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -56,6 +57,9 @@ public:
         if (!packet.present) return;
         ++pictures_; until([&] { return shown_.load() + 1 >= pictures_; });
     }
+    // Milliseconds since the last call, if `timed` was set before the first draw: the reader waiting for the thread, the thread waiting for draws.
+    std::pair<double, double> waited() { return {held_.exchange(0) / 1e6, idle_.exchange(0) / 1e6}; }
+    bool timed = false;
     void drain() { until([&] { return read_.load() == written_.load(); }); }   // everything given so far is drawn
 
 private:
@@ -86,7 +90,14 @@ private:
     static void few(Writer& w, const gx::DrawUniform& u) { w.put(u.pixel); w.put(u.fog); w.put(u.indirect); }
 
     // The reader's side. written_ and read_ count bytes and never wrap in a run (64 bits).
+    struct Wait {
+        std::atomic<uint64_t>* to; std::chrono::steady_clock::time_point start;
+        Wait(std::atomic<uint64_t>& sum, bool on) : to(on ? &sum : nullptr), start(on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
+        ~Wait() { if (to) to->fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count())); }
+    };
     template <class Done> void until(Done done) {
+        if (done()) return;
+        const Wait wait(held_, timed);
         while (!done()) {
             waiting_.store(true); if (!done()) { wake(); space_.wait(); } waiting_.store(false);
             if (failed_.load()) std::rethrow_exception(error_);
@@ -111,7 +122,7 @@ private:
             if (read_.load(std::memory_order_relaxed) == written_.load()) {
                 if (stop_.load()) return;
                 asleep_.store(true); if (read_.load(std::memory_order_relaxed) != written_.load() || stop_.load()) { if (asleep_.exchange(false)) continue; }   // else a ring is on its way
-                bell_.wait(); continue;
+                { const Wait wait(idle_, timed); bell_.wait(); } continue;
             }
             take(!failed_.load(std::memory_order_relaxed));
         }
@@ -143,7 +154,7 @@ private:
     GxDirect& to_; std::byte* const ring_;
     gx::CurrentDraw::Versions sent_{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; bool all_rows_ = false, all_normals_ = false; uint32_t row_ = 0, normal_ = 0, quiet_ = 0; uint64_t pictures_ = 0;   // the reader's
     gx::State state_; gx::Transforms transforms_; gx::DrawUniform uniforms_; gx::TevMaterial material_; gx::BlendState blend_; std::array<Texture, 8> textures_; std::array<uint8_t, 8> wrap_{}; const std::shared_ptr<const gx::TextureBank> bank_;   // the thread's; no bank: the draws that need one are not drawn
-    alignas(64) std::atomic<uint64_t> written_{0}; alignas(64) std::atomic<uint64_t> read_{0}; std::atomic<uint64_t> shown_{0};
+    alignas(64) std::atomic<uint64_t> written_{0}; alignas(64) std::atomic<uint64_t> read_{0}; std::atomic<uint64_t> shown_{0}, held_{0}, idle_{0};
     std::atomic<bool> asleep_{false}, waiting_{false}, stop_{false}, failed_{false}; std::exception_ptr error_; Doorbell bell_, space_;
     std::thread thread_;   // last: it uses the others
 };

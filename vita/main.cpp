@@ -7,6 +7,7 @@
 #include "font5x7.h"
 #include "platform_vita.h"
 #include "profile.h"
+#include "gx_direct.h"
 #include "fatal.h"
 #include "replay.h"
 #include "vita_cores.h"
@@ -134,13 +135,13 @@ int main() {
         std::istringstream words(line); std::string name; words >> name;
         if (name == "stop") words >> options.stop_retrace;
         if (name == "env") { std::string key, value; words >> key >> value; setenv(key.c_str(), value.c_str(), 1); }   // env <NAME> <value>: the switches the other ports take from the environment
-        else if (name == "profile") { profile = true; if (int id; words >> id) profiled = id; }   // profile [guest thread]: 1 is the main thread, 4 the sound's
+        else if (name == "profile") { profile = true; if (int id; words >> id) profiled = id; }   // profile [guest thread]: 1 is the main thread, 4 the sound's, 0 the one that reads the graphics commands
         else if (name == "cores") cores = true;
         else if (name == "separate") separate = true;   // with UC_VITA_DRAW: a scene for every draw (renderer/vita_gl.h)
         else if (name == "expect") words >> expect_retrace >> expect_draws;
     }
     char text[160];
-    if (profile) { uc::vita_profile_start((root / "samples.bin").c_str()); options.on_retrace = uc::vita_profile_retrace; options.on_thread_start = [profiled](int id) { if (id == profiled) uc::vita_profile_this_thread(); }; options.on_stop = uc::vita_profile_leave; }
+    if (profile) { uc::vita_profile_start((root / "samples.bin").c_str()); options.on_retrace = uc::vita_profile_retrace; options.on_thread_start = [profiled](int id) { if (id == profiled) uc::vita_profile_this_thread(); }; options.on_stop = uc::vita_profile_leave; if (!profiled) uc::gx_reader_began = uc::vita_profile_this_thread; }
     options.on_end_step = [](const char* name) { std::fprintf(stderr, "[end] %s\n", name); std::fflush(stderr); print_at(11, (std::string("ending: ") + name + "                    ").c_str()); };
     const char* model = sceKernelGetModel() == SCE_KERNEL_MODEL_VITATV ? "Vita TV" : "Vita";
     std::snprintf(text, sizeof text, "Umbrella Chronicles speed test   %s   CPU %d MHz", model, scePowerGetArmClockFrequency());

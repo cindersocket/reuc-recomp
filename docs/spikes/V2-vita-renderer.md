@@ -403,6 +403,28 @@ It gains 2.4 ms where bodies move (the late scene) and nothing measurable elsewh
 
 Checks: all 2,924 pictures are the same in every mode. With the worker in the original order, in parallel (two runs) and held back until somebody waits (`UC_PHYSICS_HOLD=1`), the memory is the same at all 82 marks. Against the build without the worker 22 words of the library's own structures differ at mark 3480: it does not fill them, so they show what was on the stack. In the translated code nobody outside the library was found to keep a position of a body; the seven results that are kept look like handles. Other levels were not played.
 
+### Meshes outside the picture
+
+A third to a half of the draws the game sends are outside the picture. The command reader now tests the box of each kept mesh against the four sides of the view before it works out anything else of the draw (`renderer/gx_clip.h`). What such a draw would have needed waits for the next one that is drawn. Points, lines, small viewports and projections without perspective are left alone. `UC_GX_CLIP=0` draws everything, `1` leaves them out (the default where the renderer draws at once), `2` draws everything and checks each decision with every vertex.
+
+Vita TV, 500 MHz, one program, order off on on off, frame / main thread in ms:
+
+| | fight | 2400 to 2820 | late |
+|---|---|---|---|
+| everything drawn | 52.8, 53.1 / 42.1, 42.1 | 68.3, 66.3 / 54.3, 52.5 | 65.4, 65.0 / 55.0, 54.9 |
+| left out | 52.4, 52.0 / 41.3, 41.0 | 63.7, 64.2 / 51.3, 51.1 | 64.1, 63.8 / 54.0, 53.8 |
+
+The two runs with everything drawn differ by 2 ms from 2400 to 2820; in an earlier series they took 65.6 there. The gain is about 1 ms. The first version of the test, one number at a time, took 2.5 ms a picture in the reader; the present one tests four sides at once.
+
+- **The reader itself is the long part of drawing.** It waits less than 1 ms a picture for the drawing thread, which waits 12 to 30 ms for it (`UC_GX_READER_TIME=1` prints both).
+- **Where its 40 ms go in the late scene** (`profile 0` in bench.txt samples it): 18 ms replay about 1,800 lists that have not changed, 5 of them for matrices; 14 ms read 10 to 17 lists that the game writes again for every picture, 6 of them to build about 200 small meshes.
+
+Checks: with `UC_GX_CLIP=2` all 2,924 pictures are the same and no decision was wrong. A generated test plays random lists with and without leaving out.
+
+**Open:** three of the console runs of this day ended the replay and then hung while the guest threads were stopped, two of them in a program without this change. A lost wake-up is likely, not proven.
+
+**Rejected: 8003A900 beside 8003A6AC.** They share only a few words, but most of both is model groups that the helpers share already, and waiting for them.
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.

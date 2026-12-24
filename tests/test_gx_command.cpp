@@ -117,5 +117,38 @@ void kept_lists() {
     ram[0x8000 + 8] = std::byte{2}; gx::note_device_write(0x8008, 1); p.run(again.bytes); CHECK(got.draws[5].mesh->vertices[0].position[0] == 7);   // the list itself changed
     CHECK(p.stats.kept == 2 && p.stats.lists == 6);
 }
+// Lists of random triangles under random matrices, projections and colors, played with everything drawn and with the kept meshes outside the picture left out: a draw
+// that is there is the same draw, with all that was set while others were left out, and one that is missing has every corner beyond one side.
+void outside_the_picture() {
+    std::mt19937 random(11); const auto number = [&](float reach) { return (float(random() % 20001) / 10000 - 1) * reach; };
+    std::vector<Stream> pictures;
+    for (uint32_t list = 0; list < 16; ++list) {   // bytes: a matrix row, three coordinates each
+        Stream l; l.put(0x90, 1); l.put(6, 2); const bool two = list & 1; const float x = number(5), y = number(5), z = number(5), wide = 0.2f + float(list);
+        for (int i = 0; i < 6; ++i) { l.put(two && i > 2 ? 3 : 0, 1); for (const float at : {x, y, z}) l.put(bits(at + number(wide)), 4); }
+        const uint32_t address = 0x20000 + list * 0x400; std::copy(l.bytes.begin(), l.bytes.end(), ram.begin() + address); gx::note_device_write(address, uint32_t(l.bytes.size()));
+    }
+    for (int picture = 0; picture < 400; ++picture) {
+        Stream s; view(s); s.cp(0x50, 1 | 1u << 9); s.cp(0x70, 1 | 4 << 1);
+        for (uint32_t list = 0; list < 16; ++list) {
+            if (random() % 4 == 0) { const bool flat = random() % 5 == 0; s.xf(0x1020, {bits(0.5f + std::abs(number(3))), bits(number(0.3f)), bits(0.5f + std::abs(number(3))), bits(number(0.3f)), bits(-1), bits(-1), flat}); }
+            if (random() % 4 == 0) s.xf(0x100C, {random(), random()});
+            if (random() % 4 == 0) s.bp(0xE0000000 | (random() & 0x7FF7FF));
+            for (uint32_t row : {0u, 12u}) if (random() % 3) s.xf(row, {bits(number(2)), bits(number(2)), bits(number(2)), bits(number(30)), bits(number(2)), bits(number(2)), bits(number(2)), bits(number(30)), bits(number(2)), bits(number(2)), bits(number(2)), bits(number(30) - 15)});
+            s.list(0x20000 + list * 0x400, 3 + 6 * 13);
+        }
+        pictures.push_back(std::move(s));
+    }
+    Collect all, some; uint64_t outside = 0;
+    for (const auto& [mode, to] : {std::pair{"0", &all}, {"1", &some}}) { setenv("UC_GX_CLIP", mode, 1); gx::CommandProcessor p(memory(), *to); for (const auto& s : pictures) p.run(s.bytes); outside = p.stats.outside; }
+    unsetenv("UC_GX_CLIP");
+    CHECK(all.draws.size() == 400 * 16 && some.draws.size() + outside == all.draws.size() && outside > 1000 && some.draws.size() > 1000);
+    const auto equal = [](const gx::DrawPacket& a, const gx::DrawPacket& b) {
+        return a.mesh->indices == b.mesh->indices && std::equal(a.mesh->vertices.begin(), a.mesh->vertices.end(), b.mesh->vertices.begin(), b.mesh->vertices.end(), same) && !std::memcmp(&*a.uniforms, &*b.uniforms, sizeof(gx::DrawUniform))
+            && a.transforms->position_rows == b.transforms->position_rows && a.transforms->projection == b.transforms->projection && a.transforms->current == b.transforms->current;
+    };
+    size_t next = 0;
+    for (const auto& d : all.draws) { if (next < some.draws.size() && equal(d, some.draws[next])) { ++next; continue; } CHECK(gx::beyond_side(d.mesh->vertices, *d.transforms, true, 15)); }
+    CHECK(next == some.draws.size());
 }
-int main() { random_geometry(); cut_anywhere(); kept_lists(); return 0; }
+}
+int main() { random_geometry(); cut_anywhere(); kept_lists(); outside_the_picture(); return 0; }

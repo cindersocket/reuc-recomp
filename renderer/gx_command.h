@@ -1,5 +1,6 @@
 #pragma once
 #include "front_map.h"
+#include "gx_clip.h"
 #include "gx_vertices.h"
 #include <unordered_map>
 
@@ -49,7 +50,7 @@ public:
     void forget() { lists_.clear(); bound_.clear(); palettes_.clear(); loaded_.fill({}); cache_.clear(); textures_dirty_ = true; }   // decode everything again
     const auto& copies() const { return copies_; }
     void set_copy(uint32_t address, std::shared_ptr<const TexturePixels> pixels) { copies_[address] = std::move(pixels); copy_marks_ |= copy_mark(address); }
-    struct Stats { uint64_t draws = 0, vertices = 0, lists = 0, bytes = 0, kept = 0, decoded = 0, decoded_vertices = 0, stale = 0; } stats;
+    struct Stats { uint64_t draws = 0, vertices = 0, lists = 0, bytes = 0, kept = 0, decoded = 0, decoded_vertices = 0, stale = 0, outside = 0; } stats;   // outside: draws left out, they are not in the others
 private:
     struct List;
     size_t walk(std::span<const std::byte> bytes, List* list, size_t from = 0);
@@ -61,7 +62,7 @@ private:
     void color(uint32_t reg, bool konst, float low, float high);
     // Consecutive primitives of one vertex format, drawn as one mesh. In a display list the mesh is kept until the list, its arrays or their layout change.
     struct LayoutKey { std::array<uint32_t, 5> formats{}; uint32_t used = 0; std::array<uint32_t, 12> address{}; std::array<uint8_t, 12> stride{}; };   // the CP registers a layout is made of; used: a bit for each array that is read
-    struct Run { size_t begin = 0, end = 0; uint8_t op = 0; LayoutKey key; std::shared_ptr<const MeshBuffers> mesh; std::vector<Vertices::SourceRange> sources; uint32_t stamp = 0; };
+    struct Run { size_t begin = 0, end = 0; uint8_t op = 0; LayoutKey key; std::shared_ptr<const MeshBuffers> mesh; std::vector<Vertices::SourceRange> sources; uint32_t stamp = 0; ClipBox box; };
     // The commands of a list, read once: no padding, no write that repeats the one before it to the same register, values in the machine's byte order.
     struct Op { enum Kind : uint8_t { bp, color, special, cp, xf, indexed, run } kind; uint8_t reg = 0; uint16_t count = 0; uint32_t value = 0, more = 0; };   // more: the mask of bp, where the values of color and xf are in `words`
     struct List { uint32_t used = 0; uint32_t address = 0, size = 0, stamp = 0; bool parsed = false; std::vector<std::byte> bytes; std::vector<Op> ops; std::vector<uint32_t> words; std::vector<Run> runs; };
@@ -75,6 +76,8 @@ private:
     void draw(uint8_t primitive, uint8_t vat, std::shared_ptr<const MeshBuffers> mesh);
     const VertexLayout& layout(uint8_t vat);
     void refresh();
+    void refresh_projection();
+    bool outside(const Run& run);
     void refresh_state();
     void refresh_stages();
     void refresh_uniforms();
@@ -92,6 +95,7 @@ private:
     std::vector<std::byte> tmem_;
     uint32_t watch_resets_ = 0;
     using Versions = CurrentDraw::Versions; struct Verified; std::shared_ptr<Verified> verified_; void verify_versions();
+    int clip_ = -1;   // UC_GX_CLIP: 0 draw everything, 1 leave out kept meshes outside the picture (the default for a sink that draws at once), 2 only check that they are; -1: not asked yet
     bool verify_;   // UC_GX_CACHE_VERIFY=1: decode what is kept again and report differences
     // What the next draw carries. Draws share each block until a register it is made from changes.
     Shared<State> state_;

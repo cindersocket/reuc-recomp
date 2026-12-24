@@ -942,6 +942,7 @@ private:
 #ifdef __vita__
         sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),uc::vita_reader_mask());
 #endif
+        if(uc::gx_reader_began) uc::gx_reader_began();
         std::unique_lock lock(mutex_);
         for(;;) {
             idle_=true; ready_.wait(lock,[&] { return stop_ || !jobs_.empty(); }); idle_=false;
@@ -959,15 +960,15 @@ private:
     void process(Job& job) {
         // UC_GX_READER_TIME=1: the mean time a frame that the reader works, every 60 frames
         struct Timer {
-            bool on; bool present; std::chrono::steady_clock::time_point start; const size_t& lists;
+            bool on; bool present; std::chrono::steady_clock::time_point start; const size_t& lists; const uint64_t& left_out;
             ~Timer() {
                 if(!on) return;
-                static double sum=0; static int frames=0; sum+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                if(present && ++frames==60) { std::fprintf(stderr,"[reader] %.2f ms a frame, %u lists kept\n",sum/60,unsigned(lists)); sum=0; frames=0; }
+                static double sum=0; static int frames=0; static uint64_t before=0; sum+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                if(present && ++frames==60) { std::fprintf(stderr,"[reader] %.2f ms a frame, %u lists kept, %.0f draws left out\n",sum/60,unsigned(lists),double(left_out-before)/60); sum=0; frames=0; before=left_out; }
             }
         };
         static const bool timed=std::getenv("UC_GX_READER_TIME")!=nullptr;
-        const Timer timer{timed,timed && job.end && job.end->seal.present,timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{},kept_lists_};
+        const Timer timer{timed,timed && job.end && job.end->seal.present,timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{},kept_lists_,left_out_};
         const Bytes commands=join(rest_,job.commands);
 #ifdef UC_GX_TAP
         if(gx::stream_tap) { const SealParams none,&s=job.end ? job.end->seal : none; gx::stream_tap->job(commands,memory,bool(job.end),s.present,s.clear,s.black,s.display_source); }
@@ -979,7 +980,7 @@ private:
         seal.serial=packets->reserve_serial();
         if(job.end->finish) { std::lock_guard lock(finish_mutex_); finishes_[seal.serial]={job.end->finish,job.end->generation}; }
         const bool present=seal.present; seal_with(std::move(queue_),std::move(seal)); queue_=gx::DrawQueue{};
-        if(present) { processor_->end_picture(); kept_lists_=processor_->kept_lists(); }
+        if(present) { processor_->end_picture(); kept_lists_=processor_->kept_lists(); left_out_=processor_->stats.outside; }
     }
     bool at_once() const override { return uc::gx_direct!=nullptr; }
     void draw_now(const gx::CurrentDraw& draw) override { add_guest_stat(vertex_count,draw.mesh->vertices.size()); add_guest_stat(draw_count,1); uc::gx_direct->draw(draw); }
@@ -992,7 +993,7 @@ private:
     }
     bool inline_=false,discard_=false;
     bool early_=false;
-    std::deque<std::pair<uint64_t,uint64_t>> signals_; std::condition_variable signal_cv_; std::thread signaller_; uint64_t last_finish_=0; size_t kept_lists_=0;
+    std::deque<std::pair<uint64_t,uint64_t>> signals_; std::condition_variable signal_cv_; std::thread signaller_; uint64_t last_finish_=0; size_t kept_lists_=0; uint64_t left_out_=0;
     int careful_=0;   // frames whose batches the guest waits for
     std::chrono::microseconds late_{};   // UC_GX_STREAM_LATE=<microseconds>: a slow chip, to find memory the game changes before the reader has seen it
     std::unique_ptr<gx::CommandProcessor> processor_;

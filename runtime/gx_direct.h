@@ -11,4 +11,5 @@ struct GxDirect {
     virtual void sealed(const gx::FramePacket&) = 0;   // a picture copy, the end of a batch or of a frame
 };
 inline GxDirect* gx_direct = nullptr;
+inline void (*gx_reader_began)() = nullptr;   // called on the reader's thread when it starts, for a profiler
 }
