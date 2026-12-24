@@ -4,6 +4,11 @@ rem Expects ROOT, BUILD, GEN, GAME_DOL in the environment and the translator alr
 setlocal EnableExtensions
 set "CFG=%ROOT%\project\uc.cfg"
 set "HLECFG=%ROOT%\project\hle.cfg"
+rem UC_FAST=1: the fast translation (docs\building.md)
+set "FASTCFG="
+set "FASTARGS="
+if "%UC_FAST%"=="1" set "FASTCFG=%ROOT%\project\vita.cfg"
+if "%UC_FAST%"=="1" set FASTARGS=--cfg "%ROOT%\project\vita.cfg" --target vita --merge-small 40
 set "TRANSLATOR=%BUILD%\tools\translator\translator.exe"
 python -I "%ROOT%\tools\hle_cfg.py" "%ROOT%\project"
 if errorlevel 1 goto :hle_failed
@@ -15,13 +20,13 @@ findstr /x /l /c:"# translation-input: %KEY%" "%GEN%\game_sources.cmake" >nul 2>
 if not errorlevel 1 goto :cached
 rem the translator keeps every earlier generation (~50 MB each); only the one in game_sources.cmake is used
 :translate
-"%TRANSLATOR%" --dol "%GAME_DOL%" --cfg "%CFG%" --cfg "%HLECFG%" --out "%GEN%" --shard 150 --cache-key "%KEY%" > "%BUILD%\translate.log" 2>&1
+"%TRANSLATOR%" --dol "%GAME_DOL%" --cfg "%CFG%" --cfg "%HLECFG%" %FASTARGS% --out "%GEN%" --shard 150 --cache-key "%KEY%" > "%BUILD%\translate.log" 2>&1
 if errorlevel 1 goto :translate_failed
 type "%BUILD%\translate.log"
 python -I "%ROOT%\tools\prune_generations.py" "%GEN%"
 exit /b 0
 :cached
-echo generated\ is up to date
+echo %GEN% is up to date
 python -I "%ROOT%\tools\prune_generations.py" "%GEN%"
 exit /b 0
 :hle_failed

@@ -13,8 +13,8 @@
 // on core 1 it holds up the graphics reader. UC_MODEL_WORKERS=1 or 2 decides otherwise.
 #if !defined(UC_TRACE_MEM)
 #include "../doorbell.h"
+#include "../worker_thread.h"
 #include <atomic>
-#include <pthread.h>
 #include <utility>
 #ifdef __vita__
 #include "../vita_cores.h"
@@ -68,7 +68,7 @@ inline void pause(unsigned& turns) {
 #ifdef __vita__
     sceKernelDelayThread(turns < 256 ? 10 : 50);
 #else
-    sched_yield();
+    uc::yield_thread();
 #endif
 }
 bool wipe = false;   // UC_MODEL_WIPE
@@ -139,13 +139,7 @@ void* thread(void* argument) {
 void start(Split& s, int index) {
     Worker& w = s.workers[index];
     if (!w.started) {
-        pthread_attr_t attributes; pthread_attr_init(&attributes); pthread_attr_setstacksize(&attributes, 1 << 20);
-#ifdef __APPLE__
-        pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
-#endif
-        pthread_t id;
-        if (pthread_create(&id, &attributes, thread, reinterpret_cast<void*>(intptr_t(index)))) throw std::runtime_error("cannot start the model thread");
-        pthread_attr_destroy(&attributes); pthread_detach(id); w.started = true;
+        uc::start_worker(thread, reinterpret_cast<void*>(intptr_t(index)), "cannot start the model thread"); w.started = true;
     }
     w.busy = true;
     w.bell.ring();

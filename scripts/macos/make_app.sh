@@ -9,12 +9,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$ROOT/scripts/macos/localenv.sh"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
-BUILD="$ROOT/build-macos"
+BUILD="${UC_BUILD_DIR:-$ROOT/build-macos}"   # UC_FAST=1 builds elsewhere
 INSTALL="${1:-${UC_INSTALL_DIR:-}}"
 [[ -n "$INSTALL" ]] || fail "no install dir: pass one or set UC_INSTALL_DIR in local.env"
 INSTALL="$(cd "$INSTALL" && pwd)" || fail "install directory not found: $1"
 [[ -f "$INSTALL/game/DATA/sys/main.dol" ]] || fail "$INSTALL has no game/DATA/sys/main.dol (the extracted RBUE08 disc)"
-[[ -x "$BUILD/game/uc" ]] || fail "build-macos/game/uc not found: run scripts/macos/build.sh first"
+[[ -x "$BUILD/game/uc" ]] || fail "$BUILD/game/uc not found: run scripts/macos/build.sh first"
 
 echo "Installing the program into $INSTALL"
 install -m 755 "$BUILD/game/uc" "$INSTALL/uc"
@@ -23,6 +23,11 @@ install -m 755 "$BUILD/game/libSDL3.0.dylib" "$INSTALL/libSDL3.0.dylib"
 # linker's signature, and arm64 runs nothing unsigned, so both files get a new ad-hoc one.
 while read -r rpath; do install_name_tool -delete_rpath "$rpath" "$INSTALL/uc"; done < <(otool -l "$INSTALL/uc" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }')
 install_name_tool -add_rpath @executable_path "$INSTALL/uc"
+# The Vulkan SDK's loader is a framework that is found through @rpath too (Homebrew's is linked by its full path).
+if otool -L "$INSTALL/uc" | grep -q '@rpath/vulkan.framework'; then
+  vulkan="$(sed -n 's/^Vulkan_LIBRARY:[A-Z]*=//p' "$BUILD/CMakeCache.txt")"
+  install_name_tool -add_rpath "$(dirname "${vulkan%%.framework*}.framework")" "$INSTALL/uc"
+fi
 codesign --force --sign - "$INSTALL/uc" "$INSTALL/libSDL3.0.dylib" 2>/dev/null
 mkdir -p "$INSTALL/data/shaders" "$INSTALL/assets/launcher" "$INSTALL/licenses/SMAA" "$INSTALL/licenses/mimalloc" "$INSTALL/licenses/SDL3"
 cp -f "$BUILD"/game/data/shaders/*.spv "$INSTALL/data/shaders/"   # data/pipeline_cache.bin, the GPU's own cache, stays

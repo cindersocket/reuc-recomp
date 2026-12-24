@@ -69,8 +69,9 @@ When you report a problem, please say what GPU, driver and Windows version (or S
 
 ### Native execution and performance
 
-- **Native code, no emulator.** The game's PowerPC program is statically translated to native x86-64 code ahead of time and runs directly on your CPU, with its own runtime (Windows, or Linux on the Steam Deck) and a Vulkan, DirectX 11 or DirectX 12 renderer (your choice in the launcher; Vulkan on Linux) instead of the Wii's GPU.
+- **Native code, no emulator.** The game's PowerPC program is statically translated to native code (x86-64, or arm64 on a Mac) ahead of time and runs directly on your CPU, with its own runtime (Windows, Linux on the Steam Deck, macOS) and a Vulkan, DirectX 11 or DirectX 12 renderer (your choice in the launcher; Vulkan on Linux and macOS) instead of the Wii's GPU.
 - **High performance and unlocked FPS.** Frame-rate limit presets up to 240 FPS or no limit at all, instead of the original 30. The build uses ThinLTO and profile-guided optimisation, and the hot paths of the Wii SDK are replaced by native code.
+- **Optional fast build.** If you build from source on a Mac or Windows, a second way of translating the game makes it much faster with the same picture: about 50% more FPS in a quiet scene and 30% more in a heavy fight on an M4 Max. It has no online co-op, and the Windows version is untested. See [Fast build](#fast-build).
 - **Very fast loading.** Scenes, menus and chapter changes load far quicker than on the console: the game's files are read straight from your drive by native code.
 - Shaders and pipelines are warmed up before the game starts, so shader compilation does not cause stutters during play.
 - Windowed, borderless and exclusive fullscreen modes, any resolution and an adjustable internal render scale.
@@ -428,6 +429,28 @@ Short version: you need Visual Studio Build Tools (C++), LLVM / `clang-cl`, CMak
 The Linux (Steam Deck) build is cross-built from Windows with `scripts/linux/build.ps1`; see [docs/building.md](docs/building.md#building-for-linux-the-steam-deck).
 
 The macOS (Apple Silicon) and Android (AYN Thor and other arm64 handhelds) builds are made on a Mac from source; there are no release archives for them. See [Building for macOS](docs/building.md#building-for-macos-apple-silicon) and [Building for Android](docs/building.md#building-for-android-ayn-thor), including the choice of the Vulkan driver (Turnip) on Android.
+
+### Fast build
+
+The fast build translates the game with the mode made for the PS Vita port, which needs about half the processor work. The graphics, controls, mods and every frame of the picture stay the same. It is optional and is built from source only.
+
+| Mac (M4 Max, 1280x720) | First train car, played live | Recorded heavy fight |
+| --- | --- | --- |
+| Before the speed work | 231-249 FPS | 115-116 FPS |
+| Normal build | 252-263 FPS | 120-123 FPS |
+| **Fast build** | **369-381 FPS** | **148-154 FPS** |
+
+macOS shows no more pictures than the display's refresh rate (60 or 120 a second), so at normal settings the gain on a Mac is mostly a cooler, less busy processor.
+
+- **Mac:** `UC_FAST=1 scripts/macos/build.sh`. It replaces the installed game program; run the script without `UC_FAST=1` to go back.
+- **Windows:** `build.bat`, then `scripts\build-fast.bat`. It adds `dist\uc_fast.exe` next to the normal game and needs a processor with AVX2. **Nobody has built or run it on Windows yet.**
+- **No online co-op:** the fast build refuses to start a network game. Use the normal build for that.
+
+Details: [The fast translation](docs/building.md#the-fast-translation).
+
+### PS Vita and Vita TV
+
+A port is in progress and is **not playable yet**: on a real Vita TV the recorded playthrough runs at about 16 FPS on average, and the goal is a steady 30. See [vita/README.md](vita/README.md).
 
 Full instructions: [docs/building.md](docs/building.md).
 

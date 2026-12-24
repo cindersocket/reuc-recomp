@@ -9,6 +9,7 @@ dist/
 dist-raw/
 generated/
 /generated-vita/
+/generated-fast/
 /generated-vita-stream/
 *.spv
 .superpowers/

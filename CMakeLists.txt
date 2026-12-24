@@ -37,6 +37,11 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(UC_LINUX ON)
 elseif(APPLE)   # native macOS build on Apple Silicon: cmake --toolchain cmake/toolchains/macos-arm64.cmake, see scripts/macos/build.sh
+  # The Vulkan SDK's loader is a framework found through @rpath, which CMake does not add for a framework outside the build; Homebrew's is linked by its full path.
+  find_package(Vulkan REQUIRED)
+  if(Vulkan_LIBRARY MATCHES "^(.*)/[^/]+[.]framework")
+    list(APPEND CMAKE_BUILD_RPATH "${CMAKE_MATCH_1}")
+  endif()
   set(UC_MACOS ON)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")   # arm64 handhelds: cmake --toolchain cmake/toolchains/android-arm64.cmake, see scripts/android/build.sh
   set(UC_ANDROID ON)

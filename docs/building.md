@@ -16,6 +16,7 @@ This page explains how to build the port yourself, run its tests and work on it.
 - [Project layout](#project-layout)
 - [Building for Linux (the Steam Deck)](#building-for-linux-the-steam-deck)
 - [Building for macOS (Apple Silicon)](#building-for-macos-apple-silicon)
+- [The fast translation](#the-fast-translation)
 - [Building for Android (AYN Thor)](#building-for-android-ayn-thor)
 - [Making a release archive](#making-a-release-archive)
 - [Troubleshooting](#troubleshooting)
@@ -172,6 +173,17 @@ scripts/macos/build.sh
 Playing on the Mac: the app starts the game directly (there is no launcher yet), and the settings are in the in-game menu, which opens with **Tab** (Mac keyboards have no Insert key). Gamepads work through SDL. `config.json`, the saves and the logs stay in the install folder. Not on macOS yet: the Wii Remote, the upscalers and ray tracing (MoltenVK has neither `VK_EXT_dynamic_rendering_unused_attachments` nor ray queries), and 8 of the 16 GX logic operations (Metal has none: the 8 that are blending for 0/1 values are drawn with blend factors, the others as a plain copy and named once in the log as `[logic-op]`).
 
 Tests: the POSIX tests are built in `build-macos/tests/linux` (each `test_*` program is one test). The test harness runs on the Mac too: `cd scripts && python3 -m uctest run train_gameplay --exe build-macos/game/uc`.
+
+## The fast translation
+
+An option for the Mac and Windows builds: the game code comes from the translator mode made for the PS Vita (`translator --target vita`, `project/vita.cfg`), which keeps the console's registers in
+local variables. Graphics, prompts, the crosshair and mods work as in the normal build. It has **no network play**: rolling back needs entry points in the middle of functions that this translation does not have.
+
+- Mac: `UC_FAST=1 scripts/macos/build.sh` (folders `build-macos-fast/` and `generated-fast/`). It installs over the normal `uc`; run the script without `UC_FAST` to go back.
+- Windows: `build.bat` first, then `scripts\build-fast.bat`. It makes `dist\uc_fast.exe` next to the normal programs (CPUs with AVX2). **Not run on Windows yet.**
+
+Mac, M4 Max, 1280x720: 369-381 pictures a second live in the first train car (normal build 252-263) and 148-154 in the recorded heavy fight (normal build 120-123). The game itself needs about 2.5 ms of processor time a frame in that fight instead of 4.6-4.9.
+All 2,924 frames of that recording are equal to the normal build's, on arm64 and on x86-64 (under Rosetta). `docs/spikes/V1-vita-cpu-and-translator.md`, "On the desktop", has the details.
 
 ## Building for Android (AYN Thor)
 

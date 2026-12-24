@@ -519,6 +519,9 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     uc::NativeInput input2;   // the second player's input (local two-player play: CoopSession decides which devices feed it)
     std::unique_ptr<uc::NetGame> network;
     const auto local_save_root=options.save_root.empty() ? exe_dir()/"saves" : options.save_root;
+#ifdef UC_VITA_CODE   // a restored frame continues in the middle of functions, and this translation has no entries there
+    if(options.netplay) { std::fprintf(stderr,"this is the fast build (UC_FAST=1): it has no network play, use the normal build for that\n"); return 2; }
+#endif
     if(options.netplay)network=std::make_unique<uc::NetGame>(options,input,exe_path(),local_save_root);
     uc::SaveFs saves(network ? network->save_root() : local_save_root);
     uc::save_hle_init(saves);
@@ -895,7 +898,12 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             if (network) renderer.set_wake_seconds(tail*4.0/std::max<uint32_t>(1,network->tick()));   // the game draws its wake through the last four simulated pointers
             else renderer.set_wake_seconds(tail*4.0/30);   // single-player: four of the game's own 30 Hz steps, whatever the frame rate (a per-frame length shrinks to nothing at 240 FPS)
             const auto render_start=std::chrono::steady_clock::now();
-            const bool display=!pending->replay && frame_limit.ready(pending->present,render_start);
+            // UC_BENCH_SHOW_HZ=<n> (measurement): every picture is drawn, but at most n a second are handed to the window system, which on macOS holds a window to the display's
+            // refresh whatever the present mode is. "[drawn]" then counts the finished pictures.
+            static const int show_hz=[] { const char* text=std::getenv("UC_BENCH_SHOW_HZ"); return text ? std::atoi(text) : 0; }();
+            static auto last_shown=std::chrono::steady_clock::time_point{};
+            const bool show=show_hz<=0 || !pending->present || render_start-last_shown>=std::chrono::nanoseconds(1000000000/show_hz);
+            const bool display=show && !pending->replay && frame_limit.ready(pending->present,render_start);
             const auto prior_presents=renderer.presentation_count();
             const bool rendered=renderer.render(*pending,display,pending_serial);
             profile_retries+=!rendered;
@@ -903,6 +911,11 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             render_ns+=render_elapsed; last_render_ms=render_elapsed/1e6;
             if (rendered) {
             progressed = true;
+            if(show_hz>0 && pending->present && !pending->replay) {
+                static uint64_t drawn=0; static auto since=render_start; ++drawn;
+                if(display) last_shown=render_start;
+                if(const double seconds=std::chrono::duration<double>(render_start-since).count(); seconds>=1) { std::fprintf(stderr,"[drawn] fps %.1f\n",drawn/seconds); drawn=0; since=render_start; }
+            }
             // GPU slots retain immutable inputs until their fences complete; detached GX already completed logically.
             // Offline real-time play releases GX at submission; deterministic playback retains fence completion.
             static const bool finish_at_submit=(!deterministic || network) && !std::getenv("UC_FINISH_AT_GPU");

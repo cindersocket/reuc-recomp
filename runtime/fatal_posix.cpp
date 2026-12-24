@@ -34,6 +34,8 @@ static void on_signal(int signal_number, siginfo_t* info, void* context) {
     const auto* registers = static_cast<const ucontext_t*>(context);
 #if defined(__APPLE__) && defined(__aarch64__)
     const void* pc = reinterpret_cast<void*>(__darwin_arm_thread_state64_get_pc(registers->uc_mcontext->__ss));
+#elif defined(__APPLE__)   // x86-64 under Rosetta: a way to test the PC's code on a Mac
+    const void* pc = reinterpret_cast<void*>(registers->uc_mcontext->__ss.__rip);
 #elif defined(__aarch64__)   // Linux on arm64 (Android)
     const void* pc = reinterpret_cast<void*>(registers->uc_mcontext.pc);
 #else

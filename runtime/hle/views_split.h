@@ -116,13 +116,7 @@ void open(Split& s, Ctx& c, bool threaded) {   // from here on the command buffe
 void post(Split& s) {
     if (!s.threaded) { ++s.posted; return; }
     if (!s.started) {
-        pthread_attr_t attributes; pthread_attr_init(&attributes); pthread_attr_setstacksize(&attributes, 1 << 20);
-#ifdef __APPLE__
-        pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
-#endif
-        pthread_t id;
-        if (pthread_create(&id, &attributes, thread, nullptr)) throw std::runtime_error("cannot start the views thread");
-        pthread_attr_destroy(&attributes); pthread_detach(id); s.started = true;
+        uc::start_worker(thread, nullptr, "cannot start the views thread"); s.started = true;
     }
     ++s.posted; s.bell.ring();
 }
@@ -440,4 +434,7 @@ bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set 
     hle_GameLoop(c);
     return true;
 }
+#else   // the desktop's own graphics front end: the views stay on the game's thread
+bool views_thread(const Ctx&) { return false; }
+void views_finish() {}
 #endif

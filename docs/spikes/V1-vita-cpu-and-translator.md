@@ -530,3 +530,34 @@ The same with `UC_GX_STREAM_DISCARD=1`, where the reader throws the commands awa
 
 - With the reader's core free, the threads are worth 9 ms. A cheaper reader and the threads belong together.
 - **50 ms remain without any graphics work at all.** A renderer alone cannot reach 33.3 ms: the game's own thread (42 ms with everything moved away) has to lose at least 10 ms more, and drawing has to fit beside it.
+
+## On the desktop (2026-12-24)
+
+Mac, M4 Max. "Before" is 89f77c2, the last state before the speed work. CPU: `uc_replay`, recorded fight to retrace 2400, two rounds, whole process. Live: `uctest run perf`, 1280x720, first train car, every
+picture drawn (`UC_BENCH_SHOW_HZ=30`: macOS holds a window to the display's refresh, so only 30 a second are shown). These are wall-clock runs on one machine that was also in use, not the protocol of
+`docs/testing/performance-measurement.md`: good for differences of this size, not for a few percent.
+
+| | instructions, billion | ms a frame near the end | live pictures a second |
+|---|---|---|---|
+| Before | 59.7, 60.2 | 5.0, 5.4 | 243-255 |
+| Shared changes only (the normal build) | 55.1-55.9 | 4.6-4.9 | 249-256 |
+| Vita translation, desktop graphics front end (`UC_FAST=1`) | 33.0, 33.3 | 2.5 | 303-327 |
+| The same with `UC_MODEL_SPLIT=2 UC_PHYSICS_SPLIT=2` | 33.4, 33.6 | 2.3 | 282 (one run) |
+| Vita translation and raw command stream | 24.1-24.7 | 1.5-1.7 | 373-377 |
+| The same with models, views and physics on other cores | 25.6 | 1.2 | 385-389 |
+
+The three builds that matter were measured again on a quieter machine, one at a time in alternation. Live: the middle of eight one-second counts, three rounds. Fight: the recorded inputs played in the real game with
+the picture drawn (`--deterministic --demo-play`), game seconds 22 to 40, two rounds; the same 28,241 draws a second in every run.
+
+| | live, first train car | recorded heavy fight |
+|---|---|---|
+| Before | 249, 231, 249 | 116, 115 |
+| Normal build | 261, 252, 263 | 120, 123 |
+| `UC_FAST=1` | 381, 369, 381 | 154, 148 |
+
+Compare the live numbers within one table only: the first one was taken under more load, and its last two rows were not measured again.
+
+- **Taken for the desktop: the third row.** Draws, frames (0 of 2,924 differ) and checkpoints equal the normal build's, on arm64 and x86-64.
+- **Not taken yet: the raw command stream.** A draw read from the stream does not know which game function made it (`callsite`). The desktop finds the crosshair (late aim, reticle styles) and the button prompts by
+  that. Passing the function along in the stream would open the last two rows.
+- The extra cores are off on the desktop: no gain without the stream.

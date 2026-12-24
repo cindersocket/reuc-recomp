@@ -150,7 +150,7 @@ if(APPLE AND TARGET translator)   # the platform that has the translator; ctest 
     endif()
     list(APPEND uc_vitacheck_files ${uc_vitacheck_dir}/programs.part${i}.cpp)
   endforeach()
-  add_custom_command(OUTPUT ${uc_vitacheck_files} COMMAND vitacheck_gen ${uc_vitacheck_dir}/programs.cpp ${UC_VITACHECK_SEED} "none" 40 > ${uc_vitacheck_dir}/shapes.txt DEPENDS vitacheck_gen VERBATIM)
+  add_custom_command(OUTPUT ${uc_vitacheck_files} COMMAND $<TARGET_FILE:vitacheck_gen> ${uc_vitacheck_dir}/programs.cpp ${UC_VITACHECK_SEED} "none" 40 > ${uc_vitacheck_dir}/shapes.txt DEPENDS vitacheck_gen VERBATIM)
   # its own copy of the runtime files: the whole program must be compiled for translated code of the Vita mode
   add_executable(test_ppc_vita ../test_ppc_vita.cpp ../mmio_stub.cpp ${uc_vitacheck_files} ${R}/dispatch.cpp ${R}/trace.cpp ${R}/clock.cpp ${R}/guest_mem_posix.cpp ${R}/fatal_posix.cpp ${R}/crash_report_posix.cpp)
   target_compile_definitions(test_ppc_vita PRIVATE UC_VITA_CODE=1)

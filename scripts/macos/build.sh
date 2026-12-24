@@ -2,12 +2,22 @@
 # Native macOS (Apple Silicon) build: the translator, the translation of main.dol, then the game.   usage: scripts/macos/build.sh [cmake target...]
 # The macOS counterpart of build.bat and scripts/translate.bat. Without targets it builds uc and installs it into UC_INSTALL_DIR with
 # "Umbrella Chronicles.app" (scripts/macos/make_app.sh), as build.bat copies dist there. Logs go to build-macos/.
+# UC_FAST=1 builds the fast translation (docs/building.md, "The fast translation") in build-macos-fast/ and generated-fast/; it has no network play.
 # Needs: Homebrew cmake, ninja, sdl3, molten-vk, vulkan-loader, vulkan-headers (ccache optional), Python 3, and slangc (UC_SLANGC in local.env,
 # slangc on PATH, or the Vulkan SDK's when VULKAN_SDK is set).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD="$ROOT/build-macos"
 GEN="$ROOT/generated"
+FAST_TRANSLATE=(); FAST_CMAKE=()
+if [[ "${UC_FAST:-0}" == 1 ]]; then
+  BUILD="$ROOT/build-macos-fast"; GEN="$ROOT/generated-fast"
+  export FASTCFG="$ROOT/project/vita.cfg"
+  FAST_TRANSLATE=(--cfg "$FASTCFG" --target vita --merge-small 40)
+  FAST_CMAKE=(-DUC_VITA_CODE=ON "-DUC_GENERATED_DIR=$GEN")
+else
+  unset FASTCFG
+fi
 TARGETS=("$@")
 INSTALL_APP=0
 [[ ${#TARGETS[@]} -gt 0 ]] || { TARGETS=(uc); INSTALL_APP=1; }
@@ -28,7 +38,7 @@ for tool in cmake ninja python3; do command -v "$tool" >/dev/null || fail "$tool
 mkdir -p "$BUILD"
 
 configure() {
-  cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release --toolchain "$ROOT/cmake/toolchains/macos-arm64.cmake" "-DUC_SLANGC=$SLANGC" \
+  cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release --toolchain "$ROOT/cmake/toolchains/macos-arm64.cmake" "-DUC_SLANGC=$SLANGC" ${FAST_CMAKE[@]+"${FAST_CMAKE[@]}"} \
     > "$BUILD/configure.log" 2>&1 || { tail -30 "$BUILD/configure.log"; fail "configure failed (see $BUILD/configure.log)"; }
 }
 
@@ -43,10 +53,10 @@ export GAME_DOL TRANSLATOR="$BUILD/tools/translator/translator" CFG="$ROOT/proje
 python3 -I "$ROOT/tools/hle_cfg.py" "$ROOT/project" || fail "hle.cfg generation failed"
 KEY="$(python3 -I "$ROOT/tools/translate_key.py")" || fail "could not hash inputs for the translate cache"
 if [[ -f "$GEN/game_sources.cmake" ]] && grep -qxF "# translation-input: $KEY" "$GEN/game_sources.cmake"; then
-  echo "generated/ is up to date"
+  echo "$(basename "$GEN")/ is up to date"
 else
   # the translator keeps every earlier generation (~50 MB each); only the one in game_sources.cmake is used
-  "$TRANSLATOR" --dol "$GAME_DOL" --cfg "$CFG" --cfg "$HLECFG" --out "$GEN" --shard 150 --cache-key "$KEY" > "$BUILD/translate.log" 2>&1 \
+  "$TRANSLATOR" --dol "$GAME_DOL" --cfg "$CFG" --cfg "$HLECFG" ${FAST_TRANSLATE[@]+"${FAST_TRANSLATE[@]}"} --out "$GEN" --shard 150 --cache-key "$KEY" > "$BUILD/translate.log" 2>&1 \
     || { cat "$BUILD/translate.log"; fail "translation failed"; }
   cat "$BUILD/translate.log"
 fi
@@ -58,7 +68,7 @@ cmake --build "$BUILD" --target "${TARGETS[@]}" 2>&1 | tee "$BUILD/build.log" ||
 
 if [[ $INSTALL_APP -eq 1 ]]; then
   echo "[5/5] Installing into $UC_INSTALL_DIR"
-  "$ROOT/scripts/macos/make_app.sh" "$UC_INSTALL_DIR"
+  UC_BUILD_DIR="$BUILD" "$ROOT/scripts/macos/make_app.sh" "$UC_INSTALL_DIR"
 else
   echo "[5/5] Skipping the install (targets given)"
 fi

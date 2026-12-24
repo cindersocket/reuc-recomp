@@ -110,6 +110,15 @@ binary and a setting that turns the helpers off (an environment variable), `pyth
 layout differs, the noise is the run-to-run 0.3-0.7%; `--repeat 4` and more gives a verdict with an interval). Tried and rejected this way: the AX voices mixed on three helper threads
 (exact, 82% of the frames, but the mixing is about 150 microseconds and waking sleeping threads costs about 50: no gain).
 
+## A first look on a Mac
+
+There are no guest counters on macOS, so this only shows large differences (10% and more); it does not replace the protocol above. macOS holds a window to the display's refresh rate even without a frame limit.
+`UC_BENCH_SHOW_HZ=30` draws every picture but shows only 30 a second, and the `[drawn] fps` lines of the log then count the finished pictures:
+
+    cd scripts && UC_BENCH_SHOW_HZ=30 python3 -m uctest run perf --measure 8 --god --skip-tutorials --exe <uc>
+
+Run the builds one at a time in alternation, at least three rounds, and compare the middle values.
+
 ## What the instruction count does not weigh
 
 An instruction counts as one whatever it costs. Pairs that the processor fuses (a compare of memory with zero and its branch) and perfectly predicted branches are nearly free in time, and

@@ -42,7 +42,7 @@ extern const uc::FnEntry uc_functions[];
 extern const size_t uc_function_count;
 extern const uint32_t uc_text_begin, uc_text_end;
 
-#ifdef UC_GX_STREAM
+#ifdef UC_VITA_CODE
 void views_finish();   // runtime/hle/views_split.h
 void physics_finish();   // runtime/hle/physics_split.h
 #endif
@@ -168,7 +168,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
                 switches_before = switches;
             }
             if (options.digest) {
-#if defined(UC_GX_STREAM) && !defined(UC_TRACE_MEM)
+#if defined(UC_VITA_CODE) && !defined(UC_TRACE_MEM)
                 views_finish(); physics_finish();
 #endif
                 ax_join_mixer(sched.irq_ctx());   // a sound frame that is still being mixed belongs to this moment

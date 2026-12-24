@@ -59,12 +59,7 @@ bool beside(Ctx& c, void (*step)(Ctx&)) {
     if (!s.mode || uc::rollback_memory_base) return false;
     ready(c);
     if (!s.started) {
-        pthread_attr_t attributes; pthread_attr_init(&attributes); pthread_attr_setstacksize(&attributes, 1 << 20);
-#ifdef __APPLE__
-        pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
-#endif
-        pthread_t id; if (pthread_create(&id, &attributes, thread, nullptr)) throw std::runtime_error("cannot start the physics thread");
-        pthread_attr_destroy(&attributes); pthread_detach(id); s.started = true;
+        uc::start_worker(thread, nullptr, "cannot start the physics thread"); s.started = true;
     }
     s.ctx = c; s.ctx.r[1] = uc::kPhysicsStackTop - 16; ppc::wr32(s.ctx, s.ctx.r[1], 0);
     s.polls = c.poll_count; s.game = &c; s.step = step; s.wanted = false; s.open = true; s.busy = true;

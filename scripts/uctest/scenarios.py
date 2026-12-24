@@ -208,7 +208,9 @@ def gamepad(g, args):
         g.pad_button(0, frames=40, wait=False)   # interact held
         g.advance(6)
         for _ in range(6):
-            g.pad_gyro(-4.0, 0); g.advance(1); g.pad_gyro(0, 0); g.advance(2)
+            for _ in range(3):   # a pad streams its samples; the game ignores one that comes over 50 ms after the last, which a lone sample does on a 60 Hz display
+                g.pad_gyro(-4.0, 0)
+            g.pad_gyro(0, 0); g.advance(2)
         if not any(a["name"] == "Knife" and a["accepted"] for a in g.actions()):
             g.fail("a gyro swing with interact held did not swing the knife", "gyro knife")
         g.set_gamepad(gyro={"mode": "off"})
