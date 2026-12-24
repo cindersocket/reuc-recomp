@@ -1,5 +1,7 @@
 #include "draw.h"
 #include "gx_direct.h"
+#include "gx_relay.h"
+#include "vita_cores.h"
 #include "vita_gl.h"
 #include <psp2/kernel/processmgr.h>
 #include <psp2/io/stat.h>
@@ -17,7 +19,7 @@ void say(const char* format,...) { va_list a; va_start(a,format); std::vfprintf(
 namespace {
 struct Direct final : uc::GxDirect {
     uc::VitaGl gl; bool ready=false; uint64_t frames=0,since=0;
-    void start() {   // here: on the reader's thread
+    void start() {   // here: on the thread that draws
         if(ready) return; ready=true;
         vglInitExtended(0,960,544,24*1024*1024,SCE_GXM_MULTISAMPLE_NONE); shark_install_log_cb([](const char* m,shark_log_level l,int line) { if(l==SHARK_LOG_ERROR) say("[draw] compiler, line %d: %s\n",line,m); });
         vglWaitVblankStart(GL_FALSE); gl.keep_programs("ux0:data/umbrella/programs.bin"); gl.initialize(640,480,say); since=sceKernelGetProcessTimeWide();
@@ -37,4 +39,10 @@ struct Direct final : uc::GxDirect {
     }
 };
 }
-void uc::vita_draw(bool separate) { static Direct direct; direct.gl.separate_draws=separate; gx_direct=&direct; }
+// A thread of its own draws while the reader goes on: on the system's core where a plugin opens it to programs. UC_DRAW_CORE=<0..3>: on that core; -: the reader's thread draws, as without the plugin.
+void uc::vita_draw(bool separate) {
+    static Direct direct; direct.gl.separate_draws=separate; gx_direct=&direct; const char* text=std::getenv("UC_DRAW_CORE");
+    const int core=text ? (text[0]>='0' && text[0]<='3' ? text[0]-'0' : -1) : vita_fourth_core() ? 3 : -1; if(core<0) return;
+    static DrawRelay relay(direct,[core] { const int rc=sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),core==3 ? SCE_KERNEL_CPU_MASK_SYSTEM : vita_core_mask(core)); say("[draw] own thread, core %d, %08X\n",core,unsigned(rc)); });
+    gx_direct=&relay;
+}

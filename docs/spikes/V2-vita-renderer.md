@@ -258,3 +258,19 @@ Same program, order off on on off, frame / main thread in ms:
 The game's thread gains everywhere. The frame gains only in the late scenes, and there the two runs differ by 2 ms; elsewhere the reader decides.
 
 **The reader now** (busiest recorded picture, with drawing, `frame_view`): 25 million cycles, of which 6 million wait for data. No function has more than 8% of the samples; 26% are in the system and its libraries. No single function is left whose removal would halve it.
+
+### Drawing on a thread of its own
+
+`runtime/gx_relay.h`: the reader writes each draw into a ring, with only the parts of its state that have another version than in the draw before, and a second thread keeps a copy of the state and draws. At the end of a picture the reader waits until the picture before is drawn, so no picture queues behind another. The thread has the system's core, where a plugin opens it; otherwise the reader's thread draws as before (`UC_DRAW_CORE`).
+
+Frame / main thread in ms, same program:
+
+| | Fight | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| The reader draws (two runs) | 58.4, 58.2 / 41.4, 41.2 | 72.1, 72.2 / 52.7, 52.6 | 72.7, 72.9 / 57.6, 57.6 |
+| Own thread on core 3 (two runs) | 54.9, 54.7 / 44.1, 44.5 | 68.4, 68.1 / 55.7, 55.5 | 71.2, 71.3 / 59.9, 59.8 |
+| The same with one model helper (one run) | 56.1 / 46.5 | 70.3 / 58.7 | 73.9 / 62.8 |
+
+On core 2 it was slower than without the thread. The reader's own time falls by 12 to 14 ms, the frame by 1.6 to 4.1, because the game's thread gets 2 to 3 ms slower. Why is not known: the four cores share 2 MB of cache and the memory, but locks are possible too. Not measured either: the time from the trigger to the display.
+
+Checks: `test_gx_relay` gives random draws to a sink both ways (also run with the address and thread sanitizers); all 1.4 million calls of the recording gave the same in a private build that compared both ways; six pictures of the console were looked at.
