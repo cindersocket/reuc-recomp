@@ -77,6 +77,11 @@ int main() {
     CHECK(d.read(d.entry_of("Data"), buf, 4, 0) == -1);  // directory
     CHECK(d.read(999, buf, 4, 0) == -1);
 
+#ifdef UC_VITA_CODE
+    write_file(root / "Data/sound/stream/test.brstm", 70000);
+    CHECK(d.open_root(root));
+    a = d.entry_of("Data/a.bin");
+#endif
     // HLE glue
     Fix f; Ctx& c = f.c;
     uc::Sched s(c.mem);
@@ -86,6 +91,29 @@ int main() {
     s.irq_ctx().r[1] = 0x817EFF00;
     uc::dvd_hle_init(d);
     uc::Thread* m = s.create(0, 16, [&](Ctx& t) {
+#ifdef UC_VITA_CODE
+        const auto stream = root / "Data/sound/stream/test.brstm";
+        const auto open_stream = [&] {
+            t.r[3] = d.entry_of("Data/sound/stream/test.brstm"); t.r[4] = 0x80361000;
+            hle_DVDFastOpen(t); CHECK(t.r[3] == 1);
+        };
+        const auto read_stream = [&](uint32_t at, uint32_t length) {
+            t.r[3] = 0x80361000; t.r[4] = 0x80362000; t.r[5] = length; t.r[6] = at;
+            hle_DVDReadPrio(t); return t.r[3];
+        };
+        open_stream();
+        for (uint32_t at : {0u, 512u, 65512u, 69984u, 0u}) {
+            CHECK(read_stream(at, 32) == 32);
+            for (unsigned j = 0; j < 32; ++j)
+                CHECK(rd8(t, 0x80362000 + j) == (at+j < 70000 ? pat(at+j) : 0));
+        }
+        CHECK(read_stream(70000, 32) == uint32_t(-1));
+        t.r[3] = 0x80361000; hle_DVDClose(t);
+        { std::fstream changed(stream, std::ios::in | std::ios::out | std::ios::binary); changed.put('Z'); }
+        open_stream();
+        CHECK(read_stream(0, 32) == 32 && rd8(t, 0x80362000) == 'Z');
+        t.r[3] = 0x80361000; hle_DVDClose(t);
+#endif
         put_cstr(t, 0x80360000, "/Data/a.bin");
         t.r[3] = 0x80360000; hle_DVDConvertPathToEntrynum(t);
         CHECK(int(t.r[3]) == a);

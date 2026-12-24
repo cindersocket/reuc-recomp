@@ -334,6 +334,23 @@ What else is in the thread: 0.7 ms of waiting for the mixer, which has only just
 
 **Rejected: heavy models first.** The cores take the models of a group in the order of the list, and the heaviest often come last. Simulated with the measured cost of every model: the list order is 10% above the ideal, but starting the two helpers on the two heaviest models of an earlier frame wins only 3% of it, about 0.4 ms a frame. A full sort by cost would win most of the rest, but the models that make sounds or draw random numbers must wait for all earlier ones, and with all cores in such a wait nothing would go on.
 
+### Voices: one read instead of many
+
+The slowest steps of the recording were those in which a voice starts. The game opens the file, reads two headers and then several small blocks, all in one step and synchronously, and every read opened the file again: about 9 ms each on the console, while no other guest thread may run. Reads from `Data/sound/stream/*.brstm` now go through two blocks of 64 KB (`runtime/hle/dvd.cpp`; `UC_VITA_STREAM_CACHE=0` off, 2 reads again and compares). Opening or closing the file drops its block.
+
+| | Off | On |
+|---|---|---|
+| Slowest step from 3600 to 4140 (older program, two runs each) | 221, 218 ms | 123, 120 ms |
+| That step, 4074 | 221, 218 ms | 94, 94 ms |
+| 99th percentile of the steps there | 124, 119 ms | 107, 110 ms |
+| Frame now, fight | 53.1, 53.3 ms | 53.4, 52.8 ms |
+| Frame now, 2400 to 2820 | 66.6, 67.1 ms | 65.9, 66.1 ms |
+| Frame now, 3720 to 4080 | 69.6, 69.6 ms | 68.2, 68.1 ms |
+
+Check: value 2 over the full recording finds no block that differs (63 blocks read, 213 reads served from them), all 2,924 frames are the same with 1 and 2, and `test_dvd` covers the ends of a block and of a file and a file that changed between two openings.
+
+Open: on the Wii a synchronous read stops only the thread that asked. Here it stops the game until the block is there.
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.

@@ -4,6 +4,8 @@
 #include "hle/os.h"
 #include "hle/os_layout.h"
 #include <chrono>
+#include <algorithm>
+#include <cstdlib>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -46,6 +48,47 @@ std::thread g_thread;
 bool g_stopping = true;
 std::set<uint32_t> g_cancelled;   // command blocks whose in-flight read was cancelled (baton holder only)
 std::map<uint32_t, DvdFs::Snapshot> g_open;   // file info address -> the version of the file that was opened there (guarded by g_m)
+
+#ifdef UC_VITA_CODE
+// The guest opens a voice, then asks for two headers and several small blocks
+// in the same step. Only the guest holding the baton touches these buffers.
+// Every read opens the file again, which costs a Vita about 9 ms.
+// UC_VITA_STREAM_CACHE: 0 off, 1 on (default), 2 reads every block again and compares.
+struct StreamBlock {
+    int entry = -1;
+    uint32_t handle = 0, start = 0, size = 0;
+    uint8_t data[65536];
+};
+StreamBlock streams[2];
+unsigned next_stream = 0;
+int stream_mode = 0;
+uint32_t stream_fills = 0, stream_hits = 0;
+
+void forget_stream(uint32_t handle) {
+    for (auto& b : streams) if (b.handle == handle) b.entry = -1;
+}
+bool read_stream(uint32_t handle, const DvdFs::Snapshot& file, uint32_t offset,
+                 uint32_t len, std::vector<uint8_t>& dst) {
+    if (!len || len > sizeof streams[0].data || offset >= file.size ||
+        uint64_t(offset) + len >= uint64_t(file.size) + 32) return false;
+    const auto n = std::min(len, file.size - offset);
+    for (auto& b : streams) {
+        if (b.handle != handle || b.entry != file.entry) continue;
+        if (offset < b.start || uint64_t(offset) + n > uint64_t(b.start) + b.size) {
+            b.size = 0;
+            const auto wanted = std::min<uint32_t>(sizeof b.data, file.size - offset);
+            if (g_fs->read(file, b.data, wanted, offset) != wanted) return false;
+            b.start = offset;
+            b.size = wanted;
+            ++stream_fills;
+        } else ++stream_hits;
+        dst.assign(len, 0);
+        std::memcpy(dst.data(), b.data + (offset - b.start), n);
+        return true;
+    }
+    return false;
+}
+#endif
 
 // The version of the file a command block opened, or, for a block this layer never opened (a guest-built file info), what the entry holds now.
 std::optional<DvdFs::Snapshot> open_version(uint32_t file_info, int entry) {
@@ -99,6 +142,9 @@ std::shared_ptr<const DvdSnapshot> dvd_checkpoint() {
 }
 void dvd_restore(const DvdSnapshot& saved) {
     std::lock_guard lock(g_m);
+#ifdef UC_VITA_CODE
+    for (auto& b : streams) b.entry = -1;
+#endif
     g_open=saved.open; g_cancelled=saved.cancelled; g_stats=saved.stats;
 }
 void dvd_hle_shutdown() {
@@ -109,10 +155,19 @@ void dvd_hle_shutdown() {
     }
     g_cv.notify_all();
     if (g_thread.joinable()) g_thread.join();
+#ifdef UC_VITA_CODE
+    if (g_fs && stream_mode) std::fprintf(stderr, "[stream-cache] fills=%u hits=%u\n", stream_fills, stream_hits);
+    for (auto& b : streams) b.entry = -1;
+#endif
     g_fs = nullptr;
 }
 void dvd_hle_init(DvdFs& fs) {
     dvd_hle_shutdown();
+#ifdef UC_VITA_CODE
+    const char* text = std::getenv("UC_VITA_STREAM_CACHE");
+    stream_mode = text && text[0] >= '0' && text[0] <= '2' && !text[1] ? text[0]-'0' : 1;
+    stream_fills = stream_hits = next_stream = 0;
+#endif
     g_fs = &fs; g_cancelled.clear();
     { std::lock_guard lock(g_m); g_open.clear(); }
     { std::lock_guard lock(g_m); g_stopping = false; g_stats = {}; }
@@ -151,6 +206,13 @@ static void open_entry(ppc::Ctx& c, int e, uint32_t fi) {
     ppc::wr32(c, fi + layout::kCbState, 0);                 // DVD_STATE_END
     { std::lock_guard lock(g_m); ++g_stats.opens; }
     const auto path = g_fs->path_of(e);
+#ifdef UC_VITA_CODE
+    forget_stream(fi);
+    if (stream_mode && path.starts_with("Data/sound/stream/") && path.ends_with(".brstm")) {
+        auto& b = streams[0].entry < 0 ? streams[0] : streams[1].entry < 0 ? streams[1] : streams[next_stream++ % 2];
+        b.handle = fi; b.entry = e; b.size = 0;
+    }
+#endif
     note_area(path);
     if (g_log || g_log_opens) std::fprintf(stderr, "[dvd] open %s\n", path.c_str());
     c.r[3] = 1;
@@ -158,6 +220,9 @@ static void open_entry(ppc::Ctx& c, int e, uint32_t fi) {
 void hle_DVDFastOpen(ppc::Ctx& c) { open_entry(c, int(c.r[3]), c.r[4]); }
 void hle_DVDOpen(ppc::Ctx& c) { open_entry(c, g_fs->entry_of(cstr(c, c.r[3])), c.r[4]); }
 void hle_DVDClose(ppc::Ctx& c) {
+#ifdef UC_VITA_CODE
+    forget_stream(c.r[3]);
+#endif
     { std::lock_guard lock(g_m); g_open.erase(c.r[3]); }
     c.r[3] = 1;
 }
@@ -169,7 +234,18 @@ void hle_DVDReadPrio(ppc::Ctx& c) {
     if (!guest_range_ok(buf, len)) fatal("DVDReadPrio into an invalid guest buffer %08X+%u", buf, len);
     if (g_log) std::fprintf(stderr, "[dvd] read %s offset %u length %u\n", g_fs->path_of(e).c_str(), off, len);
     std::vector<uint8_t> data;
-    int64_t n = read_padded(open_version(fi, e), data, len, off);
+    const auto version = open_version(fi, e);
+#ifdef UC_VITA_CODE
+    const bool cached = stream_mode && version && read_stream(fi, *version, off, len, data);
+    if (cached && stream_mode == 2) {
+        std::vector<uint8_t> check;
+        if (read_padded(version, check, len, off) < 0 || check != data)
+            fatal("stream cache mismatch entry %d offset %u length %u", e, off, len);
+    }
+    int64_t n = cached ? int64_t(len) : read_padded(version, data, len, off);
+#else
+    int64_t n = read_padded(version, data, len, off);
+#endif
     if (n < 0) { c.r[3] = uint32_t(-1); return; }
     std::memcpy(ppc::hp(c, buf), data.data(), len);
     gx::note_device_write(buf,len);
