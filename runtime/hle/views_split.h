@@ -40,6 +40,7 @@ struct Split {
     bool open = false;          // started and not waited for yet; the game's thread only
     uint32_t arcs = 0, arcs_step = 0;   // the update of the arcs that waits for the views: its object (0: none) and time step
     uint32_t particles = 0;     // frames that had their particles here (UC_VIEWS_TIME)
+    uint32_t flags = 0;         // the library's state that views_copy_clear has to change after the views; 0: none
     bool drops = false;         // the views may drop a segment of an arc
     bool threaded = false;      // the worker draws this frame
     bool draw_done = false;     // the views have come to their draw-done
@@ -197,6 +198,19 @@ void lists(Ctx& c) {
 bool views_thread(const Ctx& c) { const auto& steps = views_split::state.steps; const auto at = reinterpret_cast<uintptr_t>(&c); return at >= reinterpret_cast<uintptr_t>(steps) && at < reinterpret_cast<uintptr_t>(steps + std::size(steps)); }
 // Draw-done and the sound update of the views: the game's thread does them. The time step (801582C8) too: every part of the logic sets it again.
 bool views_draw_done(Ctx& c) { if (!views_thread(c)) return false; views_split::state.draw_done = true; return true; }
+// GXSetCopyClear, the colour and depth of the next clear. Its commands go behind those of the views, as all of the logic's. The rest is a flag of the library (no register was the last thing sent),
+// which the views use and change: it is written when they are done. UC_VIEWS_CLEAR=0: the game's thread waits for the views instead.
+bool views_copy_clear(Ctx& c) {
+    using namespace views_split;
+    Split& s = state;
+    if (views_thread(c) || !s.open) return false;
+    static const bool beside = [] { const char* text = std::getenv("UC_VIEWS_CLEAR"); return !text || text[0] != '0'; }();
+    if (!beside || &c != s.game) { views_wait(c, 0x802855C8u); return false; }
+    const uint32_t color = c.r[3], words[] = {0x4F000000u | ppc::rd8(c, color + 3) << 8 | ppc::rd8(c, color), 0x50000000u | ppc::rd8(c, color + 1) << 8 | ppc::rd8(c, color + 2), 0x51000000u | (c.r[4] & 0xFFFFFFu)};
+    for (const uint32_t word : words) { uc::gx_stream_write(*c.gx, 1, 0x61); uc::gx_stream_write(*c.gx, 4, word); }
+    c.r[3] = ppc::rd32(c, c.r[2] - 8968); s.flags = c.r[3] + 2;
+    return true;
+}
 void views_wait(Ctx& c, uint32_t at) {
     using namespace views_split;
     Split& s = state;
@@ -205,6 +219,7 @@ void views_wait(Ctx& c, uint32_t at) {
     s.open = false; const Time asked = now();
     finish(s);
     if (timing() && s.views) measure(s, at, asked);
+    struct Flags { Ctx& c; Split& s; ~Flags() { if (s.flags) ppc::wr16(c, std::exchange(s.flags, 0), 0); } } flags{c, s};
     if (s.error) std::rethrow_exception(std::exchange(s.error, nullptr));
     const Time caught_up = now();
     if (s.copied) gx_stream_wait_present();   // the game waited here for draw-done before it changed anything the picture is made of
@@ -231,6 +246,20 @@ void views_wait(Ctx& c, uint32_t at) {
         ppc::wr32(c, kTimeStep, s.arcs_step); call(c, 0x8015FE34u, 0x801AEEC0u, std::exchange(s.arcs, 0)); ppc::wr32(c, kTimeStep, step);
         const auto later = c.poll_count; c = kept; c.poll_count = later;
     }
+}
+// Waits for the steps before the views, which make the last picture, and until the reader has everything the picture is made of. The views go on. UC_VIEWS_PICTURE=0: waits for the views too.
+void views_wait_picture(Ctx& c, uint32_t at) {
+    using namespace views_split;
+    Split& s = state;
+    if (views_thread(c) || !s.open) return;
+    static const bool on = [] { const char* text = std::getenv("UC_VIEWS_PICTURE"); return !text || text[0] != '0'; }();
+    if (!on || !s.views || &c != s.game) { views_wait(c, at); return; }
+    const uint32_t before = s.posted - 1;   // the views are the last step
+    const auto due = [&] { return int32_t(s.finished.load(std::memory_order_acquire) - before) < 0; };
+    if (s.threaded) for (unsigned turns = 0; due();) model_split::pause(turns);
+    else while (due()) run(s);
+    if (s.error || !s.copied) return;   // an error is thrown by views_wait
+    const Time asked = now(); gx_stream_wait_present(); s.read += since(asked); s.copied = false;
 }
 // 8015FE34 moves the arcs, which the views draw late, and nothing in the logic needs the result: it runs as soon as the views are done.
 bool views_arcs(Ctx& c) {

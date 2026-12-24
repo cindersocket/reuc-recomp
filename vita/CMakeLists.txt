@@ -13,8 +13,8 @@ add_compile_options(-mthumb -ffp-contract=off -ffunction-sections -fdata-section
 set(UC_VITA_PGO "" CACHE STRING "profile-guided build (scripts/vita/pgo.sh): generate = count branches and write them to the console's memory card, use = build with the .gcda files next to the objects")
 if(UC_VITA_PGO STREQUAL "generate")
   add_compile_options(-fprofile-arcs -fprofile-info-section=gcov_info -fprofile-update=single)
-elseif(UC_VITA_PGO STREQUAL "use")   # partial training: what the profiled run never reached is compiled as usual, not for size
-  add_compile_options(-fbranch-probabilities -fprofile-partial-training -Wno-coverage-mismatch -Wno-missing-profile)
+elseif(UC_VITA_PGO STREQUAL "use")   # partial training: what the profiled run never reached is compiled as usual, not for size. Correction: several threads count without locks, so the counts do not add up exactly
+  add_compile_options(-fbranch-probabilities -fprofile-partial-training -fprofile-correction -Wno-coverage-mismatch -Wno-missing-profile)
 elseif(UC_VITA_PGO)
   message(FATAL_ERROR "UC_VITA_PGO is generate, use or empty, not ${UC_VITA_PGO}")
 endif()

@@ -274,3 +274,43 @@ Frame / main thread in ms, same program:
 On core 2 it was slower than without the thread. The reader's own time falls by 12 to 14 ms, the frame by 1.6 to 4.1, because the game's thread gets 2 to 3 ms slower. Why is not known: the four cores share 2 MB of cache and the memory, but locks are possible too. Not measured either: the time from the trigger to the display.
 
 Checks: `test_gx_relay` gives random draws to a sink both ways (also run with the address and thread sanitizers); all 1.4 million calls of the recording gave the same in a private build that compared both ways; six pictures of the console were looked at.
+
+**Rejected: a smaller ring, and draws handed over in groups.** The idea was that a ring of 1 MB drives other data out of the shared cache. One run each, frame / main thread in ms: 1 MB 54.8 / 44.4 in the fight, 128 KB with groups of 16 draws 58.3 / 42.2, 64 KB 61.3 / 41.7, 1 MB with groups 54.8 / 44.0. The reader waits for room in a small ring and the frame gets longer. The game's thread then gets its 2 to 3 ms back: it is slower when the reader and the drawing overlap more, whatever the size of the ring.
+
+### What the game's thread does with its time (processor counters, live with the picture)
+
+`profile` in bench.txt with libperf, sampler idle. Per frame, mean of two runs (a, b, c, d, b, a), ms at 500 MHz:
+
+| | Fight | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| Frame | 55.3 | 68.9 | 71.9 |
+| Main thread holds the turn | 44.5 | 56.1 | 60.1 |
+| of that it runs / waits | 36.2 / 8.4 | 46.2 / 10.0 | 51.2 / 8.9 |
+| Other guest threads and switching | 10.8 | 12.8 | 11.9 |
+| Stalls on data / instructions while it runs | 6.9 / 2.2 | 8.2 / 2.7 | 8.3 / 2.8 |
+| Instructions, millions | 10.4 | 13.4 | 15.1 |
+| The same with the commands discarded: frame / runs / waits | 49.9 / 32.7 / 8.7 | 62.4 / 41.9 / 9.9 | 67.1 / 47.2 / 9.2 |
+
+- **The cores slow each other down through memory.** Without the reader's work and drawing the thread executes the same instructions with the same number of cache misses in 3.5 to 4.3 ms less. Three quarters of that are stalls.
+- **Free graphics would gain 5 to 6.5 ms a frame now.** The game side is the limit.
+- **19 to 23 ms of a frame are not work of the main thread:** it waits, or another guest thread has the turn. The waiting stays without graphics, so it is not the reader.
+- With one model helper the thread executes 1.5 million instructions more and the frame is 2 to 3 ms longer.
+
+**Where it waits** (timers in a private build, live, ms a frame): for the views' helper 3.2 to 6.1, for the model helpers at the end of three groups 1.8 to 3.0, for the sound mixer 0.4 to 0.5. With no thread ready at all, 0.2 to 3.7.
+
+### Shorter waits for the views
+
+In about 60% of the frames the logic waited for the views at 802855C8, GXSetCopyClear, which sets the colour of the next clear. Its three commands already go behind those of the views. The flag it changes in the library is now written when the views are done (`views_copy_clear`, `UC_VIEWS_CLEAR=0`: off). Alone this gains nothing, the next wait comes right behind it: the particle update. Particles belong to the picture before, not to the views. So 801CC1E0, 8013D300, 80350B64 and 8014CE14 now wait only for the steps that make that picture and until the reader has read it (`views_wait_picture`, `UC_VIEWS_PICTURE=0`: off).
+
+Vita TV, order on off off on, frame / main thread in ms:
+
+| | Fight | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| Off | 54.9, 54.9 / 44.6, 44.8 | 68.8, 68.3 / 56.0, 55.8 | 71.5, 71.8 / 60.4, 60.3 |
+| On | 53.8, 54.1 / 43.5, 43.6 | 66.7, 66.7 / 53.7, 53.9 | 70.0, 70.4 / 58.7, 58.7 |
+
+Checked with `UC_VIEWS_SPLIT=1`, which runs the views as late as the waits allow, and with two threads: all 2,924 frames are the same. The late order finds a wait that is missing: with 803455E0 in the list 1,375 frames differ, nearly all in materials only. That function moves one effect and is called from the particle update itself, so in most frames the logic still waits there, 3.4 ms a frame. Letting only that call pass fails too (1,507 frames). What the views read of it is not known yet.
+
+### Profile-guided build of the live game
+
+`scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.

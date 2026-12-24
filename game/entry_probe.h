@@ -35,20 +35,22 @@ PictureProbeStats picture_probe_stats();
 #ifdef UC_GX_STREAM
 bool vita_list_array(ppc::Ctx&,bool);
 // The views on a second core (runtime/hle/views_split.h). The game's thread waits for them before it enters one of these functions:
+// These move, make or drop particles, which the effects of the last frame draw and the views of the next one do not: the game's thread waits for the finished picture only (views_wait_picture).
+constexpr bool views_picture_entry(uint32_t a) { return a==0x801CC1E0u||a==0x8013D300u||a==0x80350B64u||a==0x8014CE14u; }
 constexpr bool views_wait_entry(uint32_t a) {
-    return a==0x801CC1E0u||a==0x8013D300u||a==0x803455E0u||a==0x80350B64u||a==0x8014CE14u   // moves, makes or drops particles
+    return a==0x803455E0u                                                    // moves an effect, and the views read materials that this changes
         || a==0x80381324u||a==0x803814DCu||a==0x8038161Cu||a==0x800A6CD0u   // changes a group of models or takes a scene down
         || a==0x8015A784u||a==0x8015A574u                                   // makes the arcs of a hit; views_arcs moves them
         || a==0x80062764u                                                   // moves the camera in a script
         || a==0x80066B34u||a==0x80066B8Cu||a==0x80105EE8u||a==0x80106518u||a==0x801092A0u||a==0x8010A304u   // fades and switches of a script
         || a==0x80158270u                                                   // changes a factor of the time step
-        || a==0x802855C8u||a==0x80043C90u                                   // changes the graphics library's state
+        || a==0x80043C90u                                                   // changes the graphics library's state
         || a==0x801E013Cu                                                   // sets the state for flat pictures
         || a==0x80160B24u                                                   // copies a movie's picture
         || a==0x8003A46Cu||a==0x80029BB4u||a==0x80039864u||a==0x80039C50u||a==0x8003A77Cu||a==0x80066384u;   // draws by itself
 }
-bool vita_frame(ppc::Ctx&); void views_wait(ppc::Ctx&,uint32_t); bool views_arcs(ppc::Ctx&); void views_read(ppc::Ctx&,uint32_t); bool views_thread(const ppc::Ctx&); bool views_effects(ppc::Ctx&,uint32_t); bool views_top_layer(ppc::Ctx&); void views_new_step(ppc::Ctx&); void views_before_input(ppc::Ctx&);
-#define UC_DRAW_ENTRY(a) if constexpr (views_wait_entry(a)) views_wait(c,a); if constexpr ((a)==0x8015F27Cu || (a)==0x8011FB6Cu || (a)==0x801218B0u) views_read(c,a); if constexpr ((a)==0x8003A900u || (a)==0x800F323Cu || (a)==0x801AEF8Cu || (a)==0x800503D0u || (a)==0x80215CD8u || (a)==0x801CC230u) { if (views_effects(c,a)) return; } if constexpr ((a)==0x80158208u) views_new_step(c); if constexpr ((a)==0x8003C6C4u) views_before_input(c); if constexpr ((a)==0x802160F8u) { if (views_top_layer(c)) return; } if constexpr ((a)==0x8003F674u) { if (vita_frame(c)) return; } if constexpr ((a)==0x8015FE34u) { if (views_arcs(c)) return; } if constexpr ((a)==0x8004A3CCu || (a)==0x801582C8u) { if (views_thread(c)) return; }
+bool vita_frame(ppc::Ctx&); void views_wait(ppc::Ctx&,uint32_t); bool views_arcs(ppc::Ctx&); void views_read(ppc::Ctx&,uint32_t); bool views_copy_clear(ppc::Ctx&); void views_wait_picture(ppc::Ctx&,uint32_t); bool views_thread(const ppc::Ctx&); bool views_effects(ppc::Ctx&,uint32_t); bool views_top_layer(ppc::Ctx&); void views_new_step(ppc::Ctx&); void views_before_input(ppc::Ctx&);
+#define UC_DRAW_ENTRY(a) if constexpr (views_wait_entry(a)) views_wait(c,a); if constexpr (views_picture_entry(a)) views_wait_picture(c,a); if constexpr ((a)==0x802855C8u) { if (views_copy_clear(c)) return; } if constexpr ((a)==0x8015F27Cu || (a)==0x8011FB6Cu || (a)==0x801218B0u) views_read(c,a); if constexpr ((a)==0x8003A900u || (a)==0x800F323Cu || (a)==0x801AEF8Cu || (a)==0x800503D0u || (a)==0x80215CD8u || (a)==0x801CC230u) { if (views_effects(c,a)) return; } if constexpr ((a)==0x80158208u) views_new_step(c); if constexpr ((a)==0x8003C6C4u) views_before_input(c); if constexpr ((a)==0x802160F8u) { if (views_top_layer(c)) return; } if constexpr ((a)==0x8003F674u) { if (vita_frame(c)) return; } if constexpr ((a)==0x8015FE34u) { if (views_arcs(c)) return; } if constexpr ((a)==0x8004A3CCu || (a)==0x801582C8u) { if (views_thread(c)) return; }
 #define UC_ARRAY_ENTRY(a) if constexpr ((a)==0x80289B34u || (a)==0x80289C2Cu) { if (vita_list_array(c,(a)==0x80289C2Cu)) return; }
 #else
 #define UC_ARRAY_ENTRY(a)
