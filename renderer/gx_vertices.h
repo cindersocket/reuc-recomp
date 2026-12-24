@@ -48,7 +48,15 @@ struct Memory {
     struct Read { uint32_t address; size_t size; };
     static inline thread_local std::vector<Read>* log = nullptr;
 #endif
-    std::span<const std::byte> read(uint32_t address, size_t size) const;
+    std::span<const std::byte> read(uint32_t address, size_t size) const {   // for every indexed matrix and vertex attribute
+#ifdef UC_GX_TAP
+        if (log) log->push_back({address, size});
+#endif
+        const uint32_t physical = address & 0x3FFFFFFF, offset = physical & 0x0FFFFFFF; const auto& region = physical < 0x10000000 ? mem1 : mem2;
+        if (physical < 0x20000000 && (address >> 29 == 0 || address >> 29 == 4 || address >> 29 == 6) && offset <= region.size() && size <= region.size() - offset) return {region.data() + offset, size};
+        return read_checked(address, size);
+    }
+    std::span<const std::byte> read_checked(uint32_t address, size_t size) const;   // the rest, and the errors
 };
 size_t encoded_draw_size(const State& state, uint8_t primitive, uint8_t vat, uint16_t count, uint32_t callsite);
 struct Vertex {

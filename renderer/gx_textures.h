@@ -66,13 +66,18 @@ public:
     TextureCache(TextureCache&&) = delete;
     TextureCache& operator=(TextureCache&&) = delete;
     std::shared_ptr<const TexturePixels> snapshot(uint32_t address, const TextureDesc& desc, std::span<const std::byte> pixels, PaletteView palette = {});
+    // The entry that the last snapshot() gave, to use it again without a look at the bytes, as long as version() is the same. again(): null when snapshot() has to look.
+    using Handle = void*;
+    Handle last() const { return last_; }
+    std::shared_ptr<const TexturePixels> again(Handle handle);
+    uint64_t version() const { return version_; }
     // With async on, a cache miss returns at once and a small worker pool fills the pixels; the renderer calls TexturePixels::wait() before it reads them.
     void set_async(bool on) { async_ = on; }
     void set_budget(size_t bytes) { budget_ = bytes; }   // any thread (mods can switch texture packs on while the game runs)
     size_t resident_bytes() const { return resident_; }
     uint64_t decodes() const { return decodes_; }
     uint64_t evictions() const { return evictions_; }   // entries dropped to fit the budget; never reset
-    void clear() { by_address_.clear(); entries_.clear(); resident_ = 0; decodes_ = 0; }
+    void clear() { ++version_; last_ = nullptr; by_address_.clear(); entries_.clear(); resident_ = 0; decodes_ = 0; }
 private:
     struct Entry {
         uint32_t address;
@@ -81,6 +86,7 @@ private:
         std::vector<std::byte> encoded, palette;
         std::shared_ptr<const TexturePixels> pixels;
         size_t bytes;
+        std::list<Entry>::iterator self{};
         uint32_t stamp = 0, skips = 0;   // write-barrier stamp of the last byte comparison; uses since then
     };
     std::list<Entry> entries_;
@@ -89,6 +95,8 @@ private:
     std::atomic<size_t> budget_;
     size_t resident_ = 0;
     uint64_t seen_generation_ = 0;
+    Entry* last_ = nullptr;
+    uint64_t version_ = 1;   // changes whenever entries go away
     uint64_t decodes_ = 0, evictions_ = 0;
     bool async_ = false;
 };

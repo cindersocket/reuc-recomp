@@ -14,10 +14,11 @@ void say(const char* f,...) { std::FILE* out=std::fopen("ux0:data/frame-view/log
 uint64_t now() { return sceKernelGetProcessTimeWide(); }
 void clocks() { scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166); }
 void shoot() { std::vector<uint8_t> shot(960*544*4); glReadPixels(0,0,960,544,GL_RGBA,GL_UNSIGNED_BYTE,shot.data()); if(std::FILE* out=std::fopen("ux0:data/frame-view/shot.rgba","wb")) { std::fwrite(shot.data(),1,shot.size(),out); std::fclose(out); } }
-// A command stream: the reader makes packets as in the game, but on this thread and with the drawing after each. Every other round nothing is drawn. The first frame of a round decodes everything.
+// A command stream: the reader makes packets as in the game, but on this thread and with the drawing after each. Every other round nothing is drawn. From the fifth round on the reader draws at once, without packets. The first frame of a round decodes everything.
 struct StreamView final : gx::CommandSink {
     uc::VitaGl& gl; std::unique_ptr<gx::CommandProcessor> processor; gx::DrawQueue queue; bool drawing=true; uint64_t drawn=0; uint32_t draws=0; std::array<uint32_t,4> source{0,0,640,480};
     explicit StreamView(uc::VitaGl& g) : gl(g) {}
+    bool direct=false; bool at_once() const override { return direct; } void draw_now(const gx::CurrentDraw& d) override { ++draws; if(drawing) gl.draw_now(d); }
     void draw(gx::DrawPacket&& d) override { ++draws; queue.push_back(std::move(d)); }
     void send(gx::FramePacket&& p) { p.draws=std::move(queue); queue=gx::DrawQueue{}; if(!drawing) return; const uint64_t start=now(); gl.render(p); if(p.present) gl.show(960,544,source=p.display_source); drawn+=now()-start; last=std::move(p); }
     void copy(const gx::CopyCommand& c) override { if(c.present) return; gx::FramePacket p; p.present=false; p.clear_after_copy=c.clear; p.clear_color=c.clear_color; p.clear_depth=c.clear_depth; p.texture_copy=gx::TextureCopy{c.source,c.target}; send(std::move(p)); if(drawing) finish(); }
@@ -27,14 +28,14 @@ struct StreamView final : gx::CommandSink {
         stream_file::Player player(std::move(file)); constexpr int kRounds=8;
         for(int round=0;round<kRounds;++round) {
             if(!processor) processor=std::make_unique<gx::CommandProcessor>(player.memory(),*this);
-            player.start(*processor); drawing=round%2 || round<2; int frame=0; uint64_t read=0; drawn=0; draws=0; auto before=processor->stats; std::span<const std::byte> commands; stream_file::End end; bool ends;
+            player.start(*processor); drawing=round%2 || round<2; direct=round>=4; int frame=0; uint64_t read=0; drawn=0; draws=0; auto before=processor->stats; std::span<const std::byte> commands; stream_file::End end; bool ends;
             while(player.next(commands,end,ends)) {
                 const uint64_t start=now(); processor->run(commands);
                 if(ends) { gx::FramePacket p; p.present=end.present; p.clear_after_copy=end.clear; p.black_output=end.black; p.display_source=end.display_source; p.clear_color=processor->clear_color(); p.clear_depth=processor->clear_depth(); send(std::move(p)); }
                 read+=now()-start; if(!ends) continue;
                 if(end.present) {
                     const uint64_t wait=now(); if(drawing) glFinish(); const uint64_t waited=now()-wait; const auto& s=processor->stats;
-                    if(round>=2 && frame) say("round %d frame %d: %u draws, reader %.2f ms, drawing %.2f ms, then %.2f ms until the GPU is done; %u bytes, %u lists, %u meshes kept, %u decoded with %u vertices\n",round,frame,draws,(read-drawn)/1000.0,drawn/1000.0,waited/1000.0,
+                    if(round>=2 && frame) say("round %d%s frame %d: %u draws, reader %.2f ms, drawing %.2f ms, then %.2f ms until the GPU is done; %u bytes, %u lists, %u meshes kept, %u decoded with %u vertices\n",round,direct ? " direct" : "",frame,draws,(read-drawn)/1000.0,drawn/1000.0,waited/1000.0,
                         unsigned(s.bytes-before.bytes),unsigned(s.lists-before.lists),unsigned(s.kept-before.kept),unsigned(s.decoded-before.decoded),unsigned(s.decoded_vertices-before.decoded_vertices));
                     before=s; ++frame; if(drawing) { if(round==kRounds-1) shoot(); vglSwapBuffers(GL_FALSE); } read=0; draws=0; }
                 if(drawing) { finish(); if(end.present) { gl.release_unused(); drawn=0; } }

@@ -63,6 +63,8 @@ public:
             else throw std::runtime_error("damaged stream file");
         }
     }
+    size_t place() const { return at_; }   // between jobs, to play some of them again with the memory they need
+    void go(size_t place) { at_=place; }
 private:
     template<class T> void value(T& v) { bytes(&v,sizeof v); }
     void bytes(void* to,size_t size) { if(size>file_.size()-at_) throw std::runtime_error("damaged stream file"); std::memcpy(to,file_.data()+at_,size); at_+=size; }

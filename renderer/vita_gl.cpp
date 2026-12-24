@@ -97,8 +97,12 @@ void VitaGl::clear(const gx::FramePacket& packet,const std::array<uint32_t,4>& r
     end(); const auto r=pixels(region); glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); glEnable(GL_SCISSOR_TEST); glScissor(r[0],r[1],r[2],r[3]); glColorMask(1,1,1,1); glDepthMask(1);
     const auto& c=packet.clear_color; glClearColor(c[0]/255.f,c[1]/255.f,c[2]/255.f,c[3]/255.f); glClearDepthf(packet.clear_depth/float(0xFFFFFF)); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
 }
-const VitaGl::Pair& VitaGl::programs(const gx::DrawPacket& d,bool indexed,bool normals,bool fixed_alpha) {
-    const auto& u=*d.uniforms; uint32_t copies=0; for(int m=0;m<8;++m) if(const auto& t=m ? d.texture_maps[m-1] : d.texture; t && t->gpu_only) copies|=1u<<m;
+const VitaGl::Pair& VitaGl::programs(const gx::CurrentDraw& d,bool indexed,bool normals,bool fixed_alpha) {
+    const uint32_t flags=uint32_t(fixed_alpha)<<8|uint32_t(indexed)<<9|uint32_t(normals)<<10; if(told_.pair && told_.program==d.versions.program && told_.program_textures==d.versions.textures && told_.flags==flags) return *told_.pair;
+    const Pair& pair=find_programs(d,indexed,normals,fixed_alpha); told_.program=d.versions.program; told_.program_textures=d.versions.textures; told_.flags=flags; told_.pair=&pair; return pair;
+}
+const VitaGl::Pair& VitaGl::find_programs(const gx::CurrentDraw& d,bool indexed,bool normals,bool fixed_alpha) {
+    const auto& u=d.uniforms; uint32_t copies=0; for(int m=0;m<8;++m) if(const auto& t=*d.textures[m]; t && t->gpu_only) copies|=1u<<m;
     // Everything that tev_cg and vertex_cg_key read, the stages in use last (KeyHash). A word too many only costs a second look at the text.
     Key words{}; size_t n=0; const auto add=[&](uint32_t w) { words[n++]=w; }; const auto& m=d.material; const uint32_t stages=std::min(m.stages&31,16u);
     add(m.stages); add(u.indirect[9]); add(std::bit_cast<uint32_t>(m.swaps)); add(u.pixel[0]>>16); add(u.fog[3]>>20); add(copies|uint32_t(fixed_alpha)<<8|uint32_t(indexed)<<9|uint32_t(normals)<<10); add(u.pixel[3]);
@@ -113,15 +117,22 @@ const VitaGl::Pair& VitaGl::programs(const gx::DrawPacket& d,bool indexed,bool n
     if(vertex.projected) { key.projected=vertex.projected; fragment=tev_cg(key); }
     pair={nullptr,fragment.maps,vertex.uv,fragment.indirect,vertex.normal,vertex.color0,vertex.color1}; pair.program=program(vertex.source,fragment.source,pair,indexed); return pair;
 }
-void VitaGl::draw(const gx::DrawPacket& d) {
-    const auto vertices=d.vertex_view(); const auto indices=d.index_view(); if(indices.empty() || gx::bloom_composite(d) || d.state->cull==3) return; const auto& u=*d.uniforms;
-    if(vertices.size()>65535 || gx::has_texture_matrix_index(*d.state)) { ++stats_.skipped; return; }
+void VitaGl::draw_now(const gx::CurrentDraw& d) {
+    const auto& [vertices,indices]=*d.mesh; if(indices.empty() || d.state.cull==3) return; const auto& u=d.uniforms; const auto& t=d.transforms; const auto& now=d.versions;
+    if(vertices.size()>65535 || gx::has_texture_matrix_index(d.state)) { ++stats_.skipped; return; }
+    // where it lands: one viewport for everything, the draw's own goes into the projection
+    if(told_.state!=now.state) {
+        told_.state=now.state; told_.projection=0; const auto v=d.state.viewport.value_or(std::array<float,6>{0,0,640,480,0,1}); area_=efb_viewport(v,efb_.width,efb_.height); depth_={v[4],v[5]-v[4]};
+        int left=std::max(0,int(std::ceil(area_.x-.5f))),top=std::max(0,int(std::ceil(area_.y-.5f))),right=std::min(efb_.width,int(std::ceil(area_.x+area_.width-.5f))),bottom=std::min(efb_.height,int(std::ceil(area_.y+area_.height-.5f)));
+        if(const auto& s=d.state.scissor) { left=std::max(left,(*s)[0]*efb_.width/640); top=std::max(top,(*s)[1]*efb_.height/480); right=std::min(right,((*s)[0]+(*s)[2])*efb_.width/640); bottom=std::min(bottom,((*s)[1]+(*s)[3])*efb_.height/480); }
+        told_.nothing=right<=left || bottom<=top; if(!told_.nothing) if(const std::array<int,4> clip{left,top,right-left,bottom-top}; !told_.open || told_.clip!=clip) { begin(clip); told_.state=now.state; }
+    }
+    if(told_.nothing) return;
     // the programs
-    const bool indexed=d.state->descriptors[0]!=gx::Mode::none; const uint32_t row=d.transforms->current&63; bool normals=true;
-    const auto loaded=[&](uint32_t r) { r&=31; for(uint32_t i=0;i<3;++i) if(!d.transforms->loaded_normal_rows[r+i]) return false; return true; };
-    Mesh* mesh=nullptr;
-    if(d.mesh) { mesh=&meshes_[d.mesh.get()]; if(!mesh->mesh) { mesh->mesh=d.mesh; mesh->born=frame_; for(const auto& v:vertices) mesh->rows|=uint64_t(1)<<(v.position_matrix&63); } }
-    if(indexed) { uint64_t used=0; if(mesh) used=mesh->rows; else for(const auto& v:vertices) used|=uint64_t(1)<<(v.position_matrix&63); for(;used && normals;used&=used-1) normals=loaded(uint32_t(std::countr_zero(used))); } else normals=loaded(row);
+    const bool indexed=d.state.descriptors[0]!=gx::Mode::none; const uint32_t row=t.current&63; bool normals=true;
+    const auto loaded=[&](uint32_t r) { r&=31; for(uint32_t i=0;i<3;++i) if(!t.loaded_normal_rows[r+i]) return false; return true; };
+    Mesh& mesh=meshes_[d.mesh.get()]; if(!mesh.mesh) { mesh.mesh=d.mesh; mesh.born=frame_; for(const auto& v:vertices) mesh.rows|=uint64_t(1)<<(v.position_matrix&63); }
+    if(indexed) for(uint64_t used=mesh.rows;used && normals;used&=used-1) normals=loaded(uint32_t(std::countr_zero(used))); else normals=loaded(row);
     auto blend=d.blend; if(blend.mode==2) { constexpr uint8_t exact[8][2]={{0,0},{2,0},{3,0},{1,0},{0,3},{0,1},{3,3},{1,3}}; blend.source=blend.logic<8 ? exact[blend.logic][0] : 1; blend.destination=blend.logic<8 ? exact[blend.logic][1] : 0; blend.mode=1; }
     // GX can write a fixed alpha beside the blended color. The program writes it, unless the blending needs the draw's own alpha: then 0 is still possible in one pass.
     const bool fixed=(u.pixel[2]&256) && blend.alpha_write,needs_alpha=blend.mode==1 && ((blend.source&6)==4 || (blend.destination&6)==4),zero=fixed && needs_alpha && !(u.pixel[2]&255),second=fixed && needs_alpha && !zero;
@@ -137,45 +148,42 @@ void VitaGl::draw(const gx::DrawPacket& d) {
         std::copy(indices.begin(),indices.end(),reinterpret_cast<uint16_t*>(data+index_at));
     };
     std::byte* geometry=nullptr;
-    if(mesh && mesh->born!=frame_) {
-        const uint32_t uses=1u<<31|pair.uv|uint32_t(pair.normal)<<8|uint32_t(pair.color0)<<9|uint32_t(pair.color1)<<10|uint32_t(indexed)<<11; auto form=std::ranges::find(mesh->forms,uses,&Mesh::Form::uses);
-        if(form==mesh->forms.end()) { form=mesh->forms.insert(form,{uses,static_cast<std::byte*>(vglAlloc(bytes,VGL_MEM_RAM))}); if(form->data) pack(form->data); }
+    if(mesh.born!=frame_) {
+        const uint32_t uses=1u<<31|pair.uv|uint32_t(pair.normal)<<8|uint32_t(pair.color0)<<9|uint32_t(pair.color1)<<10|uint32_t(indexed)<<11; auto form=std::ranges::find(mesh.forms,uses,&Mesh::Form::uses);
+        if(form==mesh.forms.end()) { form=mesh.forms.insert(form,{uses,static_cast<std::byte*>(vglAlloc(bytes,VGL_MEM_RAM))}); if(form->data) pack(form->data); }
         geometry=form->data;
     }
     if(!geometry) pack(geometry=ring(bytes));
-    // where it lands: one viewport for everything, the draw's own goes into the projection
-    gx::Projection projection=d.transforms->projection; const auto fog=uc::fog_rows(u,projection); const auto v=d.state->viewport.value_or(std::array<float,6>{0,0,640,480,0,1}); const auto area=efb_viewport(v,efb_.width,efb_.height); const float w=efb_.width,h=efb_.height;
-    const float sx=area.width/w,sy=area.height/h,tx=(2*area.x+area.width)/w-1,ty=(2*area.y+area.height)/h-1,near=v[4],depth=v[5]-v[4];
-    for(int i=0;i<4;++i) { const float pw=projection[3][i]; projection[0][i]=projection[0][i]*sx+pw*tx; projection[1][i]=projection[1][i]*sy+pw*ty; projection[2][i]=2*(projection[2][i]*depth+pw*near)-pw; }   // GL's depth runs from -w to w
-    int left=std::max(0,int(std::ceil(area.x-.5f))),top=std::max(0,int(std::ceil(area.y-.5f))),right=std::min(efb_.width,int(std::ceil(area.x+area.width-.5f))),bottom=std::min(efb_.height,int(std::ceil(area.y+area.height-.5f)));
-    if(const auto& s=d.state->scissor) { left=std::max(left,(*s)[0]*efb_.width/640); top=std::max(top,(*s)[1]*efb_.height/480); right=std::min(right,((*s)[0]+(*s)[2])*efb_.width/640); bottom=std::min(bottom,((*s)[1]+(*s)[3])*efb_.height/480); }
-    if(right<=left || bottom<=top) return;
-    if(const std::array<int,4> clip{left,top,right-left,bottom-top}; !told_.open || told_.clip!=clip) begin(clip);
-    // Uniforms: a buffer is sent when its source is another block than before; blocks that packets share have not changed.
-    auto* c=gxm_context; const auto& t=*d.transforms; const auto vertex_buffer=[&](int i,const void* data) { sceGxmSetVertexUniformBuffer(c,i,data); };
-    {   // the draw's own
+    // Uniforms: a buffer is sent when its version is another one than before, or when this draw needs more of it.
+    auto* c=gxm_context; const auto vertex_buffer=[&](int i,const void* data) { sceGxmSetVertexUniformBuffer(c,i,data); }; const uint32_t last=indexed ? 64-std::countl_zero(mesh.rows)+2 : 3;
+    if(told_.projection!=now.projection || told_.fog!=now.few) {
+        told_.projection=now.projection; told_.fog=now.few; gx::Projection projection=t.projection; const auto fog=uc::fog_rows(u,projection); const float w=efb_.width,h=efb_.height;
+        const float sx=area_.width/w,sy=area_.height/h,tx=(2*area_.x+area_.width)/w-1,ty=(2*area_.y+area_.height)/h-1;
+        for(int i=0;i<4;++i) { const float pw=projection[3][i]; projection[0][i]=projection[0][i]*sx+pw*tx; projection[1][i]=projection[1][i]*sy+pw*ty; projection[2][i]=2*(projection[2][i]*depth_[1]+pw*depth_[0])-pw; }   // GL's depth runs from -w to w
         std::byte* b=ring(96); std::memcpy(b,projection.data(),64); for(int i=0;i<2;++i) std::memcpy(b+64+16*i,fog[i].data(),8); vertex_buffer(0,b);
     }
-    if(told_.rows!=&t || told_.indexed!=indexed || (!indexed && told_.row!=row)) { told_.rows=&t; told_.indexed=indexed; told_.row=row; told_.normals=nullptr; const size_t n=(indexed ? 64 : 3)*16; std::byte* b=ring(n); std::memcpy(b,t.position_rows[indexed ? 0 : row].data(),n); vertex_buffer(1,b); }
-    if((p->vertex_buffers&4) && told_.normals!=&t) {
-        told_.normals=&t; const uint32_t first=indexed ? 0 : row&31,n=indexed ? 32 : 3; float* b=reinterpret_cast<float*>(ring(n*16)); for(uint32_t i=0;i<n;++i) { for(int k=0;k<3;++k) *b++=t.normal_rows[first+i][k]; *b++=0; } vertex_buffer(2,b-n*4);
+    if(const uint32_t first=indexed ? 0 : row,n=std::min(last,64u); told_.rows!=now.rows || told_.row!=first || told_.row_count<n) { told_.rows=now.rows; told_.row=first; told_.row_count=n; std::byte* b=ring(n*16); std::memcpy(b,t.position_rows[first].data(),n*16); vertex_buffer(1,b); }
+    if(p->vertex_buffers&4) if(const uint32_t first=indexed ? 0 : row&31,n=std::min(last,32u); told_.normals!=now.normals || told_.normal!=first || told_.normal_count<n) {
+        told_.normals=now.normals; told_.normal=first; told_.normal_count=n; float* b=reinterpret_cast<float*>(ring(n*16)); vertex_buffer(2,b); for(uint32_t i=0;i<n;++i) { for(int k=0;k<3;++k) *b++=t.normal_rows[first+i][k]; *b++=0; }
     }
-    if((p->vertex_buffers&8) && told_.colors!=&u) {
-        told_.colors=&u; auto* b=reinterpret_cast<std::array<float,4>*>(ring(44*16)); vertex_buffer(3,b); std::copy(u.materials.begin(),u.materials.end(),b); std::copy(u.ambient.begin(),u.ambient.end(),b+2);
+    if((p->vertex_buffers&8) && told_.lights!=now.lights) {
+        told_.lights=now.lights; auto* b=reinterpret_cast<std::array<float,4>*>(ring(44*16)); vertex_buffer(3,b); std::copy(u.materials.begin(),u.materials.end(),b); std::copy(u.ambient.begin(),u.ambient.end(),b+2);
         for(int i=0;i<8;++i) { const auto& g=u.lights[i]; auto light=g.color; for(auto& x:light) x/=255; b[4+i]=light; b[12+i]=g.cosine; b[20+i]=g.distance; b[28+i]=g.position; b[36+i]=g.direction; }
     }
-    if((p->vertex_buffers&16) && told_.coords!=&u) { told_.coords=&u; std::byte* b=ring(48*16); std::memcpy(b,u.tex_rows.data(),24*16); std::memcpy(b+24*16,u.post_rows.data(),24*16); vertex_buffer(4,b); }
-    if((p->fragment_buffers&1) && told_.registers!=&u) {
-        told_.registers=&u; auto* b=reinterpret_cast<float*>(ring(12*16)); sceGxmSetFragmentUniformBuffer(c,0,b); std::memcpy(b,u.registers.data(),64); for(int i=0;i<16;++i) b[16+i]=float(int(std::floor(u.registers[i/4][i%4]*255+.5f))&255)/255; std::memcpy(b+32,u.konst.data(),64);
+    if((p->vertex_buffers&16) && told_.coords!=now.coords) { told_.coords=now.coords; std::byte* b=ring(48*16); std::memcpy(b,u.tex_rows.data(),24*16); std::memcpy(b+24*16,u.post_rows.data(),24*16); vertex_buffer(4,b); }
+    if((p->fragment_buffers&1) && told_.registers!=now.registers) {
+        told_.registers=now.registers; auto* b=reinterpret_cast<float*>(ring(12*16)); sceGxmSetFragmentUniformBuffer(c,0,b); std::memcpy(b,u.registers.data(),64); for(int i=0;i<16;++i) b[16+i]=float(int(std::floor(u.registers[i/4][i%4]*255+.5f))&255)/255; std::memcpy(b+32,u.konst.data(),64);
     }
-    if(p->fragment_buffers&2) {
-        auto* b=reinterpret_cast<std::array<float,4>*>(ring((pair.indirect ? 20 : 2)*16)); sceGxmSetFragmentUniformBuffer(c,1,b); b[0]={float(u.pixel[0]&255),float(u.pixel[0]>>8&255),fog_float(u.fog[3]&0xFFFFF),(u.pixel[2]&255)/255.f}; b[1]={(u.fog[4]>>16&255)/255.f,(u.fog[4]>>8&255)/255.f,(u.fog[4]&255)/255.f,0};
+    if((p->fragment_buffers&2) && (pair.indirect || told_.few!=now.few)) {
+        told_.few=now.few; auto* b=reinterpret_cast<std::array<float,4>*>(ring((pair.indirect ? 20 : 2)*16)); sceGxmSetFragmentUniformBuffer(c,1,b); b[0]={float(u.pixel[0]&255),float(u.pixel[0]>>8&255),fog_float(u.fog[3]&0xFFFFF),(u.pixel[2]&255)/255.f}; b[1]={(u.fog[4]>>16&255)/255.f,(u.fog[4]>>8&255)/255.f,(u.fog[4]&255)/255.f,0};
         if(pair.indirect) {
-            for(int m=0;m<8;++m) { const auto& x=m ? d.texture_maps[m-1] : d.texture; const bool there=x && !x->levels.empty(); b[2+m]={there ? float(x->levels[0].width) : 1.f,there ? float(x->levels[0].height) : 1.f,0,0}; }
+            for(int m=0;m<8;++m) { const auto& x=*d.textures[m]; const bool there=x && !x->levels.empty(); b[2+m]={there ? float(x->levels[0].width) : 1.f,there ? float(x->levels[0].height) : 1.f,0,0}; }
             const auto r=indirect_rows(u); std::copy(r.matrix.begin(),r.matrix.end(),b+10); std::copy(r.scale.begin(),r.scale.end(),b+16);
         }
     }
-    for(uint32_t left_maps=pair.maps;left_maps;left_maps&=left_maps-1) { const int m=std::countr_zero(left_maps); if(p->unit[m]<16) sceGxmSetFragmentTexture(c,p->unit[m],&texture(m ? d.texture_maps[m-1] : d.texture,d.texture_wrap[m])); }
+    if(told_.textures!=now.textures || told_.maps_of!=&pair) { told_.textures=now.textures; told_.maps_of=&pair;
+    for(uint32_t left_maps=pair.maps;left_maps;left_maps&=left_maps-1) { const int m=std::countr_zero(left_maps); if(p->unit[m]<16) sceGxmSetFragmentTexture(c,p->unit[m],&texture(*d.textures[m],d.wrap[m])); }
+    }
     // fixed state
     constexpr uint8_t sources[]={SCE_GXM_BLEND_FACTOR_ZERO,SCE_GXM_BLEND_FACTOR_ONE,SCE_GXM_BLEND_FACTOR_DST_COLOR,SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_COLOR,SCE_GXM_BLEND_FACTOR_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_DST_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_ALPHA},
         destinations[]={SCE_GXM_BLEND_FACTOR_ZERO,SCE_GXM_BLEND_FACTOR_ONE,SCE_GXM_BLEND_FACTOR_SRC_COLOR,SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,SCE_GXM_BLEND_FACTOR_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,SCE_GXM_BLEND_FACTOR_DST_ALPHA,SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_ALPHA};
@@ -190,14 +198,19 @@ void VitaGl::draw(const gx::DrawPacket& d) {
         sceGxmSetFrontDepthFunc(c,func); sceGxmSetBackDepthFunc(c,func); sceGxmSetFrontDepthWriteEnable(c,write); sceGxmSetBackDepthWriteEnable(c,write);
     }
     if(const int bias=blend.mode==1 && (z&17)==1; told_.bias!=bias) { told_.bias=bias; sceGxmSetFrontDepthBias(c,bias*-2,bias*-8); sceGxmSetBackDepthBias(c,bias*-2,bias*-8); }   // decal_bias.h
-    if(told_.cull!=d.state->cull) { told_.cull=d.state->cull; sceGxmSetCullMode(c,d.state->cull==1 ? SCE_GXM_CULL_CCW : d.state->cull ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE); }
+    if(told_.cull!=d.state.cull) { told_.cull=d.state.cull; sceGxmSetCullMode(c,d.state.cull==1 ? SCE_GXM_CULL_CCW : d.state.cull ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE); }
     sceGxmSetVertexStream(c,0,geometry); const bool lines=d.primitive>=0xA8; const auto mode=[&](SceGxmPolygonMode m) { sceGxmSetFrontPolygonMode(c,m); sceGxmSetBackPolygonMode(c,m); };
     if(lines) mode(SCE_GXM_POLYGON_MODE_LINE);
     if(const int e=sceGxmDraw(c,lines ? SCE_GXM_PRIMITIVE_LINES : SCE_GXM_PRIMITIVE_TRIANGLES,SCE_GXM_INDEX_FORMAT_U16,geometry+index_at,indices.size()); e<0 && stats_.errors++<10) say_("GXM error %X at a draw of %d vertices\n",unsigned(e),int(vertices.size()));
     if(lines) mode(SCE_GXM_POLYGON_MODE_TRIANGLE_FILL); ++stats_.draws; if(separate_draws) { end(); glFlush(); }
 }
 void VitaGl::render(const gx::FramePacket& packet) {
-    for(const auto& d:packet.draws) draw(d); end();   // the addresses of blocks count within a packet only
+    for(const auto& d:packet.draws) {
+        if(gx::bloom_composite(d)) continue; const auto address=[](const auto& block) { return uintptr_t(&*block); }; const uintptr_t t=address(d.transforms),u=address(d.uniforms),own=++packet_draws_;
+        const std::shared_ptr<const gx::MeshBuffers> mesh=d.mesh ? d.mesh : std::make_shared<const gx::MeshBuffers>(gx::MeshBuffers{d.vertices,d.indices});
+        gx::CurrentDraw now{d.primitive,mesh,*d.state,*d.transforms,*d.uniforms,d.material,d.blend,{},d.texture_wrap,d.texture_bank,{address(d.state),t,t,t,u,u,u,u,own,own}}; now.textures[0]=&d.texture; for(int m=1;m<8;++m) now.textures[m]=&d.texture_maps[m-1]; draw_now(now);
+    }
+    end();   // the addresses of blocks count within a packet only
     if(const auto& c=packet.texture_copy) {
         std::erase_if(copied_,[&](auto& c) { if(c.second.pixels.use_count()>1) return false; c.second.pixels.reset(); spare_.push_back(std::move(c.second)); return true; });   // the GPU works in order, so a new copy cannot overtake a draw that samples the old one
         const auto& pixels=*c->target; auto& kept=copied_[c->target.get()]; auto& t=kept.target; const int width=pixels.levels[0].width,height=pixels.levels[0].height; ++stats_.copies;

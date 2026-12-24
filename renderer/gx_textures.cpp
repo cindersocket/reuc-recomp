@@ -169,6 +169,12 @@ size_t decoded_bytes(const TextureDesc& desc) {
 TextureCache::TextureCache(size_t budget) : budget_(budget), seen_generation_(replacement_generation()) {}
 uint64_t TextureCache::replacement_generation() { return texture_replacements().generation(); }
 
+std::shared_ptr<const TexturePixels> TextureCache::again(Handle handle) {
+    auto& entry = *static_cast<Entry*>(handle);
+    if (entry.skips >= 256 || written_since(entry.address, entry.encoded.size(), entry.stamp) || replacement_generation() != seen_generation_ || watch_exhausted()) return {};
+    ++entry.skips; entries_.splice(entries_.begin(), entries_, entry.self);
+    return entry.pixels;
+}
 std::shared_ptr<const TexturePixels> TextureCache::snapshot(uint32_t address, const TextureDesc& desc, std::span<const std::byte> pixels, PaletteView palette) {
     const auto required = encoded_texture_size(desc);
     if (pixels.size() < required) throw TextureError(TextureErrorCode::truncated, "truncated GX texture mip chain");
@@ -176,7 +182,7 @@ std::shared_ptr<const TexturePixels> TextureCache::snapshot(uint32_t address, co
     address &= 0x3FFFFFFF;
     if (watch_exhausted()) { watch_reset(); clear(); }
     if (const auto generation = replacement_generation(); generation != seen_generation_) {   // mods were switched on or off: textures built with the old table are stale
-        seen_generation_ = generation;
+        seen_generation_ = generation; ++version_;
         by_address_.clear(); entries_.clear(); resident_ = 0;
     }
     const auto candidates = by_address_.equal_range(address);
@@ -194,12 +200,12 @@ std::shared_ptr<const TexturePixels> TextureCache::snapshot(uint32_t address, co
             }
             else if (const auto stamp = watch_stamp(); same_bytes(it->encoded, pixels)) { it->stamp = stamp; it->skips = 0; }
             else continue;
-            auto result = it->pixels;
+            auto result = it->pixels; it->self = it; last_ = &*it;
             entries_.splice(entries_.begin(), entries_, it);
             return result;
         }
     }
-    const auto stamp = watch_stamp();
+    const auto stamp = watch_stamp(); last_ = nullptr;
     std::shared_ptr<const TexturePixels> result;
     size_t bytes = pixels.size() + palette.bytes.size();
     const auto replacement = texture_replacements().find(desc, pixels, palette);
@@ -243,13 +249,13 @@ std::shared_ptr<const TexturePixels> TextureCache::snapshot(uint32_t address, co
             for (auto it = indexed.first; it != indexed.second; ++it) {
                 if (it->second == last) { by_address_.erase(it); break; }
             }
-            resident_ -= entries_.back().bytes; entries_.pop_back(); ++evictions_;
+            resident_ -= entries_.back().bytes; entries_.pop_back(); ++evictions_; ++version_;
         }
-        entries_.push_front({address, desc, palette.format, {pixels.begin(), pixels.end()}, {palette.bytes.begin(), palette.bytes.end()}, result, bytes, stamp, 0});
+        entries_.push_front({address, desc, palette.format, {pixels.begin(), pixels.end()}, {palette.bytes.begin(), palette.bytes.end()}, result, bytes, {}, stamp, 0}); entries_.front().self = entries_.begin(); last_ = &entries_.front();
         try {
             by_address_.emplace(address, entries_.begin());
         } catch (...) {
-            entries_.pop_front();
+            last_ = nullptr; entries_.pop_front();
             throw;
         }
         resident_ += bytes;

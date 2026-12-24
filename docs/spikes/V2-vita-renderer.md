@@ -159,13 +159,22 @@ Not repeated for this version: the emulator, and 960x544.
 | ms a frame | Quiet | Busiest |
 |---|---|---|
 | Reader at first | 38 | 60 to 61 |
-| Reader now | 33 to 34 | 51 to 53 |
-| Drawing the packets | 34 to 35 | 43 |
+| Reader after "only changes cost work" | 33 to 34 | 51 to 53 |
+| Reader with parsed lists, without packets | 23 | 36 |
+| Reading and drawing on one core, packets | about 66 | about 95 |
+| Reading and drawing on one core, at once | 53 | 71 |
 
 - The first row of the busiest frame comes from a round with drawing, the others from both kinds of rounds. Drawing costs more here than with recorded packets (25 and 37 ms), where meshes and blocks lie ready in memory.
 - Of about 80,000 and 140,000 commands a frame, 30,000 and 59,000 are padding. Most register writes repeat the value that is there. Now only a change makes the next draw build a block again. This is in the shared reader, for every platform with the command stream. Recorded fight: 0 of 2,924 frames differ.
 - That gained less than expected. The reader cut off at different depths, busiest frame: reading commands and decoding 275 small meshes 30 ms, state blocks 9, packets 13. On a Mac the same frame takes 10.8 million instructions.
 - **Found on the way:** the renderer made a new render target for every picture copy, 16 a frame, and vitaGL hung at the 48th. Targets are used again now. Only the player ran into it, because it did not call `release_unused`; the game calls it once a frame.
+
+**Parsed lists, and drawing without packets.** 99% of the display lists are the ones of the frame before. The reader now keeps each as a short list of operations and plays that (shared by every platform with the command stream). A sink that says `at_once()` gets the reader's state itself with a version for each part, and the Vita renderer sends a part to GXM only when its version is new. No packet is built and nothing is compared a second time. Textures and palettes are looked up by registers and page marks; their bytes are compared only when somebody wrote the page, and at every 256th use.
+
+- The processor's own counters for the busiest frame, reader alone: 16.3 million cycles, 11.3 million instructions, 4.8 million cycles waiting for data, next to nothing for instruction fetches. Two thirds is work and one third is memory, so both fewer instructions and fewer touched bytes help. The counters run while the frame's memory is also written, 33 ms.
+- What is left in a sampled profile: walking the stream 13%, indexed matrix loads 10%, playing lists 9%, comparing bytes 9%, decoding the 275 new meshes 6%.
+- Checks: 0 of 2,924 recorded frames differ. `UC_GX_CACHE_VERIFY=1` now also compares every part with the last draw's when its version is the same, and every texture and palette that was found without looking; the whole fight gives no report. With the version of the textures taken out on purpose it reports at once; the other parts were not tried that way. The pictures from the console differ from the desktop's as before (2.22 and 2.71).
+- The first frame after a scene change is still slow: 170 ms, mostly new meshes and textures.
 
 ## Benchmark, ready for the console
 

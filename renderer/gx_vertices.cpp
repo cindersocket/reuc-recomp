@@ -91,7 +91,7 @@ void indices(DrawPacket& draw) { indices(draw.indices, draw.primitive, 0, uint32
 Error::Error(ErrorCode code, uint32_t address, size_t expected, size_t received)
     : std::runtime_error(describe(code, address, expected, received)), code(code), address(address), expected(expected), received(received) {}
 
-std::span<const std::byte> Memory::read(uint32_t address, size_t size) const {
+std::span<const std::byte> Memory::read_checked(uint32_t address, size_t size) const {
     uint32_t alias = address >> 28;
     if (alias != 0 && alias != 1 && alias != 8 && alias != 9 && alias != 12 && alias != 13 && alias != 14)
         throw Error(ErrorCode::array_bounds, address, size, 0);
@@ -104,9 +104,6 @@ std::span<const std::byte> Memory::read(uint32_t address, size_t size) const {
     size_t offset = physical - base;
     if (offset > region.size() || size > region.size() - offset)
         throw Error(ErrorCode::array_bounds, address, size, offset > region.size() ? 0 : region.size() - offset);
-#ifdef UC_GX_TAP
-    if (log) log->push_back({address, size});
-#endif
     return region.subspan(offset, size);
 }
 
