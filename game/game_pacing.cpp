@@ -1,3 +1,4 @@
+#include "physics_hook.h"
 #include "game_pacing.h"
 #include "frame_limit_cap.h"
 #include "hooks.h"
@@ -598,6 +599,7 @@ void hle_WorldRaycast(ppc::Ctx& c) {
 void hle_PhysicsStep(ppc::Ctx& c) {
     c.f[1]=double(float(c.f[1])*uc::game_step_scale());
     if(c.f[1]==0) return; // ODE requires a strictly positive timestep; pause leaves bodies untouched.
+    if(uc::physics_beside && uc::physics_beside(c,[](ppc::Ctx& own) { call_body(own,80,0x801172A8); })) return;
     call_body(c,80,0x801172A8);
 }
 // ODE's quiet-step countdown must advance in nominal substeps; its seconds countdown already uses dt.
@@ -632,11 +634,13 @@ void hle_PhysicsAutoDisable(ppc::Ctx& c) {
     }
 }
 void hle_PhysicsBodyDestroy(ppc::Ctx& c) {
+    if(uc::physics_ready) uc::physics_ready(c);
     sleep_carry.erase(c.r[3]);
     call_body(c,32,0x800EA9B4);
 }
 // Hit events add force for one solver substep; keep their impulse constant as the substep shrinks.
 void hle_PhysicsHit(ppc::Ctx& c) {
+    if(uc::physics_ready) uc::physics_ready(c);
     const float scale=uc::game_step_scale();
     if(scale==0) { c.r[3]=0; return; }
     c.f[1]=double(float(c.f[1])/scale);

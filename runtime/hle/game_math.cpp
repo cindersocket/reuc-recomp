@@ -304,6 +304,7 @@ void hle_SkeletonBox(Ctx& c) {
 #include "euler_fused.h"
 #include "list_arrays.h"
 #include "model_split.h"
+#include "physics_split.h"
 #include "views_split.h"
 #include "axis_matrix.h"
 #ifdef UC_AXIS_TEST

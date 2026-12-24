@@ -55,6 +55,9 @@ bool vita_frame(ppc::Ctx&); void views_wait(ppc::Ctx&,uint32_t); bool views_arcs
 #define UC_ARRAY_ENTRY(a)
 #define UC_DRAW_ENTRY(a)
 #endif
+// The rigid bodies' step may be running beside the game (runtime/hle/physics_split.h): these wait for it.
+constexpr bool physics_wait_entry(uint32_t a) { return a==0x801BC280u||a==0x8003A864u||a==0x8003D1ACu||(a>=0x800E0000u&&a<0x800F2B00u)||(a>=0x80115000u&&a<0x8011A000u); }
+void physics_wait(ppc::Ctx&);
 bool vita_euler_matrix(ppc::Ctx&);
 bool vita_model_group(ppc::Ctx&);
 bool model_gate(ppc::Ctx&,uint32_t);
@@ -65,7 +68,7 @@ void model_rotation(ppc::Ctx&,int pointer);
 constexpr bool model_gate_entry(uint32_t a) { return a==0x8016E24Cu||a==0x80291D94u||a==0x803976ACu||a==0x802626A8u||a==0x8026A514u||a==0x802A679Cu; }
 constexpr bool model_scratch_entry(uint32_t a) { return a==0x8037A580u||a==0x8037A58Cu||a==0x8037A59Cu||a==0x8037A5A8u||a==0x8037A5B4u||a==0x8037A5C0u||a==0x80056360u||a==0x80056368u||a==0x80137A60u||a==0x80137A70u||a==0x80137A80u||a==0x80137A94u||a==0x80137AA0u; }
 #define UC_MODEL_ENTRY(a) if constexpr ((a)==0x80380EC8u) { if (vita_model_group(c)) return; } if constexpr (model_gate_entry(a)) { if (model_gate(c,a)) return; } if constexpr ((a)==0x803B6368u) { if (model_no_locked_cache(c)) return; } if constexpr ((a)==0x8013939Cu || (a)==0x8013932Cu) model_rotation(c,(a)==0x8013939Cu?3:4); if constexpr (model_scratch_entry(a)) { if (model_scratch(c,a)) return; }
-#define UC_EULER_ENTRY(a) UC_MODEL_ENTRY(a) if constexpr ((a)==0x803949B8u) { if (vita_euler_matrix(c)) return; }
+#define UC_EULER_ENTRY(a) if constexpr (physics_wait_entry(a)) physics_wait(c); UC_MODEL_ENTRY(a) if constexpr ((a)==0x803949B8u) { if (vita_euler_matrix(c)) return; }
 #else
 #define UC_EULER_ENTRY(a)
 #define UC_ARRAY_ENTRY(a)

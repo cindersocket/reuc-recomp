@@ -208,8 +208,9 @@ void model_rotation(Ctx& c, int pointer) {
     if (c.r[pointer] == uc::kModelRotation && model_split::mode) if (const auto* w = model_split::worker_of(c)) c.r[pointer] = w->scratch + 0x7000u;
 }
 bool views_thread(const Ctx& c);   // runtime/hle/views_split.h
+bool physics_thread(const Ctx& c);   // runtime/hle/physics_split.h
 // ppc::poll_slow. A group can also belong to the views, beside which the game's thread goes on and keeps its safe points.
-bool model_poll_held(Ctx& c) { return views_thread(c) || (model_split::state.active && (&c == model_split::state.game || model_split::worker_of(c))); }
+bool model_poll_held(Ctx& c) { return views_thread(c) || physics_thread(c) || (model_split::state.active && (&c == model_split::state.game || model_split::worker_of(c))); }
 bool vita_model_group(Ctx& c) {
     using namespace model_split;
     if (views_thread(c)) return false;   // skinning on the views' thread: the helper belongs to the game's

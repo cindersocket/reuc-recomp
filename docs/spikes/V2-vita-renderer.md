@@ -384,6 +384,25 @@ The game waits for the worker in many frames, up to 4 ms a picture on average in
 
 The memory tracer (`UC_TRACE_MEM`) did not see the accesses of the code for the Vita; `runtime/ppc_vita.h` has the hooks now.
 
+### The rigid bodies beside the logic
+
+The logic step 8006648C runs four large jobs in a row. A memory trace of 60 steps in the fight and 60 in the late scene, without the game thread's stack:
+
+- **The actors (801AEE20) share 600 to 1,000 words a frame with 800F2B00 and more with 801CC1E0**, spread over the objects. They cannot run beside each other as they are.
+- **The rigid bodies' step (80159BC0) shares nearly nothing with what follows it:** the frame's time step, which it reads before it starts, and two words that 801BC280 changes in some frames. The model pass is the first to use its results.
+
+`runtime/hle/physics_split.h` runs that step on core 2. The game waits for it before 801BC280, before the model pass and before every function of the library. Vita TV, 500 MHz, two runs each in the order a b c c b a, the same 41,968 draws in 49 windows, frame / main thread in ms:
+
+| | fight | 2400 to 2820 | late |
+|---|---|---|---|
+| off | 52.7, 53.0 / 42.3, 42.2 | 65.8, 65.8 / 52.9, 52.6 | 67.5, 67.7 / 58.4, 58.3 |
+| core 2 | 52.9, 52.6 / 42.7, 42.3 | 65.2, 65.5 / 52.6, 52.4 | 65.3, 65.3 / 55.3, 55.4 |
+| fourth core | 53.2, 53.2 / 43.3, 43.4 | 65.9, 65.8 / 53.5, 53.3 | 68.4, 68.2 / 58.9, 58.8 |
+
+It gains 2.4 ms where bodies move (the late scene) and nothing measurable elsewhere. Why the fourth core gains nothing was not looked into.
+
+Checks: all 2,924 pictures are the same in every mode. With the worker in the original order, in parallel (two runs) and held back until somebody waits (`UC_PHYSICS_HOLD=1`), the memory is the same at all 82 marks. Against the build without the worker 22 words of the library's own structures differ at mark 3480: it does not fill them, so they show what was on the stack. In the translated code nobody outside the library was found to keep a position of a body; the seven results that are kept look like handles. Other levels were not played.
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.

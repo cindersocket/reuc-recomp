@@ -428,6 +428,7 @@ bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set 
     for (uint32_t i = 0; i < 4; ++i) { c.r[4] = i; c.r[5] = 0; call(c, 0x8003C7AC, 0x8003F7C4, pads); if (i < 3) ppc::poll(c); }
     for (uint32_t i = 0; i < 2; ++i) { c.r[4] = i; c.r[5] = 1; call(c, 0x8003C7AC, 0x8003F7E4, pads); if (i < 1) ppc::poll(c); }
     call(c, 0x8003D380, 0x8003F7F8, world);
+    physics_setup();
     call(c, 0x8003D1AC, 0x8003F800, world);
     views_wait(c, 0);
     call(c, 0x8003A864, 0x8003F808, view);
