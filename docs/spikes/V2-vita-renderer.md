@@ -324,6 +324,16 @@ The frame gains less than the wait was. The logic and the views now overlap more
 
 Check: `UC_VIEWS_HOLD=1` stops the views behind that call until the logic asks for them, at its end in 2,631 frames. All 2,924 frames are the same, also with a reader that is slowed down (`UC_GX_STREAM_LATE=300`) and without the hold. With all effects on the helper the known 19 frames differ. Six pictures of the console were looked at.
 
+### The sound thread
+
+Samples of the game's sound thread in the fight: nearly all of it is work. The voice updates (803B2A84) turn interrupts off and on around small steps, and every one of these calls saved and restored the 45 bytes that a rollback needs to resume a thread. A build without rollback (`UC_VITA_NO_ROLLBACK`) has nothing that reads them, so `PendingHle` is empty there.
+
+Order old new new old: the thread takes 5.4 instead of 5.7 ms a frame in the fight, 7.0 instead of 7.5 from 2400 to 2820 and 6.1 instead of 6.5 from 3720 to 4080. The frame stays at 53.3 ms in the fight, goes from 66.4 to 66.2 and from 69.9 to 69.1. The replay of the full recording has the same 2,924 frames with the bookkeeping and without it.
+
+What else is in the thread: 0.7 ms of waiting for the mixer, which has only just got the frame when several sound frames fall due at once, and 0.6 ms for the benchmark's own log file.
+
+**Rejected: heavy models first.** The cores take the models of a group in the order of the list, and the heaviest often come last. Simulated with the measured cost of every model: the list order is 10% above the ideal, but starting the two helpers on the two heaviest models of an earlier frame wins only 3% of it, about 0.4 ms a frame. A full sort by cost would win most of the rest, but the models that make sounds or draw random numbers must wait for all earlier ones, and with all cores in such a wait nothing would go on.
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.

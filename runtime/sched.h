@@ -194,7 +194,17 @@ public:
     uint32_t thread_entry(int id) const { return id > 0 && id < 32 ? entry_[id].load() : 0; }
 };
 
-// A blocking HLE call either returns at pc or retries an operation not yet committed.
+// A blocking HLE call either returns at pc or retries an operation not yet committed. Only a rollback reads this.
+#ifdef UC_VITA_NO_ROLLBACK
+class PendingHle {
+public:
+    PendingHle(Sched&,ppc::Ctx&,void (*)(ppc::Ctx&)=nullptr,uint32_t=0) {}
+    ~PendingHle() {}
+    PendingHle(const PendingHle&)=delete;
+    PendingHle& operator=(const PendingHle&)=delete;
+    void committed() {}
+};
+#else
 class PendingHle {
     Thread* thread_;
     Thread::Continuation previous_;
@@ -205,5 +215,6 @@ public:
     PendingHle& operator=(const PendingHle&)=delete;
     void committed() { if(thread_) thread_->continuation.retry=nullptr; }
 };
+#endif
 
 }  // namespace uc

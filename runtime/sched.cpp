@@ -46,6 +46,7 @@ void* tramp(void* p) {
 
 Sched::Sched(GuestBase mem, size_t host_stack) : mem_(mem), host_stack_(host_stack) { irq_ctx_.mem = mem; }
 
+#ifndef UC_VITA_NO_ROLLBACK
 PendingHle::PendingHle(Sched& scheduler,ppc::Ctx& c,void (*retry)(ppc::Ctx&),uint32_t entry)
     : thread_(scheduler.current()) {
     if(!thread_ || scheduler.in_irq() || &thread_->ctx!=&c) { thread_=nullptr; return; }
@@ -58,6 +59,7 @@ PendingHle::PendingHle(Sched& scheduler,ppc::Ctx& c,void (*retry)(ppc::Ctx&),uin
     std::copy_n(c.r+3,8,thread_->continuation.args.begin());
 }
 PendingHle::~PendingHle() { if(thread_) thread_->continuation=previous_; }
+#endif
 
 struct Sched::Snapshot {
     struct SavedThread {
