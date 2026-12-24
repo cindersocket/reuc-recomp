@@ -110,7 +110,7 @@ Not drawn: texture matrices by vertex, prompts. Textures are uncompressed.
 
 ## On the console (Vita TV, 500 MHz, 2026-12-23)
 
-**The clock.** The programs ask for 444 MHz, and earlier versions of this page and the messages of the commits 056cc72, a14980c, 0ae684d and 1684d89 say 444. The console ran at 500: the speed test prints the clock it got, and the counters of `frame_view` give 495 million cycles a second. Every console time on this page is at 500 MHz. At 444 the processor's part would take up to 13% longer; that was not measured.
+**The clock.** The programs ask for 444 MHz, and earlier versions of this page and the messages of the commits 9a89fa1, c072722, bc13a62 and 77e2040 say 444. The console ran at 500: the speed test prints the clock it got, and the counters of `frame_view` give 495 million cycles a second. Every console time on this page is at 500 MHz. At 444 the processor's part would take up to 13% longer; that was not measured.
 
 `tools/frame_view` with the two pairs of frames above, second frame, against the desktop's picture. Read back from the console's memory (`shot.rgba`).
 
