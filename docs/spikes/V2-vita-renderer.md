@@ -425,6 +425,10 @@ Checks: with `UC_GX_CLIP=2` all 2,924 pictures are the same and no decision was 
 
 **Rejected: 8003A900 beside 8003A6AC.** They share only a few words, but most of both is model groups that the helpers share already, and waiting for them.
 
+### Lists that are new in every picture
+
+10 to 17 display lists, about 120 KB, are written again for every picture (effects, the screen display). The reader recorded each of them for a replay that never came. Now a list whose content was another one three times in a row is only read. It is recorded again once it is called with nothing written since. The 2,924 pictures are the same, and a generated test rewrites lists at random. **Not timed on the console yet.**
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.

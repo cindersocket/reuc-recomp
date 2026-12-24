@@ -473,13 +473,23 @@ size_t CommandProcessor::walk(std::span<const std::byte> bytes, List* list, size
         } else if (op == 0x40) {
             if (!need(8)) return start;
             const uint32_t address = be32(data + p), size = be32(data + p + 4); p += 8; ++stats.lists;
-            if (list) throw Error(ErrorCode::sequence, address, 0, 1);   // the chip does not nest lists
+            if (list || in_list_) throw Error(ErrorCode::sequence, address, 0, 1);   // the chip does not nest lists
             const auto commands = memory_.read(address, size); stats.bytes += size;
             if (watch_resets_ != watch_resets) { watch_resets_ = watch_resets; lists_.clear(); }   // the stamps mean nothing any more
             auto& kept = lists_[address]; kept.used = frame_;
-            if (kept.size != size || written_since(address, size, kept.stamp)) {   // a mark covers a whole page: the bytes of a short list may be the same
+            const bool written = kept.size != size || written_since(address, size, kept.stamp);
+            // Some lists are made again for every picture (effects, the screen display). Nothing of them is kept, until one of them is called twice with nothing written.
+            if (written && kept.changes >= 3) {
+                kept.stamp = watch_stamp(); kept.size = size; ++stats.passed;
+                if (kept.parsed || !kept.runs.empty()) { kept.parsed = false; kept.runs = {}; kept.ops = {}; kept.words = {}; kept.bytes = {}; }
+                struct Inside { bool& on; Inside(bool& flag) : on(flag) { on = true; } ~Inside() { on = false; } } inside(in_list_);
+                if (const size_t read = walk(commands, nullptr); read != size) throw Error(ErrorCode::truncated, uint32_t(read), size, read);
+                continue;
+            }
+            if (!written) kept.changes = 0;
+            if (written) {   // a mark covers a whole page: the bytes of a short list may be the same
                 const uint32_t stamp = watch_stamp();
-                if (kept.size != size || !kept.parsed || !same_bytes(kept.bytes, commands)) { kept.runs.clear(); kept.parsed = false; kept.size = size; kept.address = address; if (size <= 4096) kept.bytes.assign(commands.begin(), commands.end()); else kept.bytes.clear(); }
+                if (kept.size != size || !kept.parsed || !same_bytes(kept.bytes, commands)) { ++kept.changes; kept.runs.clear(); kept.parsed = false; kept.size = size; kept.address = address; if (size <= 4096) kept.bytes.assign(commands.begin(), commands.end()); else kept.bytes.clear(); }
                 kept.stamp = stamp;
             }
             if (kept.parsed && mask_ == 0xFFFFFF) replay(commands, kept); else walk(commands, &kept);

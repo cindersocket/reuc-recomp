@@ -150,5 +150,25 @@ void outside_the_picture() {
     for (const auto& d : all.draws) { if (next < some.draws.size() && equal(d, some.draws[next])) { ++next; continue; } CHECK(gx::beyond_side(d.mesh->vertices, *d.transforms, true, 15)); }
     CHECK(next == some.draws.size());
 }
+// Lists that are written again at random, some in every picture and some hardly ever: the draws are those of a processor that has never seen a list before.
+void changing_lists() {
+    std::mt19937 random(23); Collect kept, fresh; gx::CommandProcessor p(memory(), kept); std::array<uint32_t, 8> size{};
+    for (int picture = 0; picture < 3000; ++picture) {
+        Stream s; view(s); s.cp(0x50, 1u << 9); s.cp(0x70, 1 | 4 << 1);
+        for (uint32_t i = 0; i < 8; ++i) {
+            const uint32_t address = 0x40000 + i * 0x2000; const bool busy = (picture / 40 + int(i)) % 3 == 0;   // each list has its busy times
+            if (!size[i] || (busy ? random() % 8 != 0 : random() % 64 == 0)) {
+                Stream l; for (uint32_t n = 1 + random() % 3; n; --n) { l.bp(0xE0000000 | (random() & 0x7FF7FF)); l.xf(0x100C, {random() % 3}); l.put(0x90, 1); l.put(3, 2); for (int k = 0; k < 9; ++k) l.put(bits(float(random() % 100)), 4); }
+                std::copy(l.bytes.begin(), l.bytes.end(), ram.begin() + address); size[i] = uint32_t(l.bytes.size()); gx::note_device_write(address, size[i]);
+            }
+            for (uint32_t calls = random() % 8 ? 1 : random() % 3; calls; --calls) s.list(address, size[i]);
+        }
+        kept.draws.clear(); fresh.draws.clear(); p.run(s.bytes);
+        gx::CommandProcessor q(memory(), fresh); q.run(s.bytes);
+        CHECK(kept.draws.size() == fresh.draws.size());
+        for (size_t i = 0; i < kept.draws.size(); ++i) { const auto &a = kept.draws[i], &b = fresh.draws[i]; CHECK(a.mesh->indices == b.mesh->indices && std::equal(a.mesh->vertices.begin(), a.mesh->vertices.end(), b.mesh->vertices.begin(), b.mesh->vertices.end(), same) && a.uniforms->materials[0] == b.uniforms->materials[0]); }
+    }
+    CHECK(p.stats.passed > 1000 && p.stats.kept > 1000);
 }
-int main() { random_geometry(); cut_anywhere(); kept_lists(); outside_the_picture(); return 0; }
+}
+int main() { random_geometry(); cut_anywhere(); kept_lists(); outside_the_picture(); changing_lists(); return 0; }
