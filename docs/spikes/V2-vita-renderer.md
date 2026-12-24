@@ -176,6 +176,23 @@ Not repeated for this version: the emulator, and 960x544.
 - Checks: 0 of 2,924 recorded frames differ. `UC_GX_CACHE_VERIFY=1` now also compares every part with the last draw's when its version is the same, and every texture and palette that was found without looking; the whole fight gives no report. With the version of the textures taken out on purpose it reports at once; the other parts were not tried that way. The pictures from the console differ from the desktop's as before (2.22 and 2.71).
 - The first frame after a scene change is still slow: 170 ms, mostly new meshes and textures.
 
+## The live game with its picture (Vita TV, 444 MHz, 2026-12-23)
+
+`-DUC_VITA_DRAW=ON`: the reader's thread draws while it reads (`runtime/gx_direct.h`), the game runs on another core. The recorded level plays from start to end, 82 game seconds, without an error and with no draw left out. Nine saved pictures were looked at and show nothing wrong. No sound is played and the input is the recording's.
+
+| ms a frame | Wall | Main thread |
+|---|---|---|
+| First fight (retrace 1140 to 1440), first version, one or two runs | 70 to 82 | 49 to 54 |
+| The same, now, one run | 58 to 64 | 50 to 54 |
+| Crowded scenes after it (2340 to 2820), now | 76 to 85 | 64 to 75 |
+| Worst part (3720 to 4380), without the two loads in it | 82 to 102 | 72 to 92 |
+
+- That is 16 to 17 frames a second in the fight and 10 to 13 in the crowded scenes; the goal is 30. In the crowded scenes the game's own logic is the longest part.
+- **Scenes a frame:** vitaGL makes the render target of a large frame buffer for one scene a frame, so each of the 16 copies waited for the GPU. With 8 (`--wrap=sceGxmCreateRenderTarget`) the copies, clears and the output take 2.6 instead of 17 ms of the processor in the busiest recorded frame. The GPU is done about 14 ms after the last command.
+- **Programs:** a new one costs the console about a second, and a scene brings up to 110. They are kept in `programs.bin` next to the game's data, made by the user's own compiler on the user's console. The first visit to a scene still stands still for up to two minutes. Open: compile them before the level starts.
+- **Memory:** the game's heap ran out at game second 54. Decoded textures now leave it when the GPU has them, the texture cache may hold 80 MB on this console, and display lists that were not called for 256 pictures go with their meshes. Highest now: 112 of 144 MB.
+- Hash lookups cost a software division on this processor; `renderer/front_map.h` avoids it for keys asked for lately. Large textures are compared with their source after more uses than small ones. Together with matrix loads four words at a time this gave the reader only 1 of 36 ms.
+
 ## Benchmark, ready for the console
 
 A small program outside this repository draws frames of the size above with vitaGL: 900 draws of 90 triangles (270 blended), 74 programs with about 190 changes, up to ten matrices a draw, 192 compressed textures with 6 million texels, at 640x368 and 960x544, with and without a glow chain. It prints the time to give the commands and the time until the GPU is done. Seven cases, so that draw calls, matrices, filled area and glow can be told apart.

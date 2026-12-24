@@ -151,7 +151,7 @@ int main() {
         if (sceIoGetstat((root / file).c_str(), &stat) < 0) uc::fatal("missing file: ux0:data/umbrella/%s", file);
     }
 #ifdef UC_VITA_DRAW
-    options.on_packet = [separate](const gx::FramePacket& packet) { uc::vita_draw(packet, separate); };
+    uc::vita_draw(separate); options.patience_ms = 300000; options.stall_seconds = 240;
 #endif
     std::vector<double> wall, guest, game;
     const int result = uc::replay_run(options, [&](const uc::ReplayMark& m) {

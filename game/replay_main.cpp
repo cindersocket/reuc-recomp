@@ -125,7 +125,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
     Sched sched(boot.mem, options.guest_stack);
     set_deterministic_clock(true);
     sched.set_deterministic(true);
-    sched.set_deadlock_timeout_ms(60000);   // a memory card can take its time
+    sched.set_deadlock_timeout_ms(options.patience_ms);   // a memory card can take its time
     sched.set_ordered_async(true);   // the same game on a slow console as on a fast computer
     NativeInput input;
     input.demo_play(options.demo);

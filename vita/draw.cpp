@@ -1,25 +1,40 @@
 #include "draw.h"
+#include "gx_direct.h"
 #include "vita_gl.h"
+#include <psp2/kernel/processmgr.h>
 #include <psp2/io/stat.h>
 #include <vitashark.h>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 extern "C" int __real_shark_init(const char*);
 extern "C" int __wrap_shark_init(const char* path) { SceIoStat st; return __real_shark_init(sceIoGetstat("app0:libshacccg.suprx",&st)>=0 ? "app0:libshacccg.suprx" : path); }
 namespace {
 void say(const char* format,...) { va_list a; va_start(a,format); std::vfprintf(stderr,format,a); va_end(a); std::fflush(stderr); }
 }
-void uc::vita_draw(const gx::FramePacket& packet,bool separate) {
-    static VitaGl gl; static uint64_t frames=0;
-    static const bool ready=[&] {   // here: vitaGL wants one thread for everything
+namespace {
+struct Direct final : uc::GxDirect {
+    uc::VitaGl gl; bool ready=false; uint64_t frames=0,since=0;
+    void start() {   // here: on the reader's thread
+        if(ready) return; ready=true;
         vglInitExtended(0,960,544,24*1024*1024,SCE_GXM_MULTISAMPLE_NONE); shark_install_log_cb([](const char* m,shark_log_level l,int line) { if(l==SHARK_LOG_ERROR) say("[draw] compiler, line %d: %s\n",line,m); });
-        gl.separate_draws=separate; gl.initialize(640,480,say); return true; }();
-    (void)ready; gl.render(packet);
-    if(packet.present) {
-        gl.show(960,544,packet.display_source); vglSwapBuffers(GL_FALSE);
-        if(++frames%60==0) { const auto& s=gl.stats(); say("[draw] frame %llu: %u draws, %u not drawn, %u programs (%u failed), %u textures made, %u copies, %u uses of lost copies, %u GL errors, free: video %u KB, main %u KB\n",(unsigned long long)frames,s.draws,s.skipped,
-            s.programs,s.failed,s.textures,s.copies,s.lost_copies,s.errors,unsigned(vglMemFree(VGL_MEM_VRAM)/1024),unsigned(vglMemFree(VGL_MEM_RAM)/1024)); }
+        vglWaitVblankStart(GL_FALSE); gl.keep_programs("ux0:data/umbrella/programs.bin"); gl.initialize(640,480,say); since=sceKernelGetProcessTimeWide();
     }
-    gl.finish(packet); if(packet.present) gl.release_unused();
+    void shot() {   // UC_SHOTS=<n>: every n-th frame goes to ux0:data/umbrella/shot-<frame>.rgba (960x544, bottom row first), for looking at pictures: those frames take longer
+        static const int every=[] { const char* n=std::getenv("UC_SHOTS"); return n ? std::atoi(n) : 0; }(); if(every<=0 || (frames+1)%every) return;
+        std::vector<uint8_t> pixels(960*544*4); glReadPixels(0,0,960,544,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data()); char name[64]; std::snprintf(name,sizeof name,"ux0:data/umbrella/shot-%llu.rgba",(unsigned long long)frames+1);
+        if(std::FILE* f=std::fopen(name,"wb")) { std::fwrite(pixels.data(),1,pixels.size(),f); std::fclose(f); }
+    }
+    void draw(const gx::CurrentDraw& d) override { start(); gl.draw_now(d); }
+    void sealed(const gx::FramePacket& packet) override {
+        start(); gl.render(packet); if(packet.present) { gl.show(960,544,packet.display_source); shot(); vglSwapBuffers(GL_FALSE); } gl.finish(packet); if(!packet.present) return;
+        gl.release_unused(); if(++frames%60) return;
+        const auto& s=gl.stats(); const uint64_t now=sceKernelGetProcessTimeWide(); const double ms=(now-since)/60000.0; since=now;
+        say("[draw] frame %llu: %.1f ms a frame, %u draws, %u not drawn, %u programs (%u failed, %u compiled now), %u textures made, %u copies, %u uses of lost copies, %u GL errors, free: video %u KB, main %u KB\n",(unsigned long long)frames,ms,s.draws,s.skipped,
+            s.programs,s.failed,s.compiled,s.textures,s.copies,s.lost_copies,s.errors,unsigned(vglMemFree(VGL_MEM_VRAM)/1024),unsigned(vglMemFree(VGL_MEM_RAM)/1024));
+    }
+};
 }
+void uc::vita_draw(bool separate) { static Direct direct; direct.gl.separate_draws=separate; gx_direct=&direct; }

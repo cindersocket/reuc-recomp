@@ -1,4 +1,5 @@
 #pragma once
+#include "front_map.h"
 #include "gx_vertices.h"
 #include <unordered_map>
 
@@ -45,13 +46,13 @@ public:
     void restored();
     void forget() { lists_.clear(); bound_.clear(); palettes_.clear(); loaded_.fill({}); cache_.clear(); textures_dirty_ = true; }   // decode everything again
     const auto& copies() const { return copies_; }
-    void set_copy(uint32_t address, std::shared_ptr<const TexturePixels> pixels) { copies_[address] = std::move(pixels); }
+    void set_copy(uint32_t address, std::shared_ptr<const TexturePixels> pixels) { copies_[address] = std::move(pixels); copy_marks_ |= copy_mark(address); }
     struct Stats { uint64_t draws = 0, vertices = 0, lists = 0, bytes = 0, kept = 0, decoded = 0, decoded_vertices = 0, stale = 0; } stats;
 private:
     struct List;
     size_t walk(std::span<const std::byte> bytes, List* list, size_t from = 0);
     void cp(uint32_t reg, uint32_t value);
-    template<class Word> void xf(uint32_t address, uint32_t count, Word word);   // word(i): the i-th value
+    template<bool Swap> void xf(uint32_t address, uint32_t count, const void* words);   // Swap: as they are in guest memory
     void indexed(uint32_t head, uint32_t array);
     void bp(uint32_t word);
     void bp_changed(uint32_t reg);
@@ -61,7 +62,7 @@ private:
     struct Run { size_t begin = 0, end = 0; uint8_t op = 0; LayoutKey key; std::shared_ptr<const MeshBuffers> mesh; std::vector<Vertices::SourceRange> sources; uint32_t stamp = 0; };
     // The commands of a list, read once: no padding, no write that repeats the one before it to the same register, values in the machine's byte order.
     struct Op { enum Kind : uint8_t { bp, color, special, cp, xf, indexed, run } kind; uint8_t reg = 0; uint16_t count = 0; uint32_t value = 0, more = 0; };   // more: the mask of bp, where the values of color and xf are in `words`
-    struct List { uint32_t address = 0, size = 0, stamp = 0; bool parsed = false; std::vector<std::byte> bytes; std::vector<Op> ops; std::vector<uint32_t> words; std::vector<Run> runs; };
+    struct List { uint32_t used = 0; uint32_t address = 0, size = 0, stamp = 0; bool parsed = false; std::vector<std::byte> bytes; std::vector<Op> ops; std::vector<uint32_t> words; std::vector<Run> runs; };
     void replay(std::span<const std::byte> bytes, List& list);
     void record(List& list, Op op, std::array<uint32_t, 256>& last);
     LayoutKey layout_key(uint8_t vat, const VertexLayout& layout) const;
@@ -104,17 +105,19 @@ private:
     uint8_t formats_dirty_ = 0xFF, lights_dirty_ = 0xFF;   // by vertex format, by light
     uint64_t rows_written_ = 0; uint32_t normal_rows_written_ = 0;   // matrix rows that hold what xf_ has: before the first write they are GX's start values
     bool state_dirty_ = true, stages_dirty_ = true, uniforms_dirty_ = true, matrices_dirty_ = true, projection_dirty_ = true, textures_dirty_ = true, bank_dirty_ = true;
-    std::unordered_map<uint32_t, List> lists_;   // by guest address
+    uint32_t frame_ = 0;   // pictures shown; a list that was not called for 256 of them goes, with its meshes
+    FrontMap<uint32_t, List, 11> lists_;   // by guest address
     TextureCache cache_;
     // What bind_textures found for these registers. The cache itself looks at the bytes of texture and palette; here it is enough that nobody has written them.
     struct Palette { uint32_t stamp = 0, id = 0; std::vector<std::byte> bytes; };   // by address and size in memory: the same id means the same colors
     struct Loaded { uint32_t id = 0, size = 0; };   // what was loaded at each 512 bytes of texture memory: the palette's id with the place in it, and how much of it follows; 0: not known
     struct Bound { uint32_t image, levels, format, palette; TextureCache::Handle handle; };
     std::unordered_map<uint64_t, Palette> palettes_; uint32_t palette_ids_ = 0; std::array<Loaded, 2048> loaded_{};
-    std::unordered_map<uint32_t, std::vector<Bound>> bound_; uint64_t bound_version_ = 0;
+    FrontMap<uint32_t, std::vector<Bound>, 8> bound_; uint64_t bound_version_ = 0;
     void load_palette(uint32_t address, size_t offset, size_t size);
     std::shared_ptr<const TexturePixels> texture(uint32_t bank, uint32_t image, uint32_t mode, uint32_t address);
     uint64_t texture_rows_ = ~uint64_t(0);   // the matrix rows that tex_rows is made from
     std::unordered_map<uint32_t, std::shared_ptr<const TexturePixels>> copies_;   // by physical address
+    uint64_t copy_marks_ = 0; static uint64_t copy_mark(uint32_t address) { return uint64_t(1) << ((address * 0x9E3779B1u) >> 26); }   // most textures are no copies: a look at one bit says so
 };
 }

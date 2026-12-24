@@ -1,5 +1,8 @@
 #include "gx_command.h"
 #include "../runtime/gx_write_watch.h"
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -11,6 +14,19 @@ namespace {
 uint32_t be32(const std::byte* p) { uint32_t v; std::memcpy(&v, p, 4); return __builtin_bswap32(v); }
 uint32_t be16(const std::byte* p) { return std::to_integer<uint32_t>(p[0]) << 8 | std::to_integer<uint32_t>(p[1]); }
 std::array<float, 4> rgba(uint32_t v) { return {float(v >> 24) / 255.f, float((v >> 16) & 255) / 255.f, float((v >> 8) & 255) / 255.f, float(v & 255) / 255.f}; }
+// Copies words and says whether one of them is another one now.
+template<bool Swap> bool store(uint32_t* to, const void* from, uint32_t count) {
+    const auto* p = static_cast<const std::byte*>(from); uint32_t changed = 0, i = 0;
+#ifdef __ARM_NEON
+    if (count >= 4) {
+        uint32x4_t any = vdupq_n_u32(0);
+        for (; i + 4 <= count; i += 4) { uint8x16_t bytes = vld1q_u8(reinterpret_cast<const uint8_t*>(p + i * 4)); if (Swap) bytes = vrev32q_u8(bytes); const uint32x4_t v = vreinterpretq_u32_u8(bytes); any = vorrq_u32(any, veorq_u32(v, vld1q_u32(to + i))); vst1q_u32(to + i, v); }
+        const uint32x2_t half = vorr_u32(vget_low_u32(any), vget_high_u32(any)); changed = vget_lane_u32(vpmax_u32(half, half), 0);
+    }
+#endif
+    for (; i < count; ++i) { uint32_t v; std::memcpy(&v, p + i * 4, 4); if (Swap) v = __builtin_bswap32(v); changed |= to[i] ^ v; to[i] = v; }
+    return changed;
+}
 float signed_color(uint32_t v) { return float(int32_t(v << 21) >> 21) / 255.f; }
 constexpr uint32_t kColorRegister = 0xE0;
 uint32_t kind(uint8_t op) { return (op & 0xF8) < 0xA8 ? 0 : (op & 0xF8) < 0xB8 ? 1 : 2; }   // triangles, lines, points
@@ -31,24 +47,23 @@ void CommandProcessor::cp(uint32_t reg, uint32_t value) {
     if (reg == 0x50 || reg == 0x60 || reg >= 0xA0) { state_dirty_ = true; layouts_known_ = 0; }   // which attributes there are, and the arrays
     else if (reg >= 0x70 && reg < 0xA0 && (reg & 15) < 8) { state_dirty_ = true; formats_dirty_ |= uint8_t(1u << (reg & 7)); layouts_known_ &= uint8_t(~(1u << (reg & 7))); }
 }
-template<class Word> void CommandProcessor::xf(uint32_t address, uint32_t count, Word value_of) {
+template<bool Swap> void CommandProcessor::xf(uint32_t address, uint32_t count, const void* words) {
     if (address >= xf_.size() || count > xf_.size() - address) throw Error(ErrorCode::layout, address, xf_.size(), count);
     // Most writes repeat what is there. Only a change makes the next draw build a block again.
-    uint32_t changed = 0;
-    for (uint32_t i = 0; i < count; ++i) { const uint32_t word = value_of(i); changed |= xf_[address + i] ^ word; xf_[address + i] = word; }
+    const bool changed = store<Swap>(&xf_[address], words, count);
     const uint32_t end = address + count;
     if (address < 0x100) {   // position and texture matrices share these rows
         const uint32_t first = address / 4, last = std::min(64u, (end + 3) / 4); const uint64_t rows = (last - first == 64 ? ~uint64_t(0) : (uint64_t(1) << (last - first)) - 1) << first;
         if (!changed && !(rows & ~rows_written_)) return;
         rows_written_ |= rows; auto& t = transforms_.edit(); std::memcpy(&t.position_rows[first], &xf_[first * 4], (last - first) * 16);
-        for (uint32_t row = first; row < last; ++row) t.loaded_rows.set(row);
+        t.loaded_rows |= rows;
         if (rows & texture_rows_) matrices_dirty_ = true;
         bank_dirty_ = true; ++versions_.rows;
     } else if (address >= 0x400 && address < 0x460) {
         const uint32_t first = (address - 0x400) / 3, last = std::min(32u, (end - 0x400 + 2) / 3); const uint32_t rows = uint32_t(((uint64_t(1) << (last - first)) - 1) << first);
         if (!changed && !(rows & ~normal_rows_written_)) return;
         normal_rows_written_ |= rows; auto& t = transforms_.edit(); std::memcpy(&t.normal_rows[first], &xf_[0x400 + first * 3], (last - first) * 12);
-        for (uint32_t row = first; row < last; ++row) t.loaded_normal_rows.set(row);
+        t.loaded_normal_rows |= rows;
         ++versions_.normals;
     } else if (!changed) return;
     else if (address >= 0x500 && address < 0x600) matrices_dirty_ = bank_dirty_ = true;
@@ -207,7 +222,7 @@ void CommandProcessor::bind_textures() {
 }
 std::shared_ptr<const TexturePixels> CommandProcessor::texture(uint32_t bank, uint32_t image, uint32_t mode, uint32_t address) {
     const TextureDesc desc{(image & 1023) + 1, ((image >> 10) & 1023) + 1, TextureFormat((image >> 20) & 15), uint8_t((mode >> 5) & 3 ? ((bp_[0x84 + bank] >> 8) & 255) / 16 + 1 : 1)};
-    if (const auto found = copies_.find(address); found != copies_.end()) {
+    if (const auto found = copy_marks_ & copy_mark(address) ? copies_.find(address) : copies_.end(); found != copies_.end()) {
         const auto& pixels = *found->second;
         const auto format = pixels.channels == TextureChannels::alpha_intensity ? TextureFormat::i8 : pixels.channels == TextureChannels::rgb565 ? TextureFormat::rgb565 : TextureFormat::rgba8;
         if (desc.format == format && desc.width <= pixels.levels[0].width && desc.height <= pixels.levels[0].height) return found->second;
@@ -221,8 +236,8 @@ std::shared_ptr<const TexturePixels> CommandProcessor::texture(uint32_t bank, ui
         for (size_t k = 1; known && k < size >> 9; ++k) known = loaded_[(offset >> 9) + k].id == first.id + k;
     }
     if (bound_version_ != cache_.version()) { bound_.clear(); bound_version_ = cache_.version(); }
-    if (known) if (const auto found = bound_.find(address); found != bound_.end())
-        for (const auto& b : found->second) if (b.image == now.image && b.levels == now.levels && b.format == now.format && b.palette == now.palette) { if (auto pixels = cache_.again(b.handle)) {
+    if (known) if (const auto* found = bound_.find(address))
+        for (const auto& b : *found) if (b.image == now.image && b.levels == now.levels && b.format == now.format && b.palette == now.palette) { if (auto pixels = cache_.again(b.handle)) {
             if (verify_ && cache_.snapshot(address, desc, memory_.read(address, encoded_texture_size(desc)), palette) != pixels && ++stats.stale <= 8) std::fprintf(stderr, "[gx-stream] a kept texture is out of date: %08X\n", address);
             return pixels; } break; }
     auto pixels = cache_.snapshot(address, desc, memory_.read(address, encoded_texture_size(desc)), palette);
@@ -261,9 +276,10 @@ void CommandProcessor::copy() {
         uint32_t width = command.source[2], height = command.source[3];
         if (control & 0x200) { width = std::max(1u, width / 2); height = std::max(1u, height / 2); }
         for (;;) { target->levels.push_back({width, height, {}}); if (width == 1 && height == 1) break; width = std::max(1u, width / 2); height = std::max(1u, height / 2); }
-        command.target = target; copies_[command.address] = std::move(target); textures_dirty_ = true;
+        command.target = target; copies_[command.address] = std::move(target); copy_marks_ |= copy_mark(command.address); textures_dirty_ = true;
     }
     sink_.copy(command);
+    if (command.present && !(++frame_ & 63)) lists_.erase_if([&](uint32_t, const List& list) { return list.used + 256 < frame_; });   // never the one being played: it was used in this frame
 }
 const VertexLayout& CommandProcessor::layout(uint8_t vat) {
     if (!(layouts_known_ & (1u << vat))) { layouts_[vat] = VertexLayout(*state_, vat, 0); layouts_known_ |= uint8_t(1u << vat); }
@@ -368,7 +384,7 @@ size_t CommandProcessor::run(std::span<const std::byte> bytes, size_t at, List* 
 }
 void CommandProcessor::indexed(uint32_t head, uint32_t array) {
     const uint32_t count = ((head >> 12) & 15) + 1; const auto* words = memory_.read(cp_[0xA0 + array] + (head >> 16) * (cp_[0xB0 + array] & 255), count * 4).data();
-    xf(head & 4095, count, [words](uint32_t i) { return be32(words + i * 4); });
+    xf<true>(head & 4095, count, words);
 }
 // `last`: the place after the last operation on each BP register. The same write again changes nothing, whatever other registers were written or drawn with in between.
 void CommandProcessor::record(List& list, Op op, std::array<uint32_t, 256>& last) {
@@ -384,7 +400,7 @@ void CommandProcessor::replay(std::span<const std::byte> bytes, List& list) {
         case Op::color: bp_[op.reg] = op.value; color(op.reg, op.value & 0x800000, std::bit_cast<float>(list.words[op.more]), std::bit_cast<float>(list.words[op.more + 1])); break;
         case Op::special: mask_ = op.more; bp(op.value); break;
         case Op::cp: cp(op.reg, op.value); break;
-        case Op::xf: { const uint32_t* words = &list.words[op.more]; xf(op.value, op.count, [words](uint32_t k) { return words[k]; }); break; }
+        case Op::xf: xf<false>(op.value, op.count, &list.words[op.more]); break;
         case Op::indexed: indexed(op.value, op.reg); break;
         case Op::run: {
             auto& kept = list.runs[op.value]; if (draw_kept(kept, list, bytes)) break;
@@ -410,7 +426,7 @@ size_t CommandProcessor::walk(std::span<const std::byte> bytes, List* list, size
             continue;
         }
         ++p;
-        if (op == 0) { while (p < end && data[p] == std::byte{}) ++p; continue; }
+        if (op == 0) { for (uint32_t four; end - p >= 4 && (std::memcpy(&four, data + p, 4), !four);) p += 4; while (p < end && data[p] == std::byte{}) ++p; continue; }
         if (op == 0x44 || op == 0x48) continue;
         if (op == 0x61) {
             if (!need(4)) return start;
@@ -432,7 +448,7 @@ size_t CommandProcessor::walk(std::span<const std::byte> bytes, List* list, size
             if (!need(4)) return start;
             const uint32_t head = be32(data + p), count = (head >> 16) + 1; p += 4;
             if (!need(count * 4)) return start;
-            const std::byte* words = data + p; p += count * 4; xf(head & 0xFFFF, count, [words](uint32_t i) { return be32(words + i * 4); });
+            const std::byte* words = data + p; p += count * 4; xf<true>(head & 0xFFFF, count, words);
             if (recording) { record(*list, {Op::xf, 0, uint16_t(count), head & 0xFFFF, uint32_t(list->words.size())}, last); for (uint32_t i = 0; i < count; ++i) list->words.push_back(be32(words + i * 4)); }
         } else if (op == 0x20 || op == 0x28 || op == 0x30 || op == 0x38) {
             if (!need(4)) return start;
@@ -443,7 +459,7 @@ size_t CommandProcessor::walk(std::span<const std::byte> bytes, List* list, size
             if (list) throw Error(ErrorCode::sequence, address, 0, 1);   // the chip does not nest lists
             const auto commands = memory_.read(address, size); stats.bytes += size;
             if (watch_resets_ != watch_resets) { watch_resets_ = watch_resets; lists_.clear(); }   // the stamps mean nothing any more
-            auto& kept = lists_[address];
+            auto& kept = lists_[address]; kept.used = frame_;
             if (kept.size != size || written_since(address, size, kept.stamp)) {   // a mark covers a whole page: the bytes of a short list may be the same
                 const uint32_t stamp = watch_stamp();
                 if (kept.size != size || !kept.parsed || !same_bytes(kept.bytes, commands)) { kept.runs.clear(); kept.parsed = false; kept.size = size; kept.address = address; if (size <= 4096) kept.bytes.assign(commands.begin(), commands.end()); else kept.bytes.clear(); }

@@ -65,11 +65,11 @@ target_link_libraries(uc_vita PRIVATE uc_vita_game uc_vita_common
   SceDisplay_stub SceCtrl_stub ScePower_stub SceProcessmgr_stub SceIofilemgr_stub SceLibKernel_stub)
 target_link_options(uc_vita PRIVATE -Wl,-q -Wl,--gc-sections -Wl,--defsym=__sce_headroom=0x4000 -Wl,--wrap=_write_r -Wl,--wrap=pthread_create)
 
-option(UC_VITA_DRAW "the speed test draws its frames with vitaGL (no speed test any more: the renderer aims at the picture)" OFF)
+option(UC_VITA_DRAW "the speed test draws its frames (docs/spikes/V2-vita-renderer.md)" OFF)
 if(UC_VITA_DRAW)
   target_sources(uc_vita PRIVATE draw.cpp ${UC}/renderer/vita_gl.cpp ${UC}/renderer/tev_cg.cpp)
   target_compile_definitions(uc_vita PRIVATE UC_VITA_DRAW=1)
-  target_link_options(uc_vita PRIVATE -Wl,--wrap=shark_init)
+  target_link_options(uc_vita PRIVATE -Wl,--wrap=shark_init -Wl,--wrap=sceGxmCreateRenderTarget)
   target_link_libraries(uc_vita PRIVATE vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub SceSysmodule_stub SceGxm_stub SceCommonDialog_stub SceAppMgr_stub SceAppUtil_stub SceKernelDmacMgr_stub
     SceDisplay_stub SceCtrl_stub ScePower_stub SceIofilemgr_stub SceLibKernel_stub)   # again: after vitaGL, which uses them
   set(uc_self_flags UNSAFE)

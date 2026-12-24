@@ -171,7 +171,7 @@ uint64_t TextureCache::replacement_generation() { return texture_replacements().
 
 std::shared_ptr<const TexturePixels> TextureCache::again(Handle handle) {
     auto& entry = *static_cast<Entry*>(handle);
-    if (entry.skips >= 256 || written_since(entry.address, entry.encoded.size(), entry.stamp) || replacement_generation() != seen_generation_ || watch_exhausted()) return {};
+    if (entry.skips >= entry.allowed() || written_since(entry.address, entry.encoded.size(), entry.stamp) || replacement_generation() != seen_generation_ || watch_exhausted()) return {};
     ++entry.skips; entries_.splice(entries_.begin(), entries_, entry.self);
     return entry.pixels;
 }
@@ -191,9 +191,9 @@ std::shared_ptr<const TexturePixels> TextureCache::snapshot(uint32_t address, co
         if (it->address == address && it->desc.width == desc.width && it->desc.height == desc.height &&
             it->desc.format == desc.format && it->desc.levels == desc.levels && it->format == palette.format &&
             same_bytes(it->palette, palette.bytes)) {
-            // The pixel bytes are compared only when a guest store touched their pages since the last comparison (gx_write_watch.h), and anyway every
-            // 256th use as a net for native writers that miss the barrier.
-            if (!written_since(address, required, it->stamp) && it->skips < 256) {
+            // The pixel bytes are compared only when a guest store touched their pages since the last comparison (gx_write_watch.h), and anyway after
+            // some uses (allowed) as a net for native writers that miss the barrier.
+            if (!written_since(address, required, it->stamp) && it->skips < it->allowed()) {
                 ++it->skips;
                 static const bool verify = std::getenv("UC_GX_CACHE_VERIFY") != nullptr; static int reports = 0;
                 if (verify && !same_bytes(it->encoded, pixels) && ++reports <= 8) std::fprintf(stderr, "[gx-cache] a kept texture is out of date: %08X %ux%u format %u\n", address, desc.width, desc.height, unsigned(desc.format));

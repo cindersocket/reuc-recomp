@@ -19,6 +19,7 @@ struct ReplayOptions {
     std::FILE* frames = nullptr;               // the frames [frames_from, frames_to) for a renderer to draw (tools/frame_view)
     uint64_t frames_from = 0, frames_to = 0;
     std::function<void(const gx::FramePacket&)> on_packet;   // a renderer: every packet in order, on the thread that takes the frames; the game waits when it falls behind
+    int patience_ms = 60000;   // how long the scheduler waits for a result of another thread before it calls that a deadlock. A renderer that compiles a scene's programs needs more
     std::function<void()> on_retrace;          // on the guest's thread, for a profiler
     std::function<void(int)> on_thread_start; // on each guest thread, with its number (1: the main thread), before its first instruction
     std::function<void()> on_stop;             // on a guest thread, when the stop retrace is reached and before the threads end

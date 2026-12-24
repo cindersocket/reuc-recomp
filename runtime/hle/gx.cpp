@@ -37,6 +37,7 @@
 #include "vita_cores.h"
 #endif
 #include "gx_command.h"
+#include "gx_direct.h"
 
 namespace {
 uc::Sched* scheduler;
@@ -751,6 +752,9 @@ uint64_t seal_with(gx::DrawQueue&& queue,SealParams&& p) {
             std::erase_if(frame.draws,[](const auto& draw){return draw.native_prompt.has_value();});
             if(p.present) {prompt_present+=carried_prompts.size();frame.prompts=std::move(carried_prompts);carried_prompts.clear();}
         }
+#ifdef UC_GX_STREAM
+        if(uc::gx_direct) uc::gx_direct->sealed(frame);
+#endif
         return packets->seal_batch(std::move(frame));
     } catch (const gx::Error& error) {
         if (error.code==gx::ErrorCode::canceled) throw uc::ThreadExit{};
@@ -976,6 +980,8 @@ private:
         if(job.end->finish) { std::lock_guard lock(finish_mutex_); finishes_[seal.serial]={job.end->finish,job.end->generation}; }
         seal_with(std::move(queue_),std::move(seal)); queue_=gx::DrawQueue{};
     }
+    bool at_once() const override { return uc::gx_direct!=nullptr; }
+    void draw_now(const gx::CurrentDraw& draw) override { add_guest_stat(vertex_count,draw.mesh->vertices.size()); add_guest_stat(draw_count,1); uc::gx_direct->draw(draw); }
     void draw(gx::DrawPacket&& packet) override { add_guest_stat(vertex_count,packet.vertex_view().size()); add_guest_stat(draw_count,1); queue_.push_back(std::move(packet)); }
     void copy(const gx::CopyCommand& command) override {
         if(command.present) return;   // hle_GXCopyDisp ends the batch

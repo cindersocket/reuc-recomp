@@ -4,11 +4,17 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <vitashark.h>
 // vitaGL's own, not in its header
 extern "C" { extern SceGxmContext* gxm_context; extern SceGxmShaderPatcher* gxm_shader_patcher; void scene_reset(void); }
+// vitaGL makes the render target of a large frame buffer for one scene a frame, and beginning the next scene then waits for the GPU. The game's picture is left and entered
+// again at each of its 16 copies. The programs link with --wrap for this call.
+extern "C" int __real_sceGxmCreateRenderTarget(const SceGxmRenderTargetParams*,SceGxmRenderTarget**);
+extern "C" int __wrap_sceGxmCreateRenderTarget(const SceGxmRenderTargetParams* asked,SceGxmRenderTarget** target) { SceGxmRenderTargetParams p=*asked; p.scenesPerFrame=8; const int r=__real_sceGxmCreateRenderTarget(&p,target); return r<0 ? __real_sceGxmCreateRenderTarget(asked,target) : r; }
 
 namespace uc {
 namespace {
@@ -29,11 +35,27 @@ VitaGl::Copier VitaGl::copier(const char* fragment) {
     glBindAttribLocation(id,0,"a_position"); glLinkProgram(id); GLint ok=0; glGetProgramiv(id,GL_LINK_STATUS,&ok); if(!ok) throw std::runtime_error("the program for picture copies does not link");
     glUseProgram(id); glUniform1i(glGetUniformLocation(id,"map0"),0); return {id,glGetUniformLocation(id,"part"),glGetUniformLocation(id,"flip")};
 }
+constexpr uint32_t kProgramMagic=0x31504355;   // UCP1; another number when the compiler's options change
+uint64_t text_hash(const void* data,size_t size,uint64_t h=0xCBF29CE484222325u) { for(size_t i=0;i<size;++i) h=(h^static_cast<const uint8_t*>(data)[i])*0x100000001B3u; return h; }
+void VitaGl::load_programs() {
+    if(kept_file_.empty()) return; std::FILE* f=std::fopen(kept_file_.c_str(),"rb"); if(!f) return; KeptProgram k; long good=0; bool whole=true;
+    while(std::fread(&k,1,sizeof k,f)==sizeof k) {
+        whole=false; if(k.magic!=kProgramMagic || k.size<16 || k.size>1<<20) break; void* code=std::malloc(k.size); if(!code) break;
+        if(std::fread(code,1,k.size,f)!=k.size || uint32_t(text_hash(code,k.size))!=k.check || sceGxmProgramCheck(static_cast<const SceGxmProgram*>(code))<0 || sceGxmProgramGetSize(static_cast<const SceGxmProgram*>(code))>k.size) { std::free(code); break; }
+        if(!kept_programs_.try_emplace(k.source,k.source_size,static_cast<const SceGxmProgram*>(code)).second) std::free(code); good=std::ftell(f); whole=true;
+    }
+    if(std::fseek(f,0,SEEK_END)==0 && std::ftell(f)!=good) whole=false; std::fclose(f); say_("%u kept programs\n",unsigned(kept_programs_.size()));
+    if(!whole) { say_("the file of kept programs is damaged or old and starts anew\n"); std::remove(kept_file_.c_str()); }   // the ones that were read serve this run
+}
 VitaGl::Shader VitaGl::shader(const std::string& source,bool vertex) {
     const auto [found,fresh]=shaders_.try_emplace(source); Shader& s=found->second; if(!fresh) return s;
-    uint32_t size=source.size(); const SceGxmProgram* out=shark_compile_shader_extended(source.c_str(),&size,vertex ? SHARK_VERTEX_SHADER : SHARK_FRAGMENT_SHADER,SHARK_OPT_FAST,SHARK_ENABLE,SHARK_DISABLE,SHARK_ENABLE);
+    const uint64_t hash=text_hash(source.data(),source.size(),vertex ? 0x84222325CBF29CE4u : 0xCBF29CE484222325u);
+    if(const auto kept=kept_programs_.find(hash); kept!=kept_programs_.end() && kept->second.first==source.size()) { s.code=kept->second.second; if(sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher,s.code,&s.id)<0) s.code=nullptr; else return s; }
+    ++stats_.compiled; uint32_t size=source.size(); const SceGxmProgram* out=shark_compile_shader_extended(source.c_str(),&size,vertex ? SHARK_VERTEX_SHADER : SHARK_FRAGMENT_SHADER,SHARK_OPT_FAST,SHARK_ENABLE,SHARK_DISABLE,SHARK_ENABLE);
     if(!out) { say_("does not compile:\n%s\n",source.c_str()); shark_clear_output(); return s; }
-    void* code=std::malloc(size); std::memcpy(code,out,size); shark_clear_output(); s.code=static_cast<const SceGxmProgram*>(code); if(sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher,s.code,&s.id)<0) s.code=nullptr; return s;
+    void* code=std::malloc(size); std::memcpy(code,out,size); shark_clear_output(); s.code=static_cast<const SceGxmProgram*>(code);
+    if(!kept_file_.empty()) if(std::FILE* f=std::fopen(kept_file_.c_str(),"ab")) { const KeptProgram k{kProgramMagic,uint32_t(source.size()),hash,size,uint32_t(text_hash(code,size))}; std::fwrite(&k,1,sizeof k,f); std::fwrite(code,1,size,f); std::fclose(f); }
+    if(sceGxmShaderPatcherRegisterProgram(gxm_shader_patcher,s.code,&s.id)<0) s.code=nullptr; return s;
 }
 VitaGl::Program* VitaGl::program(const std::string& vertex,const std::string& fragment,const Pair& reads,bool indexed) {
     const auto [found,fresh]=programs_.try_emplace({vertex,fragment}); Program& p=found->second; if(!fresh) return p.attributes ? &p : nullptr;
@@ -56,9 +78,9 @@ const SceGxmTexture& VitaGl::texture(const std::shared_ptr<const gx::TexturePixe
     Sampled* from=&blank_; GLuint id=blank_.id; bool several=false;
     if(pixels && pixels->gpu_only) { const auto c=copied_.find(pixels.get()); if(c!=copied_.end()) { from=&c->second; id=c->second.target.texture; } else ++stats_.lost_copies; }
     else if(pixels) {
-        Kept& k=textures_[pixels.get()]; from=&k; several=pixels->levels.size()>1;
+        Kept& k=textures_[uintptr_t(pixels.get())]; from=&k; several=pixels->levels.size()>1;
         if(!k.id) { pixels->wait(); k.pixels=pixels; glGenTextures(1,&k.id); glBindTexture(GL_TEXTURE_2D,k.id); ++stats_.textures;
-            for(size_t l=0;l<pixels->levels.size();++l) { const auto& level=pixels->levels[l]; glTexImage2D(GL_TEXTURE_2D,GLint(l),GL_RGBA,level.width,level.height,0,GL_RGBA,GL_UNSIGNED_BYTE,level.rgba.data()); } }
+            for(size_t l=0;l<pixels->levels.size();++l) { const auto& level=pixels->levels[l]; glTexImage2D(GL_TEXTURE_2D,GLint(l),GL_RGBA,level.width,level.height,0,GL_RGBA,GL_UNSIGNED_BYTE,level.rgba.data()); std::vector<uint8_t>().swap(const_cast<gx::TextureLevel&>(level).rgba); } }   // nobody else reads them on this console, and they are most of the heap
         id=k.id;
     }
     for(const auto& [m,t]:from->modes) if(m==mode) return t;
@@ -76,7 +98,7 @@ void VitaGl::end() {
     sceGxmSetFrontDepthWriteEnable(c,SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetBackDepthWriteEnable(c,SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetFrontDepthBias(c,0,0); sceGxmSetBackDepthBias(c,0,0); told_=Told{};
 }
 void VitaGl::initialize(int width,int height,Say say) {
-    say_=say; efb_=target(width,height,true); const uint8_t none[4]={}; glGenTextures(1,&blank_.id); glBindTexture(GL_TEXTURE_2D,blank_.id); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,none);
+    say_=say; load_programs(); efb_=target(width,height,true); const uint8_t none[4]={}; glGenTextures(1,&blank_.id); glBindTexture(GL_TEXTURE_2D,blank_.id); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,none);
     for(int i=0;i<3;++i) copies_[i]=copier(kQuadFragment[i]);
     ring_=static_cast<std::byte*>(vglAlloc(kRing,VGL_MEM_RAM)); if(!ring_) throw std::runtime_error("no memory for the ring");
     glBindFramebuffer(GL_FRAMEBUFFER,efb_.frame); glDisable(GL_SCISSOR_TEST); glColorMask(1,1,1,1); glDepthMask(1); glClearColor(0,0,0,0); glClearDepthf(1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -107,8 +129,9 @@ const VitaGl::Pair& VitaGl::find_programs(const gx::CurrentDraw& d,bool indexed,
     Key words{}; size_t n=0; const auto add=[&](uint32_t w) { words[n++]=w; }; const auto& m=d.material; const uint32_t stages=std::min(m.stages&31,16u);
     add(m.stages); add(u.indirect[9]); add(std::bit_cast<uint32_t>(m.swaps)); add(u.pixel[0]>>16); add(u.fog[3]>>20); add(copies|uint32_t(fixed_alpha)<<8|uint32_t(indexed)<<9|uint32_t(normals)<<10); add(u.pixel[3]);
     for(uint32_t c:u.channels) add(c); for(uint32_t g:u.tex_gens) add(g);
-    static const std::array<std::array<float,4>,3> kSame{{{1,0,0,0},{0,1,0,0},{0,0,1,0}}}; uint32_t posts=0;   // which post matrices do something, and whether their third row does
-    for(uint32_t i=0;i<8;++i) { posts|=(u.tex_posts[i]>>8&1)<<i; if(std::memcmp(&u.post_rows[i*3],&kSame,sizeof kSame)) posts|=1u<<(8+i)|uint32_t(u.post_rows[i*3+2]!=kSame[2])<<(16+i); } add(posts);
+    static const std::array<std::array<float,4>,3> kSame{{{1,0,0,0},{0,1,0,0},{0,0,1,0}}};    // which post matrices do something, and whether their third row does
+    if(told_.posts_for!=d.versions.coords) { told_.posts_for=d.versions.coords; told_.posts=0; for(uint32_t i=0;i<8;++i) if(std::memcmp(&u.post_rows[i*3],&kSame,sizeof kSame)) told_.posts|=1u<<(8+i)|uint32_t(u.post_rows[i*3+2]!=kSame[2])<<(16+i); }
+    uint32_t posts=told_.posts; for(uint32_t i=0;i<8;++i) posts|=(u.tex_posts[i]>>8&1)<<i; add(posts);
     n=28; for(uint32_t i=0;i<stages+1 && i<16;++i) { const auto& s=m.stage[i]; add(s.color); add(s.alpha); add(s.order); add(s.konst); add(u.ind_cmd[i]); }
     const auto [found,fresh]=pairs_.try_emplace(words); Pair& pair=found->second; if(!fresh) return pair;
     TevCgKey key; key.material=d.material; key.use_indirect(u); key.copies=copies; key.alpha=u.pixel[0]; key.fog=u.fog[3]; key.fixed_alpha=fixed_alpha;
@@ -131,7 +154,7 @@ void VitaGl::draw_now(const gx::CurrentDraw& d) {
     // the programs
     const bool indexed=d.state.descriptors[0]!=gx::Mode::none; const uint32_t row=t.current&63; bool normals=true;
     const auto loaded=[&](uint32_t r) { r&=31; for(uint32_t i=0;i<3;++i) if(!t.loaded_normal_rows[r+i]) return false; return true; };
-    Mesh& mesh=meshes_[d.mesh.get()]; if(!mesh.mesh) { mesh.mesh=d.mesh; mesh.born=frame_; for(const auto& v:vertices) mesh.rows|=uint64_t(1)<<(v.position_matrix&63); }
+    Mesh& mesh=meshes_[uintptr_t(d.mesh.get())]; if(!mesh.mesh) { mesh.mesh=d.mesh; mesh.born=frame_; for(const auto& v:vertices) mesh.rows|=uint64_t(1)<<(v.position_matrix&63); }
     if(indexed) for(uint64_t used=mesh.rows;used && normals;used&=used-1) normals=loaded(uint32_t(std::countr_zero(used))); else normals=loaded(row);
     auto blend=d.blend; if(blend.mode==2) { constexpr uint8_t exact[8][2]={{0,0},{2,0},{3,0},{1,0},{0,3},{0,1},{3,3},{1,3}}; blend.source=blend.logic<8 ? exact[blend.logic][0] : 1; blend.destination=blend.logic<8 ? exact[blend.logic][1] : 0; blend.mode=1; }
     // GX can write a fixed alpha beside the blended color. The program writes it, unless the blending needs the draw's own alpha: then 0 is still possible in one pass.
@@ -220,8 +243,8 @@ void VitaGl::render(const gx::FramePacket& packet) {
 }
 void VitaGl::release_unused() {
     std::erase_if(retired_,[&](const auto& m) { if(frame_-m.first<3) return false; vglFree(m.second); return true; });   // the GPU has read it
-    std::erase_if(meshes_,[&](const auto& m) { if(m.second.mesh.use_count()>1) return false; for(const auto& f:m.second.forms) retire(f.data); return true; });
-    std::erase_if(textures_,[](const auto& t) { if(t.second.pixels.use_count()>1) return false; glDeleteTextures(1,&t.second.id); return true; });
+    meshes_.erase_if([&](uintptr_t,const Mesh& m) { if(m.mesh.use_count()>1) return false; for(const auto& f:m.forms) retire(f.data); return true; });
+    textures_.erase_if([](uintptr_t,const Kept& t) { if(t.pixels.use_count()>1) return false; glDeleteTextures(1,&t.id); return true; });
 }
 void VitaGl::show(int width,int height,const std::array<uint32_t,4>& r) { ++frame_; quad(efb_.texture,Target{0,0,width,height},{r[0]/640.f,r[1]/480.f,r[2]/640.f,r[3]/480.f},2,true); }
 }

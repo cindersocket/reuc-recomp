@@ -60,7 +60,12 @@ TexturePixels decode_texture(const TextureDesc& desc, std::span<const std::byte>
 size_t encoded_texture_size(const TextureDesc& desc);
 class TextureCache {
 public:
-    explicit TextureCache(size_t budget = size_t(1) << 30);
+#ifdef __vita__
+    static constexpr size_t kBudget = size_t(80) << 20;   // of 110 MB video memory: vita_gl.cpp keeps the pixels there only
+#else
+    static constexpr size_t kBudget = size_t(1) << 30;
+#endif
+    explicit TextureCache(size_t budget = kBudget);
     TextureCache(const TextureCache&) = delete;
     TextureCache& operator=(const TextureCache&) = delete;
     TextureCache(TextureCache&&) = delete;
@@ -88,6 +93,7 @@ private:
         size_t bytes;
         std::list<Entry>::iterator self{};
         uint32_t stamp = 0, skips = 0;   // write-barrier stamp of the last byte comparison; uses since then
+        uint32_t allowed() const { return encoded.size() > 8192 ? uint32_t(encoded.size() / 32) : 256; }   // uses before the bytes are compared anyway: at most 32 bytes a use
     };
     std::list<Entry> entries_;
     std::unordered_multimap<uint32_t, std::list<Entry>::iterator> by_address_;
