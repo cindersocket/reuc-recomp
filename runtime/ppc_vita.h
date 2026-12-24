@@ -83,9 +83,9 @@ C_ bool hardware(L<S, HW>& c, uint32_t ea) {
 #endif
     return false;
 }
-C_ uint32_t rd32(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 4); uint32_t v; std::memcpy(&v, hp(c, b, e), 4); return _byteswap_ulong(v); }
-C_ uint32_t rd16(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 2); uint16_t v; std::memcpy(&v, hp(c, b, e), 2); return _byteswap_ushort(v); }
-C_ uint32_t rd8(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 1); return *hp(c, b, e); }
+C_ uint32_t rd32(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 4); UC_MT_READ(e, 4); uint32_t v; std::memcpy(&v, hp(c, b, e), 4); return _byteswap_ulong(v); }
+C_ uint32_t rd16(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 2); UC_MT_READ(e, 2); uint16_t v; std::memcpy(&v, hp(c, b, e), 2); return _byteswap_ushort(v); }
+C_ uint32_t rd8(L<S, HW>& c, uint32_t b, uint32_t e) { if (hardware(c, e)) [[unlikely]] return ppc::mmio_read(e, 1); UC_MT_READ(e, 1); return *hp(c, b, e); }
 #ifdef UC_GX_STREAM   // runtime/gx_write_watch.h
 PPC_INLINE void note(uint32_t) {}
 #else
@@ -102,9 +102,9 @@ PPC_INLINE void port(ppc::Ctx& g, uint32_t e, int size, uint32_t v) {
     ppc::mmio_write(e, size, v);
 }
 // W: 0 = mark the page for the texture and mesh caches, 1 = already marked (a store group) or the stack
-template <int W, uint32_t S, bool HW> PPC_INLINE void wr32(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(c.g, e, 4, v); return; } if (!W) note(e, 3); v = _byteswap_ulong(v); std::memcpy(hp(c, b, e), &v, 4); }
-template <int W, uint32_t S, bool HW> PPC_INLINE void wr16(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(c.g, e, 2, v & 0xFFFF); return; } if (!W) note(e, 1); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, b, e), &h, 2); }
-template <int W, uint32_t S, bool HW> PPC_INLINE void wr8(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(c.g, e, 1, v & 0xFF); return; } if (!W) note(e); *hp(c, b, e) = uint8_t(v); }
+template <int W, uint32_t S, bool HW> PPC_INLINE void wr32(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(c.g, e, 4, v); return; } UC_MT_WRITE(e, 4); if (!W) note(e, 3); v = _byteswap_ulong(v); std::memcpy(hp(c, b, e), &v, 4); }
+template <int W, uint32_t S, bool HW> PPC_INLINE void wr16(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(c.g, e, 2, v & 0xFFFF); return; } UC_MT_WRITE(e, 2); if (!W) note(e, 1); uint16_t h = _byteswap_ushort(uint16_t(v)); std::memcpy(hp(c, b, e), &h, 2); }
+template <int W, uint32_t S, bool HW> PPC_INLINE void wr8(L<S, HW>& c, uint32_t b, uint32_t e, uint32_t v) { if (hardware(c, e)) [[unlikely]] { port(c.g, e, 1, v & 0xFF); return; } UC_MT_WRITE(e, 1); if (!W) note(e); *hp(c, b, e) = uint8_t(v); }
 C_ uint32_t base(L<S, HW>& c, int a) { return a ? c.r[a] : 0u; }
 C_ void note_stores(L<S, HW>& c, int a, int32_t lo, uint32_t span) { const uint32_t at = c.r[a] + uint32_t(lo); if (HW && __builtin_constant_p(at) && ppc::is_mmio(at)) return; note(at); note(at + span - 1); }
 C_ void poll(L<S, HW>& c) { ppc::poll(c.g); }
@@ -245,7 +245,7 @@ C_ void op_stwcx_(L<S, HW>& c, int t, int a, int b) {
     if (ok) wr32<0>(c, e, e, c.r[t]);
     c.g.reserve_addr = 0; field(c, 0, ok ? 2 : 0);
 }
-C_ void op_dcbz(L<S, HW>& c, int a, int b) { const uint32_t e = (base(c, a) + c.r[b]) & ~31u; note(e); std::memset(hp(c, e, e), 0, 32); }
+C_ void op_dcbz(L<S, HW>& c, int a, int b) { const uint32_t e = (base(c, a) + c.r[b]) & ~31u; UC_MT_WRITE(e, 32); note(e); std::memset(hp(c, e, e), 0, 32); }
 C_ void op_dcbz_l(L<S, HW>& c, int a, int b) { op_dcbz(c, a, b); }
 
 // ---- floating point ----

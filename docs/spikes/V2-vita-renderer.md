@@ -364,6 +364,26 @@ Together, mean from 1200 to 4080, two runs before and four after: game's thread 
 
 **Also rejected:** batches of 233 points for the unweighted transforms of 800A4434, 0.3 ms slower on the game's thread.
 
+### Sound on its own core: works, not worth it
+
+The sound thread takes 5 to 7 ms a frame on the game's core. A worker on another core ran its loop 803AC348 and the audio interrupt 80275F34 in batches: the audio frames that came due in a picture were done beside the logic of the next one, and the game waited before it entered the sound library (80397000 to 803B47FF) or the console's audio library (80273600 to 8027EBFF).
+
+- **It is safe in the recording.** Early, late and random schedules gave the same 2,924 pictures; with the worker held back until somebody waits, all memory was the same at the end of the test. A trace of all accesses (3.4 billion of the game, 348 million of the sound) found only the interrupt stack, the word of the current thread and the voices' parameters in common. The mixer's channel flags, set before the trace began, showed up in the memory comparison.
+- **It gains little.** On the console, two runs each, the same work (41,217 draws in 49 windows):
+
+| ms a frame | sound on the game's core | on the fourth core |
+|---|---|---|
+| fight | 55.2 | 56.0 |
+| 2400 to 2820 | 76.1 | 73.9 |
+| late | 77.4 | 75.8 |
+| 1200 to 4080 | 68.1 | 67.4 |
+
+The game waits for the worker in many frames, up to 4 ms a picture on average in the crowded part, because it asks the sound library for something early in the frame. On cores 1 and 2 the frame was longer than on the fourth (one or two runs).
+
+- **Compare like with like.** With the worker the game sees the end of a sound up to one frame later. One event after retrace 1136 then comes a frame later, the recorded input plays out another fight, and that one is heavier. Against the build without the worker it looked 6 to 15 ms slower, which says nothing. The table compares the same schedule on two cores.
+
+The memory tracer (`UC_TRACE_MEM`) did not see the accesses of the code for the Vita; `runtime/ppc_vita.h` has the hooks now.
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.
