@@ -34,7 +34,7 @@ struct StreamView final : gx::CommandSink {
                 if(ends) { gx::FramePacket p; p.present=end.present; p.clear_after_copy=end.clear; p.black_output=end.black; p.display_source=end.display_source; p.clear_color=processor->clear_color(); p.clear_depth=processor->clear_depth(); send(std::move(p)); }
                 read+=now()-start; if(!ends) continue;
                 if(end.present) {
-                    const uint64_t wait=now(); if(drawing) glFinish(); const uint64_t waited=now()-wait; const auto& s=processor->stats;
+                    processor->end_picture(); const uint64_t wait=now(); if(drawing) glFinish(); const uint64_t waited=now()-wait; const auto& s=processor->stats;
                     if(round>=2 && frame) say("round %d%s frame %d: %u draws, reader %.2f ms, drawing %.2f ms, then %.2f ms until the GPU is done; %u bytes, %u lists, %u meshes kept, %u decoded with %u vertices\n",round,direct ? " direct" : "",frame,draws,(read-drawn)/1000.0,drawn/1000.0,waited/1000.0,
                         unsigned(s.bytes-before.bytes),unsigned(s.lists-before.lists),unsigned(s.kept-before.kept),unsigned(s.decoded-before.decoded),unsigned(s.decoded_vertices-before.decoded_vertices));
                     before=s; ++frame; if(drawing) { if(round==kRounds-1) shoot(); vglSwapBuffers(GL_FALSE); } read=0; draws=0; }

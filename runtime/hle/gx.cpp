@@ -959,15 +959,15 @@ private:
     void process(Job& job) {
         // UC_GX_READER_TIME=1: the mean time a frame that the reader works, every 60 frames
         struct Timer {
-            bool on; bool present; std::chrono::steady_clock::time_point start;
+            bool on; bool present; std::chrono::steady_clock::time_point start; const size_t& lists;
             ~Timer() {
                 if(!on) return;
                 static double sum=0; static int frames=0; sum+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                if(present && ++frames==60) { std::fprintf(stderr,"[reader] %.2f ms a frame\n",sum/60); sum=0; frames=0; }
+                if(present && ++frames==60) { std::fprintf(stderr,"[reader] %.2f ms a frame, %u lists kept\n",sum/60,unsigned(lists)); sum=0; frames=0; }
             }
         };
         static const bool timed=std::getenv("UC_GX_READER_TIME")!=nullptr;
-        const Timer timer{timed,timed && job.end && job.end->seal.present,timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
+        const Timer timer{timed,timed && job.end && job.end->seal.present,timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{},kept_lists_};
         const Bytes commands=join(rest_,job.commands);
 #ifdef UC_GX_TAP
         if(gx::stream_tap) { const SealParams none,&s=job.end ? job.end->seal : none; gx::stream_tap->job(commands,memory,bool(job.end),s.present,s.clear,s.black,s.display_source); }
@@ -978,7 +978,8 @@ private:
         auto& seal=job.end->seal; seal.clear_color=processor_->clear_color(); seal.clear_depth=processor_->clear_depth();
         seal.serial=packets->reserve_serial();
         if(job.end->finish) { std::lock_guard lock(finish_mutex_); finishes_[seal.serial]={job.end->finish,job.end->generation}; }
-        seal_with(std::move(queue_),std::move(seal)); queue_=gx::DrawQueue{};
+        const bool present=seal.present; seal_with(std::move(queue_),std::move(seal)); queue_=gx::DrawQueue{};
+        if(present) { processor_->end_picture(); kept_lists_=processor_->kept_lists(); }
     }
     bool at_once() const override { return uc::gx_direct!=nullptr; }
     void draw_now(const gx::CurrentDraw& draw) override { add_guest_stat(vertex_count,draw.mesh->vertices.size()); add_guest_stat(draw_count,1); uc::gx_direct->draw(draw); }
@@ -991,7 +992,7 @@ private:
     }
     bool inline_=false,discard_=false;
     bool early_=false;
-    std::deque<std::pair<uint64_t,uint64_t>> signals_; std::condition_variable signal_cv_; std::thread signaller_; uint64_t last_finish_=0;
+    std::deque<std::pair<uint64_t,uint64_t>> signals_; std::condition_variable signal_cv_; std::thread signaller_; uint64_t last_finish_=0; size_t kept_lists_=0;
     int careful_=0;   // frames whose batches the guest waits for
     std::chrono::microseconds late_{};   // UC_GX_STREAM_LATE=<microseconds>: a slow chip, to find memory the game changes before the reader has seen it
     std::unique_ptr<gx::CommandProcessor> processor_;

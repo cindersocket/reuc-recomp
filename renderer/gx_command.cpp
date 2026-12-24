@@ -279,7 +279,9 @@ void CommandProcessor::copy() {
         command.target = target; copies_[command.address] = std::move(target); copy_marks_ |= copy_mark(command.address); textures_dirty_ = true;
     }
     sink_.copy(command);
-    if (command.present && !(++frame_ & 63)) lists_.erase_if([&](uint32_t, const List& list) { return list.used + 256 < frame_; });   // never the one being played: it was used in this frame
+}
+void CommandProcessor::end_picture() {
+    ++frame_; lists_.erase_part(frame_ % 64, 64, [&](uint32_t, const List& list) { return frame_ - list.used > 256; });
 }
 const VertexLayout& CommandProcessor::layout(uint8_t vat) {
     if (!(layouts_known_ & (1u << vat))) { layouts_[vat] = VertexLayout(*state_, vat, 0); layouts_known_ |= uint8_t(1u << vat); }

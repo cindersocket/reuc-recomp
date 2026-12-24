@@ -44,6 +44,8 @@ public:
     // For a file of commands: every register, in and out. restored() makes the blocks of the next draw from them again.
     template<class F> void registers(F&& each) { each(cp_); each(bp_); each(xf_); each(mask_); each(*reinterpret_cast<std::array<std::byte, 1u << 20>*>(tmem_.data())); auto& u = uniforms_.edit(); each(u.registers); each(u.konst); auto& t = transforms_.edit(); each(t.loaded_rows); each(t.loaded_normal_rows); }
     void restored();
+    void end_picture();   // after the commands of each picture: the lists nobody has called for 256 of them go. The game does not show a picture with a command, so its end has to be told
+    size_t kept_lists() const { return lists_.size(); }
     void forget() { lists_.clear(); bound_.clear(); palettes_.clear(); loaded_.fill({}); cache_.clear(); textures_dirty_ = true; }   // decode everything again
     const auto& copies() const { return copies_; }
     void set_copy(uint32_t address, std::shared_ptr<const TexturePixels> pixels) { copies_[address] = std::move(pixels); copy_marks_ |= copy_mark(address); }
@@ -105,7 +107,7 @@ private:
     uint8_t formats_dirty_ = 0xFF, lights_dirty_ = 0xFF;   // by vertex format, by light
     uint64_t rows_written_ = 0; uint32_t normal_rows_written_ = 0;   // matrix rows that hold what xf_ has: before the first write they are GX's start values
     bool state_dirty_ = true, stages_dirty_ = true, uniforms_dirty_ = true, matrices_dirty_ = true, projection_dirty_ = true, textures_dirty_ = true, bank_dirty_ = true;
-    uint32_t frame_ = 0;   // pictures shown; a list that was not called for 256 of them goes, with its meshes
+    uint32_t frame_ = 0;   // pictures ended
     FrontMap<uint32_t, List, 11> lists_;   // by guest address
     TextureCache cache_;
     // What bind_textures found for these registers. The cache itself looks at the bytes of texture and palette; here it is enough that nobody has written them.
