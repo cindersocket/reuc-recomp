@@ -243,3 +243,18 @@ In the fight the probes made the frame longer by the time they added to the read
 The release asked every kept mesh, about 20,000 in the late scenes, in every picture. Now new meshes are asked after each of their first pictures and the others in 64 parts. Two runs each, frame in ms: fight 58.8 to 58.0, 2400 to 2820 75.3 to 72.0, 3720 to 4080 81.4 to 75.8. The heap's peak stays at 105 MB. Asking a new mesh only once was not enough: something still holds it then, the heap grew to 125 MB and the fight gained nothing.
 
 **Correction, display lists that nobody calls.** The reader counted pictures at the command that shows one, but the game ends a picture through a replaced function, so in the live game the counter stood still and no list was ever dropped. Now the end of a picture is told to the reader (`end_picture`). The lists level off at about 3,000 instead of growing, and the heap's peak over the whole recording falls from 105 to 77 MB. The frame time stays within 0.8 ms (58.5, 72.8 and 75.4 ms in the three regions, two runs). `UC_GX_READER_TIME=1` prints the number of lists.
+
+### Collision tree: triangles that are missed, in one go
+
+The search of the collision tree calls a test for each triangle. `collision::tree_misses` finds the run of triangles that a segment, sphere or box misses and leaves the last candidate to the original code, which then writes the registers and the stack as before (`tools/vita_tree_batch.py`, part of `UC_VITA_COLLISION`). `UC_VITA_TREE_BATCH=2` compares: 4.4 million skipped tests of the recording were all misses, and all 2,924 frames are the same.
+
+Same program, order off on on off, frame / main thread in ms:
+
+| | Fight | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| Off | 58.3, 58.4 / 42.4, 42.4 | 72.4, 72.5 / 54.4, 54.3 | 75.5, 75.4 / 63.5, 63.5 |
+| On | 58.4, 58.2 / 41.1, 41.2 | 72.3, 72.0 / 52.7, 52.5 | 73.0, 75.0 / 57.5, 60.0 |
+
+The game's thread gains everywhere. The frame gains only in the late scenes, and there the two runs differ by 2 ms; elsewhere the reader decides.
+
+**The reader now** (busiest recorded picture, with drawing, `frame_view`): 25 million cycles, of which 6 million wait for data. No function has more than 8% of the samples; 26% are in the system and its libraries. No single function is left whose removal would halve it.

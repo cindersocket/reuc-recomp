@@ -3,11 +3,55 @@
 #pragma once
 #include <algorithm>
 #include <bit>
+#include "tree_batch.h"
 #ifdef UC_VITA_SLOT_LIMIT
 #include "collision_extent.h"
 #endif
 namespace collision {
 inline bool overlap(uint32_t a, uint32_t n, uint32_t b, uint32_t m) { return a < b + m && b < a + n; }
+
+// The caller always runs the last candidate normally. That call overwrites the
+// saved registers and all unconditional temporaries, even on an immediate miss.
+// Only tvec and qvec can survive from two different earlier triangles.
+struct MissScratch {
+    V3 t{}, q{};
+    bool wrote_t = false, wrote_q = false;
+
+    void write(uint8_t* out) const {
+        if (wrote_t) { put_pair(out + 12, wide(t.xy)); put_f32(out + 20, t.z); }
+        if (wrote_q) { put_pair(out, wide(q.xy)); put_f32(out + 8, q.z); }
+    }
+};
+
+template<class Address>
+SDK_INLINE uint32_t reject_run(Ctx& c, uint32_t p0, uint32_t p1, uint32_t first,
+                               uint32_t last, MissScratch& scratch, Address address) {
+    const auto start = vld(c, p0), dir = vsub(vld(c, p1), start);
+    const auto eps = f32_at(c, c.r[2] - 32296), zero = f32_at(c, c.r[2] - 32304);
+    uint32_t i = first;
+    for (; i < last; ++i) {
+        const auto at = address(i);
+        if (!at) break;
+        const auto a = vld(c, at);
+        const auto e1 = vsub(vld(c, at + 12), a), e2 = vsub(vld(c, at + 24), a);
+        const auto p = vcross(dir, e2);
+        const auto det = vdot(e1, p);
+        if (det < eps) continue;
+        const auto tv = vsub(start, a);
+        const auto u = vdot(tv, p);
+        if (!(u < zero || u > det)) {
+            const auto qv = vcross(tv, e1);
+            const auto v = vdot(dir, qv);
+            // Leave the division, endpoint check and any hit to the ordinary call.
+            if (!(v < zero || rs(u + v) > det)) break;
+            scratch.q = qv;
+            scratch.wrote_q = true;
+        }
+        scratch.t = tv;
+        scratch.wrote_t = true;
+    }
+    return i;
+}
 
 // 8004565C: tests the segment r6 -> r7 against the loose triangles of the scene, a table of 1024 slots of 60 bytes at r3 + 336 (used, mask, owner at
 // +8, three vertices at +12), and adds each hit to the buffer r4. Most slots are empty, so nearly all of the time went into walking the table.
@@ -67,29 +111,13 @@ inline bool slot_scan(Ctx& c) {
     return true;
 }
 
-// 801371B4: the point of the triangle r5 r6 r7 nearest to the point r4, to *r3; *r8 says where it lies (0 1 2 a corner, 3 4 5 an edge, 6 inside).
-inline bool closest_point(Ctx& c) {
-    const uint32_t sp = c.r[1], frame = sp - 224, out = c.r[3], point = c.r[4], a = c.r[5], b = c.r[6], d = c.r[7], region = c.r[8], lr = c.lr;
-    if (uc::rollback_memory_base || !in_ram(frame, 232) || !in_ram(out, 12) || !in_ram(point, 12) || !in_ram(a, 12) || !in_ram(b, 12) || !in_ram(d, 12) ||
-        !in_ram(region, 4) || !in_ram(c.r[2] - 26264, 8)) return false;
-    for (const uint32_t at : {out, point, a, b, d}) if (overlap(at, 12, frame, 232) || overlap(at, 12, region, 4)) return false;
-    if (overlap(region, 4, frame, 232)) return false;
-    float_gqr(c);
-    uint8_t* const fr = ppc::hp(c, frame);
-    auto temp = [fr](uint32_t at, const V3& v) { put_pair(fr + at, wide(v.xy)); put_f32(fr + at + 8, v.z); };
+// The tree's box and sphere tests share the translated distance calculation.
+// Keep the order and precision of every region test identical to 801371B4.
+template<class Temp, class Done>
+SDK_INLINE bool nearest(Ctx& c, uint32_t frame, uint32_t a, uint32_t b, float zero,
+                        V3 p, V3 va, V3 vb, V3 vc, Temp temp, Done done) {
     auto scale = [](const V3& v, float s) { return V3{v.xy * FloatPair{s,s}, v.z * s}; };
     auto sum = [](const V3& x, const V3& y) { return V3{x.xy + y.xy, x.z + y.z}; };
-    auto done = [&](uint32_t where, const V3& v, uint32_t r3, uint32_t r4, float f1) {
-        gx::note_write_range(region, 4); gx::note_write_range(out, 12);
-        put32(ppc::hp(c, region), where);
-        uint8_t* const to = ppc::hp(c, out);
-        put_pair(to, wide(v.xy)); put_f32(to + 8, v.z);
-        c.r[3] = r3; c.r[4] = r4; c.f[1] = c.ps1[1] = f1; c.lr = lr;
-        return true;
-    };
-    const float zero = float(f32_at(c, c.r[2] - 26264));
-    const V3 p = vld(c, point), va = vld(c, a), vb = vld(c, b), vc = vld(c, d);
-    put32(fr, sp); put32(fr + 228, lr);
     const V3 ab = vsub(vb, va), ac = vsub(vc, va), ap = vsub(p, va);
     temp(80, ab); temp(68, ac); temp(56, ap);
     const float d1 = float(vdot(ab, ap)), d2 = float(vdot(ac, ap));
@@ -131,6 +159,127 @@ inline bool closest_point(Ctx& c) {
     const V3 second = scale(ac, w), at = sum(sum(va, scale(ab, v)), second);
     temp(8, second); temp(20, at);
     return done(6, at, frame + 20, frame + 8, w);
+}
+
+// 801371B4: the point of the triangle r5 r6 r7 nearest to the point r4, to *r3; *r8 says where it lies (0 1 2 a corner, 3 4 5 an edge, 6 inside).
+inline bool closest_point(Ctx& c) {
+    const uint32_t sp = c.r[1], frame = sp - 224, out = c.r[3], point = c.r[4], a = c.r[5], b = c.r[6], d = c.r[7], region = c.r[8], lr = c.lr;
+    if (uc::rollback_memory_base || !in_ram(frame, 232) || !in_ram(out, 12) || !in_ram(point, 12) || !in_ram(a, 12) || !in_ram(b, 12) || !in_ram(d, 12) ||
+        !in_ram(region, 4) || !in_ram(c.r[2] - 26264, 8)) return false;
+    for (const uint32_t at : {out, point, a, b, d}) if (overlap(at, 12, frame, 232) || overlap(at, 12, region, 4)) return false;
+    if (overlap(region, 4, frame, 232)) return false;
+    float_gqr(c);
+    uint8_t* const fr = ppc::hp(c, frame);
+    auto temp = [fr](uint32_t at, const V3& v) { put_pair(fr + at, wide(v.xy)); put_f32(fr + at + 8, v.z); };
+    auto done = [&](uint32_t where, const V3& v, uint32_t r3, uint32_t r4, float f1) {
+        gx::note_write_range(region, 4); gx::note_write_range(out, 12);
+        put32(ppc::hp(c, region), where);
+        uint8_t* const to = ppc::hp(c, out);
+        put_pair(to, wide(v.xy)); put_f32(to + 8, v.z);
+        c.r[3] = r3; c.r[4] = r4; c.f[1] = c.ps1[1] = f1; c.lr = lr;
+        return true;
+    };
+    const float zero = float(f32_at(c, c.r[2] - 26264));
+    const V3 p = vld(c, point), va = vld(c, a), vb = vld(c, b), vc = vld(c, d);
+    put32(fr, sp); put32(fr + 228, lr);
+    return nearest(c, frame, a, b, zero, p, va, vb, vc, temp, done);
+}
+
+// Only four of the seven closest-point vectors survive conditionally. A
+// potential hit must leave the accumulated values from earlier misses intact.
+struct BoundScratch {
+    V3 second{}, edge{}, cp{}, bp{};
+    bool wrote_second = false, wrote_edge = false, wrote_cp = false, wrote_bp = false;
+
+    bool miss(Ctx& c, uint32_t at, V3 p, float radius2, float zero) {
+        V3 next_second{};
+        auto temp = [&](uint32_t offset, V3 v) { if (offset == 8) next_second = v; };
+        const auto a = vld(c, at), b = vld(c, at + 12), d = vld(c, at + 24);
+        auto done = [&](uint32_t where, V3 v, uint32_t, uint32_t, float) {
+            const auto delta = vsub(v, p);
+            if (!(vdot(delta, delta) > radius2)) return false;
+            if (where == 6) { second = next_second; wrote_second = true; }
+            if (where >= 3) { edge = v; wrote_edge = true; }
+            if (where == 2 || where >= 4) { cp = vsub(p, d); wrote_cp = true; }
+            if (where) { bp = vsub(p, b); wrote_bp = true; }
+            return true;
+        };
+        return nearest(c, 0, 0, 0, zero, p, a, b, d, temp, done);
+    }
+
+    void write(uint8_t* out) const {
+        auto save = [out](uint32_t offset, V3 v) {
+            put_pair(out + offset, wide(v.xy));
+            put_f32(out + offset + 8, v.z);
+        };
+        if (wrote_second) save(0, second);
+        if (wrote_edge) save(12, edge);
+        if (wrote_cp) save(24, cp);
+        if (wrote_bp) save(36, bp);
+    }
+};
+
+// 80045BDC has already polled for this index. Always run the last callback
+// to reproduce its registers and unconditional stack writes.
+uint32_t tree_misses(Ctx& c, uint32_t query, uint32_t mesh, uint32_t node,
+                     uint32_t indices, uint32_t vertices, uint32_t left,
+                     unsigned kinds, TreeCheck* check) {
+    const uint32_t last = std::min(left, 2048u - (c.poll_count & 2047u));
+    if (last < 2 || uc::rollback_memory_base || c.gqr[0] || !in_ram(query, 4)) return 0;
+    const auto vt = ppc::rd32_ram(c, query);
+    if (!in_ram(vt, 20)) return 0;
+    uint32_t kind, depth, query_size;
+    switch (ppc::rd32_ram(c, vt + 16)) {
+    case 0x80125788u: kind = 0; depth = 80 + 144; query_size = 32; break;
+    case 0x80124BECu: kind = 1; depth = 416 + 64 + 224; query_size = 4125; break;
+    case 0x80147C78u: kind = 2; depth = 944 + 208 + 64 + 224; query_size = 988; break;
+    default: return 0;
+    }
+    if (!(kinds & (1u << kind))) return 0;
+    const uint32_t frame = c.r[1] - depth;
+    const auto safe = [&](uint32_t at, uint32_t size) {
+        return in_ram(at, size) && !overlap(at, size, frame, depth + 8);
+    };
+    if (!in_ram(frame, depth + 8) || !safe(vt, 20) || !safe(query, query_size) ||
+        !safe(mesh, 28) || !safe(node, 40) || !safe(indices, 4*last)) return 0;
+    const auto tags = ppc::rd32_ram(c, mesh + 24);
+    const auto address = [&](uint32_t i) {
+        const auto id = ppc::rd32_ram(c, indices + 4*i);
+        const auto at = vertices + 36*id;
+        return safe(at, 36) && safe(tags + 4*id, 4) ? at : 0u;
+    };
+    auto output = [&](uint32_t size, float radius2) {
+        auto* bytes = ppc::hp(c, frame + 8);
+        if (!check) return bytes;
+        check->address = frame + 8;
+        check->size = size;
+        check->kind = kind;
+        check->radius2 = radius2;
+        std::memcpy(check->expected, bytes, size);
+        return check->expected;
+    };
+    if (kind == 0) {
+        if (!safe(c.r[2] - 32304, 12)) return 0;
+        MissScratch scratch;
+        const auto n = reject_run(c, query + 8, query + 20, 0, last - 1, scratch, address);
+        if (!n || !address(n)) return 0;
+        scratch.write(output(24, 0));
+        return n;
+    }
+    if (!safe(c.r[2] - 26264, 8) || (kind == 2 && !safe(c.r[2] - 25736, 8))) return 0;
+    if (kind == 1 && *ppc::hp(c, query + 4124)) return 0;
+    const auto p = vld(c, query + 8);
+    const float r = float(f32_at(c, query + (kind == 1 ? 20 : 68)));
+    const float zero = float(f32_at(c, c.r[2] - 26264));
+    BoundScratch scratch;
+    uint32_t i = 0;
+    for (; i + 1 < last; ++i) {
+        const auto at = address(i);
+        if (!at || !scratch.miss(c, at, p, r*r, zero)) break;
+    }
+    if (!i || !address(i)) return 0;
+    scratch.write(output(48, r*r));
+    return i;
 }
 
 // 80045754: a sphere (centre *r6, radius f1) against the same table of loose triangles: 80124BEC tests one of them, 80125214 records a hit for r4.
