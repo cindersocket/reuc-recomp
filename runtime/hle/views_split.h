@@ -278,7 +278,7 @@ bool views_own_effects(Ctx& c) {
     if (hold && s.threaded) for (unsigned turns = 0; !s.wanted;) model_split::pause(turns);
     return true;
 }
-// Before 803455E0 moves an effect: the views must have drawn theirs. They do it once in a frame; if it was another number of times in the frame before, the whole views are waited for. UC_VIEWS_EFFECTS=0: always.
+// 803455E0 gives the effect manager, and its callers go on to make, change or remove effects: the views must have drawn theirs. They do it once in a frame; if it was another number of times in the frame before, the whole views are waited for. UC_VIEWS_EFFECTS=0: always.
 void views_wait_effects(Ctx& c) {
     using namespace views_split;
     constexpr uint32_t kMove = 0x803455E0u;

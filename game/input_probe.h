@@ -40,7 +40,8 @@ struct InputProbeSnapshot {
     bool operator==(const InputProbeSnapshot&) const=default;
 };
 struct InputProbeStats { uint64_t samples=0,changes=0,records=0; };
-InputProbeSnapshot input_probe_snapshot(const ppc::Ctx&);
+// actors: also the enemies and the camera, which only the tests and the probe's log read; finding them goes through every actor.
+InputProbeSnapshot input_probe_snapshot(const ppc::Ctx&,bool actors=true);
 // Setup before GuestRunner starts; callbacks under guest baton; stats after join.
 void input_probe_init(bool);
 void input_probe_sample(const ppc::Ctx&,const InputSample&);

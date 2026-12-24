@@ -133,7 +133,6 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
     save_hle_init(saves);
     DvdSession session(dvd);
     dvd_log(false, true);   // which files the run opens: what has to be on the memory card
-    test_state_enable(true);
     test_state_set_god(true);
     test_state_set_skip_tutorials(true);
     os_hle_init(sched, boot.mem, 0x817F0000);

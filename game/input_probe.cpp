@@ -28,7 +28,7 @@ std::span<const std::byte> read(const gx::Memory& memory,uint32_t address,size_t
 }
 }
 namespace uc {
-InputProbeSnapshot input_probe_snapshot(const ppc::Ctx& c) {
+InputProbeSnapshot input_probe_snapshot(const ppc::Ctx& c,bool actors) {
     InputProbeSnapshot result;
     if(!c.mem)return result;
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
@@ -58,7 +58,7 @@ InputProbeSnapshot input_probe_snapshot(const ppc::Ctx& c) {
     }
     if(auto bytes=read(memory,0x8044A8E8,0x47C); !bytes.empty())
         for(size_t i=0;i<2;++i) for(size_t j=0;j<3;++j)result.fade_words[i*3+j]=word(bytes,(i ? 0x468 : 0x88)+8+j*4);
-    if(auto bytes=read(memory,0x8044B4E0,48); !bytes.empty()) {
+    if(actors) if(auto bytes=read(memory,0x8044B4E0,48); !bytes.empty()) {
         for(size_t i=0;i<12;++i)result.view[i]=real(bytes,i*4);
         result.view_valid=orthonormal(result.view);
     }
@@ -76,7 +76,7 @@ InputProbeSnapshot input_probe_snapshot(const ppc::Ctx& c) {
         bool sane=true; for(auto v:enemy.root)sane&=std::isfinite(v) && std::abs(v)<1e6f;
         if(sane)result.enemies[result.enemy_count++]=enemy;
     };
-    if(auto table=read(memory,0x804421C4,8*200); !table.empty())
+    if(actors) if(auto table=read(memory,0x804421C4,8*200); !table.empty())
         for(size_t i=0;i<200;++i)add_enemy(word(table,i*8),word(table,i*8+4));
     const auto pointers=read(memory,c.r[13]-27464,8);
     if(pointers.empty())return result;
@@ -89,6 +89,7 @@ InputProbeSnapshot input_probe_snapshot(const ppc::Ctx& c) {
             for(size_t w=0;w<6;++w)player.weapon_words[w]=word(bytes,0x48+0x480+w*4);
         }
     }
+    if(!actors)return result;
     // Actors created after the table filled (ids 200+, e.g. the roof zombies) are only in the actor list: object+8 holds the next object + 8.
     std::vector<uint32_t> visited{result.players[0].address};
     for(uint32_t object=result.players[0].address;object && visited.size()<512;) {

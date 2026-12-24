@@ -28,7 +28,7 @@ std::set<uint32_t> glyphs_seen;
 uint32_t rejected_prompts=0;
 // Tutorial pages pause gameplay but describe gameplay controls, so their prompts follow the gameplay bindings.
 InputContext prompt_context(const ppc::Ctx& c) {
-    const auto state=input_probe_snapshot(c);
+    const auto state=input_probe_snapshot(c,false);
     const auto context=game_input_context(state);
     return context==InputContext::menu && state.tutorial_loaded && state.tutorial_state!=0x00100000 ? InputContext::gameplay : context;
 }
@@ -79,7 +79,7 @@ PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),excepti
         // CharWriter::Print(u16) from both TextWriterBase instantiations; PrintGlyph emits one quad.
         const uint16_t code=uint16_t(c.r[4]);
         if(code<0x391 || code>0x3A9 || (c.lr!=0x803BA238 && c.lr!=0x803BC138))return;
-        const auto state=input_probe_snapshot(c);
+        const auto state=input_probe_snapshot(c,false);
         // Tutorial pages pause gameplay but describe gameplay controls.
         const bool menu=game_input_context(state)==InputContext::menu && !(state.tutorial_loaded && state.tutorial_state!=0x00100000);
         const auto actions=glyph_actions(code,menu);

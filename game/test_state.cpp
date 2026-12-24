@@ -15,6 +15,7 @@ TestFrameState latest;
 std::deque<TestAction> actions;
 }
 void test_state_enable(bool on) { enabled = on; }
+bool test_state_enabled() { return enabled.load(std::memory_order_relaxed); }
 void test_state_set_god(bool on) { god = on; }
 // Addresses of RBUE08 (docs/spikes/G22-autoplay-memory.md): damage float at scene+6C00 (player 2: +6C14; 0 = unhurt, 50 = dead), magazine at
 // player+4D4, grenade count at 8056F338. Dolphin Gecko codes (memory_cheat_codes.txt) write the same words.

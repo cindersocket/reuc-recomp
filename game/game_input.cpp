@@ -72,7 +72,7 @@ std::optional<uc::ActionEvent> take(uc::Action action) {
 }
 bool ready(const ppc::Ctx& c,uint32_t expected_actor) {
     if(!current_requests() || actor!=expected_actor || current_context!=uc::InputContext::gameplay)return false;
-    const auto state=uc::input_probe_snapshot(c);
+    const auto state=uc::input_probe_snapshot(c,false);
     return state.players[player].address==expected_actor && uc::game_input_context(state,player)==uc::InputContext::gameplay;
 }
 struct NativeResult { uint32_t word; double scalar; };
@@ -167,7 +167,7 @@ InputSample game_input_buttons(InputContext context,const ActionFrame& frame) {
 }
 static InputSample game_input_sample_unfiltered(const ppc::Ctx& c,const InputSample& raw) {
     if(!input)return raw;
-    const auto state=input_probe_snapshot(c);
+    const auto state=input_probe_snapshot(c,player==0 && test_state_enabled());
     const auto context=game_input_context(state,player);
     const bool auto_qte=auto_qte_on;
     if(auto_qte && player==0) { auto_qte_state.shown=auto_qte_state.seen; auto_qte_state.seen=0; ++auto_qte_state.beat; }
@@ -342,7 +342,7 @@ void hle_GameMotionCount(ppc::Ctx& c) {
     if(!actor || (!manager && object!=actor+(first ? 0x5F8 : 0x610))) {c.r[3]=ppc::rd32(c,object+0x10);return;}
     memory(c).read(actor,0x7A0);
     auto count=ppc::rd32(c,object+0x10);
-    const auto state=uc::input_probe_snapshot(c);
+    const auto state=uc::input_probe_snapshot(c,false);
     const bool window=current_requests() && current_context==uc::InputContext::qte &&
         uc::game_input_context(state,player)==uc::InputContext::qte && state.players[player].address==actor && (state.players[player].flags_798&2) &&
         ((uint64_t(state.players[player].mode_630)<<32)|state.players[player].qte_target_79C)==qte_token &&

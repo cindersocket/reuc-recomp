@@ -2,7 +2,11 @@
 #include "ppc_rt.h"
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
+#if defined(UC_VITA_CODE) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace uc {
 using Fn = void (*)(ppc::Ctx&);
@@ -25,8 +29,18 @@ template<Fn Function> void invoke_hle(ppc::Ctx& c) {
 #ifdef UC_VITA_CODE
 struct KeepPreserved {
     ppc::Ctx& c; uint32_t r[18]; double f[18], ps1[18];
-    explicit KeepPreserved(ppc::Ctx& context) : c(context) { for (int i = 0; i < 18; ++i) { r[i] = c.r[14 + i]; f[i] = c.f[14 + i]; ps1[i] = c.ps1[14 + i]; } }
-    ~KeepPreserved() { for (int i = 0; i < 18; ++i) { c.r[14 + i] = r[i]; c.f[14 + i] = f[i]; c.ps1[14 + i] = ps1[i]; } }
+    explicit KeepPreserved(ppc::Ctx& context) : c(context) { copy(r, c.r + 14, sizeof r); copy(f, c.f + 14, sizeof f); copy(ps1, c.ps1 + 14, sizeof ps1); }
+    ~KeepPreserved() { copy(c.r + 14, r, sizeof r); copy(c.f + 14, f, sizeof f); copy(c.ps1 + 14, ps1, sizeof ps1); }
+    // A multiple of 8 bytes. With NEON in place: a loop becomes a call of memcpy, which on a Vita is the system's, six of them for every indirect call.
+    static inline __attribute__((always_inline)) void copy(void* to, const void* from, size_t size) {
+#ifdef __ARM_NEON
+        auto* t = static_cast<uint8_t*>(to); auto* a = static_cast<const uint8_t*>(from);
+        for (; size >= 16; size -= 16, t += 16, a += 16) vst1q_u8(t, vld1q_u8(a));
+        if (size) vst1_u8(t, vld1_u8(a));
+#else
+        std::memcpy(to, from, size);
+#endif
+    }
 };
 #else
 struct KeepPreserved { explicit KeepPreserved(ppc::Ctx&) {} };

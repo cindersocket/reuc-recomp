@@ -351,6 +351,19 @@ Check: value 2 over the full recording finds no block that differs (63 blocks re
 
 Open: on the Wii a synchronous read stops only the thread that asked. Here it stops the game until the block is there.
 
+### Glue on the game's thread
+
+A sampled profile of the game's thread (58 ms in the late scene) has about 8 ms of system calls and of the port's own code. Two parts were for nothing:
+
+- The input snapshot looked through all actors for the enemies, at every input sample and prompt. Only the test server and the probe's log read them; everybody else now asks for the snapshot without them, on every platform. The replay does not switch the test server's state on any more.
+- `KeepPreserved` puts 360 bytes of registers aside around each call from native into translated code. The compiler made six calls of the system's `memcpy` of it; now it is a few NEON loads and stores in place.
+
+Together, mean from 1200 to 4080, two runs before and four after: game's thread 46.0 to 45.6 ms, frame 61.5 to 61.4; without one stalled half second (81 ms a frame on the game's thread, seen in one of the four) 45.5 and 61.2. In the fight 42.6 to 42.3. All 2,924 recorded frames are the same.
+
+**803455E0 is only a getter.** It returns the effect manager; what its callers do next is what needs the views' effects to be drawn. **Rejected:** 8013E16C asks the effects' heap for its size and its free part, which drawing does not change, so it need not wait (the frames stay the same with the views held to the end). But the wait of about 1 ms there does not turn into time won: game's thread 45.9 instead of 45.5 ms, frame 61.7 instead of 61.2 (two runs each).
+
+**Also rejected:** batches of 233 points for the unweighted transforms of 800A4434, 0.3 ms slower on the game's thread.
+
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.

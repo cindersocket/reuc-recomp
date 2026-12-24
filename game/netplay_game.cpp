@@ -613,7 +613,7 @@ struct NetGame::Impl {
                 if(hash_detail)std::fprintf(stderr,"[netplay] detail %llu %s\n",(unsigned long long)cursor,game_checkpoint_detail(*now.checkpoint).c_str());
             }
             std::copy(std::begin(qte),std::end(qte),now.qte.begin());
-            const auto state=input_probe_snapshot(c); const unsigned index=options.netplay->host ? 0 : 1;
+            const auto state=input_probe_snapshot(c,false); const unsigned index=options.netplay->host ? 0 : 1;
             for(unsigned i=0;i<2;++i) {
                 const auto& actor=state.players[i];
                 qte[i].update(actor.address,actor.mode_630,actor.qte_target_79C,

@@ -55,6 +55,7 @@ int main() {
         for(unsigned r=0;r<3;++r) for(unsigned k=0;k<4;++k) ppc::wrf32(c,0x8044B4E0+r*16+k*4,r==k ? 1.f : (k==3 ? float(r+1)*10 : 0.f));
         ppc::wrf32(c,0x804B7960,0.6f);
         const auto s=uc::input_probe_snapshot(c);
+        auto rest=s; rest.enemies={}; rest.enemy_count=0; rest.view={}; rest.view_valid=false; CHECK(uc::input_probe_snapshot(c,false)==rest);
         CHECK(s.enemy_count==2 && s.enemies[0].id==160 && s.enemies[0].address==zombie && s.enemies[1].id==161);
         CHECK(s.enemies[0].root[0]==500.f && s.enemies[0].root[1]==-0.5f && s.enemies[0].root[2]==1.5f && s.enemies[0].head_intact && !s.enemies[1].head_intact && s.enemies[0].actor_class==0x803F2B60 && s.enemies[0].health==10.f && s.enemies[1].health==-5.f);
         CHECK(s.view_valid && s.view[0]==1.f && s.view[3]==10.f && s.view[11]==30.f);
@@ -72,6 +73,7 @@ int main() {
         ppc::wrf32(c,late+0xF48,550.f); ppc::wrf32(c,late+0xF4C,41.f); ppc::wrf32(c,late+0xF50,3.f);
         ppc::wr32(c,actor+8,hurt+8); ppc::wr32(c,hurt+8,late+8); ppc::wr32(c,late+8,0);
         const auto listed=uc::input_probe_snapshot(c);
+        auto lean=listed; lean.enemies={}; lean.enemy_count=0; lean.view={}; lean.view_valid=false; CHECK(uc::input_probe_snapshot(c,false)==lean);
         CHECK(listed.enemy_count==2 && listed.enemies[0].id==161 && listed.enemies[1].id==600 && listed.enemies[1].address==late && listed.enemies[1].health==20.f);   // 161 is in both table and list: once
         ppc::wr32(c,late+8,actor+8);   // a cycle ends the walk
         CHECK(uc::input_probe_snapshot(c).enemy_count==2);
