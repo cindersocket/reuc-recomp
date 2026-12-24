@@ -48,3 +48,26 @@ scripts/uctest/mods/movie_replace/
 /dist-raw-copy/
 /dist-raw.zip
 /build-prof-*.log
+
+# The game's own files, and what is made from them: disc images and their contents, recordings, saves, command streams, frames, profiles, console packages
+*.iso
+*.rvz
+*.wbfs
+*.dol
+*.rel
+*.brstm
+*.brsar
+*.thp
+*.demo
+*.rgba
+*.stream
+*.gcda
+*.vpk
+*.gxp
+*.suprx
+*.skprx
+/DATA/
+/saves/
+motion.bin
+programs.bin
+samples.bin
