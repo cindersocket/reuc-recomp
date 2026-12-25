@@ -771,12 +771,14 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     uc::input_probe_init(options.input_probe);
     uc::entry_probe_init(options.input_probe);
     uc::prompt_hooks_init(input_config.input,options.input_probe);
-    bool pad_last_used=uc::kDevicePolicy.pad_prompts_only,shown_pad_last=pad_last_used;
-   // the last device used was a gamepad (control type "auto" shows that device's prompts); what the prompts were built for
+    enum class LastDevice:uint8_t { keyboard_mouse,pad,remote,gun } last_device=LastDevice::keyboard_mouse;   // what the first player used last: control type "auto" shows that device's prompts
+    // A Steam Deck shows its own buttons, never a mouse or a keyboard: a touch is a mouse to SDL.
+    const auto uses_pad=[&] { return last_device==LastDevice::pad || (uc::kDevicePolicy.pad_prompts_only && last_device==LastDevice::keyboard_mouse); };
+    bool shown_pad_last=uses_pad();   // what the prompts were built for
     unsigned pad_changes=0;
-    bool wii_last_used=false,shown_wii_last=false;   // the last device used was the Wii Remote (control type "auto" shows its prompts, in its look)
+    bool shown_wii_last=false;
     unsigned wii_changes=0,wii_activity=0,wii_activity2=0;
-    bool gun_last_used=false,shown_gun_last=false;   // the same for the light gun
+    bool shown_gun_last=false;
     bool gun_plays=false;   // the first player's light gun is there and works: the mouse is ignored in the game, and the prompts are the gun's unless a gamepad or a Wii Remote is used
     std::array<uint64_t,uc::kGunPlayers> gun_activity{};
     bool gun_sent_away=false;   // "Disconnect the second player" took the second gun out: it stays out until its front button or until it is plugged in again
@@ -788,7 +790,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         uc::prompt_hooks_set_labels(std::move(names),std::string(uc::launcher::text(launcher_language,"look_around")));
     }
     bool prompts_pad=false;   // the prompts are a gamepad's
-    const auto prompts_gun=[&] { return gun_last_used || (coop.second_is_gun() && !pad_last_used && !wii_last_used); };   // the texts are one for both players: a second gun alone is who reads them
+    const auto prompts_gun=[&] { return last_device==LastDevice::gun || (coop.second_is_gun() && last_device==LastDevice::keyboard_mouse); };   // the texts are one for both players: a second gun alone is who reads them
     const auto refresh_prompt_device=[&] {   // the gamepad's (or the Wii Remote's) prompts: its table and the look of the connected pad or the chosen model
         const auto status=gamepad ? gamepad->status() : uc::PadStatus{};
         const auto& pad=options.gamepad;
@@ -798,11 +800,11 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             uc::prompt_hooks_set_gamepad(options.light_gun.bindings,gun);
             return;
         }
-        if(wii_last_used && pad.type==uc::ControlType::automatic && options.wiimote.enabled && ((wiimote && wiimote->status().connected) || (wiimote2 && wiimote2->status().connected))) {
+        if(last_device==LastDevice::remote && pad.type==uc::ControlType::automatic && options.wiimote.enabled && ((wiimote && wiimote->status().connected) || (wiimote2 && wiimote2->status().connected))) {
             uc::prompt_hooks_set_gamepad(options.wiimote.bindings,uc::PromptDevice{false,uc::PadFamily::generic,false,true});
             return;
         }
-        const auto device=uc::resolve_prompt_device(pad.type,pad.model,pad_last_used,status.connected,status.family,pad.gyro.mode!=uc::GyroMode::off,status.has_gyro);
+        const auto device=uc::resolve_prompt_device(pad.type,pad.model,uses_pad(),status.connected,status.family,pad.gyro.mode!=uc::GyroMode::off,status.has_gyro);
         prompts_pad=device.gamepad;
         uc::prompt_hooks_set_gamepad(pad.bindings,device);
     };
@@ -1576,9 +1578,9 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     }
                 }
                 if(gamepad) {gamepad->gyro_roll(options.gamepad.gyro.roll); gamepad->event(event,&input,&input2);}   // keeps its own state; it hands the game nothing while a menu is open (see update below); the second player's pad feeds input2
-                if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value))>16000)) {pad_last_used=true;wii_last_used=gun_last_used=false;}
-                else if(gun_plays) { if(event.type==SDL_EVENT_KEY_DOWN) {pad_last_used=wii_last_used=false;gun_last_used=true;} }
-                else if(pad_last_used && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION)) {
+                if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value))>16000)) last_device=LastDevice::pad;
+                else if(gun_plays) { if(event.type==SDL_EVENT_KEY_DOWN) last_device=LastDevice::gun; }
+                else if(last_device==LastDevice::pad && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION)) {
                     static int shown=0;   // diagnostics: who switched the prompts from the pad to the mouse and keyboard (a few lines per run)
                     if(shown++<12) {
                         const bool mouse=event.type!=SDL_EVENT_KEY_DOWN;
@@ -1587,10 +1589,8 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         std::fprintf(stderr,"[input] prompts left the pad for %s id=%u \"%s\"%s\n",mouse ? "the mouse" : "the keyboard",mouse ? unsigned(mouse_source) : unsigned(key_source),name ? name : "?",
                                      event.type==SDL_EVENT_MOUSE_MOTION ? (" motion "+std::to_string(event.motion.xrel)+","+std::to_string(event.motion.yrel)).c_str() : "");
                     }
-                    pad_last_used=false;
                 }
-                if(!gun_plays && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL)) {pad_last_used=false;wii_last_used=gun_last_used=false;}
-                if(uc::kDevicePolicy.pad_prompts_only) pad_last_used=true;   // Steam Deck: a touch is a mouse to SDL, but the prompts stay the Deck's buttons, never a mouse or a keyboard
+                if(!gun_plays && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL)) last_device=LastDevice::keyboard_mouse;
                 // Hold the speed key (` by default): game clock x8 (the harness's `speed` command), back to x1 on release or focus loss
                 if(!network && event.type==SDL_EVENT_WINDOW_FOCUS_LOST) uc::set_clock_speed(1);
                 if((event.type==SDL_EVENT_KEY_UP || event.type==SDL_EVENT_KEY_DOWN) && std::find(speed_keys.begin(),speed_keys.end(),event.key.scancode)!=speed_keys.end() && !settings_menu->capturing()) {
@@ -1640,8 +1640,8 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     if(guns.players[0].plays()!=gun_plays) {   // from the moment it is found to the moment it is unplugged
                         gun_plays=!gun_plays; host_input.ignore_mouse(gun_plays,input);
                         std::fprintf(stderr,"[lightgun] the first player's gun %s\n",gun_plays ? "is there: it aims, the mouse is ignored" : "is gone: the mouse aims");
-                        if(gun_plays) { coop.gun_used(); gun_last_used=true; pad_last_used=wii_last_used=false; }
-                        else gun_last_used=false;
+                        if(gun_plays) { coop.gun_used(); last_device=LastDevice::gun; }
+                        else if(last_device==LastDevice::gun) last_device=LastDevice::keyboard_mouse;
                     }
                     if(coop.second_is_gun() && !guns.players[1].present) coop.gun_left();
                     // As with the original's second controller: while it is connected the game has a second pointer in its menus, either player can choose there, and who picks a character plays.
@@ -1662,11 +1662,11 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         if(!running && calibrating) { calibration_from_menu=false; std::fprintf(stderr,"[lightgun] calibration ended: gun 1 %u, gun 2 %u\n",unsigned(calibration.view.results[0]),unsigned(calibration.view.results[1])); }
                         calibrating=running; calibration_shown=shown; apply_host_keys();
                     }
-                    if(light_guns->activity(0)!=gun_activity[0]) { gun_activity[0]=light_guns->activity(0); coop.gun_used(); gun_last_used=true; pad_last_used=wii_last_used=false; }
+                    if(light_guns->activity(0)!=gun_activity[0]) { gun_activity[0]=light_guns->activity(0); coop.gun_used(); last_device=LastDevice::gun; }
                     // A gun player reloads by hand; the shared game of a network session keeps the original rule.
-                    if(!network) { uc::game_input_set_manual_reload(0,gun_last_used); uc::game_input_set_manual_reload(1,coop.second_is_gun()); }
+                    if(!network) { uc::game_input_set_manual_reload(0,last_device==LastDevice::gun); uc::game_input_set_manual_reload(1,coop.second_is_gun()); }
                     for(unsigned n=0;n<uc::kGunPlayers;++n) {   // the picture below the game's "reload"
-                        const bool gun=!network && (n ? coop.second_is_gun() : gun_last_used);
+                        const bool gun=!network && (n ? coop.second_is_gun() : last_device==LastDevice::gun);
                         uc::prompt_hooks_set_gun_hint(n,gun ? std::optional(uint8_t(uc::gun_reload_hint(options.light_gun,n,light_guns->magazine_out(n)))) : std::nullopt);
                     }
                     if(prompts_gun()!=shown_gun_last) { shown_gun_last=prompts_gun(); refresh_prompt_device(); }
@@ -1692,7 +1692,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         live_settings->apply(next);
                         std::fprintf(stderr,"[controls] player %u chose %u on the game's page (%s)\n",player+1,choice,gun ? "light gun" : "other");
                     }
-                    page_guns={gun_last_used,coop.status().joined ? coop.second_is_gun() : light_guns && light_guns->status().players[1].plays()};
+                    page_guns={last_device==LastDevice::gun,coop.status().joined ? coop.second_is_gun() : light_guns && light_guns->status().players[1].plays()};
                     const auto now=live_settings->options();
                     for(unsigned n=0;n<2;++n) {
                         uc::ControlPage page;
@@ -1712,19 +1712,19 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         }
                         uc::prompt_hooks_set_control_page(n,page);
                     }
-                    uc::prompt_hooks_set_texts(english_only ? std::nullopt : std::optional(uc::gun_text(now.light_gun,!gun_last_used || (uc::game_input_ammo(1).known && !uc::game_input_ammo(0).known))));
+                    uc::prompt_hooks_set_texts(english_only ? std::nullopt : std::optional(uc::gun_text(now.light_gun,last_device!=LastDevice::gun || (uc::game_input_ammo(1).known && !uc::game_input_ammo(0).known))));
                 }
                 if(wiimote) {
-                    if(wiimote->activity()!=wii_activity) {wii_activity=wiimote->activity();if(!coop.second_is_remote(0)) {wii_last_used=true;pad_last_used=gun_last_used=false;}}   // the prompts follow the first player's remote
-                    if(wiimote2 && wiimote2->activity()!=wii_activity2) {wii_activity2=wiimote2->activity();if(!coop.second_is_remote(1)) {wii_last_used=true;pad_last_used=gun_last_used=false;}}
+                    if(wiimote->activity()!=wii_activity) {wii_activity=wiimote->activity();if(!coop.second_is_remote(0)) last_device=LastDevice::remote;}   // the prompts follow the first player's remote
+                    if(wiimote2 && wiimote2->activity()!=wii_activity2) {wii_activity2=wiimote2->activity();if(!coop.second_is_remote(1)) last_device=LastDevice::remote;}
                     const unsigned wii_changed=wiimote->changes()+(wiimote2 ? wiimote2->changes() : 0);
-                    if(wii_changed!=wii_changes || wii_last_used!=shown_wii_last) {wii_changes=wii_changed;shown_wii_last=wii_last_used;refresh_prompt_device();}   // a remote came or went, or the other device was used
+                    if(wii_changed!=wii_changes || (last_device==LastDevice::remote)!=shown_wii_last) {wii_changes=wii_changed;shown_wii_last=last_device==LastDevice::remote;refresh_prompt_device();}   // a remote came or went, or the other device was used
                 }
-                if(gamepad && (gamepad->changes()!=pad_changes || pad_last_used!=shown_pad_last)) {pad_changes=gamepad->changes();shown_pad_last=pad_last_used;refresh_prompt_device();}   // a pad came or went, or the other device was used
+                if(gamepad && (gamepad->changes()!=pad_changes || uses_pad()!=shown_pad_last)) {pad_changes=gamepad->changes();shown_pad_last=uses_pad();refresh_prompt_device();}   // a pad came or went, or the other device was used
                 {   // the game's motors run the device in use, and only while the game gets input (a menu, a pause or another window silences them)
                     const uint64_t now_ms=SDL_GetTicks();
                     const bool remote_connected=(wiimote && wiimote->status().connected) || (wiimote2 && wiimote2->status().connected);
-                    const auto device=wii_last_used && remote_connected ? uc::RumbleDevice::remote : pad_last_used ? uc::RumbleDevice::pad : uc::RumbleDevice::none;   // the device the player is using: a remote that is gone or a pad lying on the desk of a keyboard player get nothing
+                    const auto device=last_device==LastDevice::remote && remote_connected ? uc::RumbleDevice::remote : uses_pad() ? uc::RumbleDevice::pad : uc::RumbleDevice::none;   // the device the player is using: a remote that is gone or a pad lying on the desk of a keyboard player get nothing
                     const auto second=coop.status();   // a second player: each player's motor goes to the kind of device that player has
                     const auto second_device=second.kind==uc::DeviceKind::gamepad ? uc::RumbleDevice::pad : second.kind==uc::DeviceKind::wiimote ? uc::RumbleDevice::remote : uc::RumbleDevice::none;
                     const auto rumble=second.joined ? rumble_router.step(uc::input_rumble_local(),pad_allowed(),device,second_device,now_ms)
