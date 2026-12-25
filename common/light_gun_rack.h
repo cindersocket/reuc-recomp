@@ -6,7 +6,11 @@ namespace uc {
 // what tick() asks for. The commands are the maker's two-letter ones: ZJ controller mode, ZM mouse mode, ZA / ZB the gun's own off-screen reload on / off, ZS / ZX the computer / the gun
 // itself drives slide, rumble and lights; under ZS: Z1..Z5 one kick of the slide and that many lights, Z0 the slide locked back, Z6 the slide released with all five lights.
 enum class GunProblem:uint8_t { none,switch_failed,no_access };   // switch_failed: it stays a mouse; no_access: the system does not let the game read it
-struct GunLink { bool present=false; GunMode mode=GunMode::unknown; GunProblem problem=GunProblem::none; bool operator==(const GunLink&) const=default; };
+struct GunLink {
+    bool present=false; GunMode mode=GunMode::unknown; GunProblem problem=GunProblem::none;
+    bool plays() const { return present && problem==GunProblem::none; }   // also while it is still being switched; a gun with a problem is at best a mouse, and then the mouse has to work
+    bool operator==(const GunLink&) const=default;
+};
 struct GunStatus {
     std::array<GunLink,kGunPlayers> players{};
     bool bad_number=false;    // a gun set to player 3 or 4

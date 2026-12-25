@@ -28,6 +28,26 @@ int main() {
     input.focus(true); const auto base=input.consume();
     host.sensitivity(50); host.event(e,input,true); const auto slow=input.consume();
     CHECK(std::abs(slow.x-base.x-.1f)<1e-5f && std::abs(slow.y-base.y-.1f)<1e-5f);   // half of the .2 / .2 that 100 / 50 px move at 100%
+    {   // a light gun plays: random mouse events in both pointer modes never reach the game, held buttons are let go, keys still work, and afterwards the mouse is back
+        uint32_t seed=1; const auto random=[&](uint32_t n) { seed=seed*1664525u+1013904223u; return (seed>>16)%n; };
+        for(const auto mode:{uc::PointerMode::relative,uc::PointerMode::absolute}) {
+            uc::NativeInput player; player.context(uc::InputContext::gameplay); player.focus(true);
+            uc::HostInput mouse; mouse.extent(1000,500); mouse.pointer(mode);
+            e={}; e.type=SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button=SDL_BUTTON_RIGHT; mouse.event(e,player,true); CHECK(player.consume_actions().held==bit(uc::Action::fire));
+            mouse.ignore_mouse(true,player); CHECK(player.consume_actions().held==0);
+            const auto aim=player.latest_aim();
+            for(int i=0;i<2000;++i) {
+                e={}; const uint32_t kinds[]={SDL_EVENT_MOUSE_MOTION,SDL_EVENT_MOUSE_WHEEL,SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_EVENT_MOUSE_BUTTON_UP}; e.type=kinds[random(4)];
+                if(e.type==SDL_EVENT_MOUSE_MOTION) { e.motion.x=float(random(1000)); e.motion.y=float(random(500)); e.motion.xrel=float(random(400))-200; e.motion.yrel=float(random(400))-200; e.motion.timestamp=(uint64_t(i)+1)*8000000; }
+                else if(e.type==SDL_EVENT_MOUSE_WHEEL) e.wheel.y=float(random(9))-4; else e.button.button=uint8_t(1+random(5));
+                CHECK(!mouse.event(e,player,true));
+                const auto got=player.consume_actions(); CHECK(got.count==0 && got.held==0 && got.pressed==0 && player.latest_aim()==aim);
+            }
+            e={}; e.type=SDL_EVENT_KEY_DOWN; e.key.scancode=SDL_SCANCODE_R; mouse.event(e,player,true); CHECK(player.consume_actions().pressed==bit(uc::Action::reload));
+            e={}; e.type=SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button=SDL_BUTTON_LEFT; CHECK(mouse.event(e,player,false));   // the click that takes the window back
+            mouse.ignore_mouse(false,player); e.button.button=SDL_BUTTON_RIGHT; mouse.event(e,player,true); CHECK((player.consume_actions().pressed&bit(uc::Action::fire))!=0);
+        }
+    }
     {   // absolute pointer (lightguns): the window position of the cursor is the pointer, relative deltas mean nothing
         uc::NativeInput gun; gun.context(uc::InputContext::gameplay); gun.focus(true);
         uc::HostInput absolute; absolute.extent(1000,500); absolute.pointer(uc::PointerMode::absolute);

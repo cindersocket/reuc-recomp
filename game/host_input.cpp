@@ -33,7 +33,14 @@ void HostInput::update(NativeInput& input,uint64_t now_ns) {
         menu_press_=MenuPress::none;
     }
 }
+void HostInput::ignore_mouse(bool on,NativeInput& input) {
+    if(on==no_mouse_) return;
+    no_mouse_=on;
+    if(on) { for(uint16_t button=1;button<=8;++button) input.host_button({PhysicalKind::mouse,button},false); wheel_remainder_=0; }   // their releases will not come any more
+}
 bool HostInput::event(const SDL_Event& event,NativeInput& input,bool captured) {
+    if(no_mouse_ && (event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_UP))
+        return event.type==SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button==SDL_BUTTON_LEFT && !captured;
     const bool touch_mouse=touch_pointer_ && pointer_==PointerMode::absolute;   // the finger arrives as a cursor jump plus the left button (gamescope)
     switch(event.type) {
     case SDL_EVENT_WINDOW_FOCUS_LOST: input.focus(false); wheel_remainder_=0; touching_=false; menu_press_=MenuPress::none; break;

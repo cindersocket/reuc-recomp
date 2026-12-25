@@ -774,11 +774,12 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     bool wii_last_used=false,shown_wii_last=false;   // the last device used was the Wii Remote (control type "auto" shows its prompts, in its look)
     unsigned wii_changes=0,wii_activity=0,wii_activity2=0;
     bool gun_last_used=false,shown_gun_last=false;   // the same for the light gun
+    bool gun_plays=false;   // the first player's light gun is there and works: the mouse is ignored in the game, and the prompts are the gun's unless a gamepad or a Wii Remote is used
     std::array<uint64_t,uc::kGunPlayers> gun_activity{};
     const auto refresh_prompt_device=[&] {   // the gamepad's (or the Wii Remote's) prompts: its table and the look of the connected pad or the chosen model
         const auto status=gamepad ? gamepad->status() : uc::PadStatus{};
         const auto& pad=options.gamepad;
-        if(gun_last_used && pad.type==uc::ControlType::automatic) {
+        if(gun_last_used) {   // whatever control type is chosen: it says which of the other devices to show
             uc::PromptDevice gun; gun.lightgun=true;
             uc::prompt_hooks_set_gamepad(uc::gun_bindings(),gun);
             return;
@@ -1539,6 +1540,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 }
                 if(gamepad) {gamepad->gyro_roll(options.gamepad.gyro.roll); gamepad->event(event,&input,&input2);}   // keeps its own state; it hands the game nothing while a menu is open (see update below); the second player's pad feeds input2
                 if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value))>16000)) {pad_last_used=true;wii_last_used=gun_last_used=false;}
+                else if(gun_plays) { if(event.type==SDL_EVENT_KEY_DOWN) {pad_last_used=wii_last_used=false;gun_last_used=true;} }
                 else if(pad_last_used && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION)) {
                     static int shown=0;   // diagnostics: who switched the prompts from the pad to the mouse and keyboard (a few lines per run)
                     if(shown++<12) {
@@ -1550,8 +1552,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     }
                     pad_last_used=false;
                 }
-                if(false) {}
-                else if(event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL) {pad_last_used=false;wii_last_used=gun_last_used=false;}
+                if(!gun_plays && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL)) {pad_last_used=false;wii_last_used=gun_last_used=false;}
                 if(uc::kDevicePolicy.pad_prompts_only) pad_last_used=true;   // Steam Deck: a touch is a mouse to SDL, but the prompts stay the Deck's buttons, never a mouse or a keyboard
                 // Hold the speed key (` by default): game clock x8 (the harness's `speed` command), back to x1 on release or focus loss
                 if(!network && event.type==SDL_EVENT_WINDOW_FOCUS_LOST) uc::set_clock_speed(1);
@@ -1594,7 +1595,14 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     const auto on=SDL_GetDisplayForWindow(window.get());
                     if(on && SDL_GetDisplayBounds(on,&bounds) && SDL_GetWindowPosition(window.get(),&x,&y) && SDL_GetWindowSize(window.get(),&w,&h))
                         screen={float(bounds.x),float(bounds.y),float(bounds.w),float(bounds.h),float(x),float(y),float(w),float(h),uint32_t(std::max(1,width)),uint32_t(std::max(1,height))};
-                    if(coop.second_is_gun() && !light_guns->status().players[1].present) coop.gun_left();
+                    const auto guns=light_guns->status();
+                    if(guns.players[0].plays()!=gun_plays) {   // from the moment it is found to the moment it is unplugged
+                        gun_plays=!gun_plays; host_input.ignore_mouse(gun_plays,input);
+                        std::fprintf(stderr,"[lightgun] the first player's gun %s\n",gun_plays ? "is there: it aims, the mouse is ignored" : "is gone: the mouse aims");
+                        if(gun_plays) { coop.gun_used(); gun_last_used=true; pad_last_used=wii_last_used=false; }
+                        else gun_last_used=false;
+                    }
+                    if(coop.second_is_gun() && !guns.players[1].present) coop.gun_left();
                     light_guns->ammo(!network,{uc::game_input_ammo(0),uc::game_input_ammo(1)});
                     light_guns->update({play(input),coop.second_is_gun() ? play(input2) : uc::LightGunInput::Player{}},pad_allowed(),screen,options.light_gun,
                         [&] { return coop.gun_joins() ? play(input2) : uc::LightGunInput::Player{}; });

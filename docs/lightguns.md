@@ -16,6 +16,7 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 - **Players.** The switches on the gun decide who it is: SW1 off = player 1, SW1 on = player 2 (SW2 off for both). Player 2 joins with the front button of the gun in a menu of the game. Guns set to player 3 or 4 are not used.
 - **Permission.** The first time, macOS asks for **Input Monitoring**. Allow it (System Settings, Privacy & Security) and start the game again.
 - **Calibrate** the guns for your screen before you play.
+- **The mouse rests.** While player 1's gun is plugged in, the game ignores the mouse and shows the gun's controls. The in-game menu (**Tab**) still takes the mouse. Unplug the gun and the mouse aims again.
 
 | Control | In the game |
 |---|---|
