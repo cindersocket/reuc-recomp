@@ -9,12 +9,18 @@ Switch it in the launcher (**Controls** page, **Pointing device**) or in the in-
 
 In light gun mode the cursor is hidden and stays inside the game window, the mouse sensitivity slider does nothing, and **Aim smoothing** steadies a pointer that jitters (infrared guns do). Start with 0% and raise it only if the crosshair shakes.
 
-## Retro Shooter RS3 Reaper on the Mac
+## Retro Shooter RS3 Reaper
 
-On macOS the game talks to these guns directly. Plug in one or two, start the game and play: it finds them, reads their player numbers and switches them to controller mode. A gun that was a mouse before becomes one again when you quit.
+The game talks to these guns directly. Plug in one or two, start the game and play: it finds them, reads their player numbers and switches them to controller mode. A gun that was a mouse becomes one again when you quit, if it was moved or used as a mouse before the switch; otherwise the game cannot know and leaves it a controller.
+
+This was built and played with two guns on a Mac. **The Linux and Windows parts have not been tried with a real gun yet**; `docs/testing/lightguns-pc.md` says what to check first.
 
 - **Players.** The switches on the gun decide who it is: SW1 off = player 1, SW1 on = player 2 (SW2 off for both). With both guns connected both players have a cursor in the game's menus from the title screen on, and either can choose there. Whoever picks a character plays, so the second gun can also play alone (as the game's player 2, on the right side of the screen). *Disconnect the second player* in the menu takes the second gun out until its front button is pressed or it is plugged in again. Guns set to player 3 or 4 are not used.
-- **Permission.** The first time, macOS asks for **Input Monitoring**. Allow it (System Settings, Privacy & Security) and start the game again.
+- **Permission.**
+  - *macOS* asks for **Input Monitoring** the first time. Allow it (System Settings, Privacy & Security) and start the game again.
+  - *Linux* needs a rule file that lets you use the guns. It lies beside the game (in the source: `scripts/linux`). Run `sudo cp 70-uc-lightgun.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger`, then plug the guns in again.
+  - *Windows* 10 and 11 need nothing. Only one program at a time can have a gun's serial port: close MAMEHooker, DemulShooter and the like, or there is no recoil and no switch to controller mode.
+- **Steam Deck.** The guns work with the desktop menu (Desktop Mode, or the game started with `--ui desktop`), not with the Deck's own menu in Game Mode.
 - **Calibrate** the guns for your screen before you play, and again when you stand somewhere else or move the sensors: see below.
 - **The mouse rests.** While player 1's gun is plugged in, the game ignores the mouse and shows the gun's controls. The in-game menu (**Tab**) still takes the mouse. Unplug the gun and the mouse aims again.
 
@@ -76,7 +82,7 @@ If your gun sends its own "off-screen" button (Sinden and GUN4IR can send a righ
 |---|---|---|
 | Sinden Lightgun | Light gun | Use windowed or borderless mode: the border the Sinden program draws over the screen must stay visible. Calibrate in the Sinden program. |
 | GUN4IR | Light gun | Mouse mode of the gun. |
-| Retro Shooter Reaper (Windows, Linux) | Light gun | On the Mac see above. Keep the gun in mouse and keyboard mode (the default); calibrate with the maker's program. |
+| Retro Shooter RS3 Reaper | no setting needed | See above. |
 | Mayflash Dolphin Bar, mode 1 or 2 | Light gun | The Wii Remote's pointer moves the cursor. |
 | Mayflash Dolphin Bar, mode 3 | (gamepad) | Looks like a gamepad: no pointer. |
 | Mayflash Dolphin Bar, mode 4 | Wii Remote | See the Wii Remote part below. |
@@ -85,7 +91,7 @@ Gun buttons arrive as mouse buttons (the trigger is usually the left button, whi
 
 For two guns see [Two players on one computer](local-coop.md#two-mice-and-light-guns).
 
-This mode (not the direct support for the RS3 Reaper on the Mac) was written from the makers' documentation and could not be tried with real guns. Please report what works and what does not.
+This mode (not the direct support for the RS3 Reaper) was written from the makers' documentation and could not be tried with real guns. Please report what works and what does not.
 
 ## Wii Remote
 
@@ -133,5 +139,5 @@ The launcher and the in-game menu write these for you; they are listed for those
 | `pointer_smoothing` | 0-90 (percent), 0 by default |
 | `reload_zone` | `"off"` (default), `"corner"` or `"edge"` |
 | `reload_zone_size` | 1-20 (percent of the window), 5 by default |
-| `lightgun` | object, the RS3 Reaper on the Mac: `reload` (`"magazine"` or `"button"`), `offscreen` (one per player: `"off"`, `"shoot"` or `"aim"`), `edge` (`"any"` or `"bottom"`), `edge_size` (1-20), `recoil` (`true` or `false`) |
+| `lightgun` | object, the RS3 Reaper: `reload` (`"magazine"` or `"button"`), `offscreen` (one per player: `"off"`, `"shoot"` or `"aim"`), `edge` (`"any"` or `"bottom"`), `edge_size` (1-20), `recoil` (`true` or `false`) |
 | `wiimote` | object: `enabled`, `smoothing`, `swing_threshold`, `stick_dead_zone` and `bindings` |
