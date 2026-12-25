@@ -40,11 +40,6 @@ void gun(ImDrawList& list,const Frame& f,const Look& l,unsigned lit,float magazi
     const std::initializer_list<ImVec2> guard={{.50f,.47f},{.53f,.68f},{.62f,.76f},{.91f,.76f}};
     stroke(list,f,guard,l.line,.04f+s);
     stroke(list,f,guard,l.body,.04f);
-    // the hat: a cap on a stem at the rear, above the grip
-    stroke(list,f,{{1.12f,.27f},{1.24f,.18f}},l.line,.128f);
-    dot(list,f,1.25f,.17f,.115f+s/4,l.line);
-    dot(list,f,1.25f,.17f,.115f-s/4,l.body);
-    dot(list,f,1.25f,.17f,.055f,l.idle);
     // the magazine, out of the grip by `magazine` along the grip's slope
     const float mx=magazine*.3f,my=magazine;
     const bool strike=lit&(1u<<3);
@@ -62,11 +57,13 @@ void gun(ImDrawList& list,const Frame& f,const Look& l,unsigned lit,float magazi
     if(lit&1u)shape(list,f,{{.64f,.47f},{.84f,.47f},{.79f,.56f},{.79f,.64f},{.85f,.75f},{.80f,.81f},{.66f,.73f},{.60f,.61f}},l.lit,l.seam,.065f);
     else shape(list,f,{{.69f,.51f},{.78f,.51f},{.74f,.59f},{.77f,.69f},{.70f,.66f},{.67f,.58f}},l.line);
     // the three small buttons: all shown dim, so "which of them" reads by its place; the one meant is drawn far bigger than life
-    const ImVec2 buttons[3]={{.99f,.50f},{.21f,.40f},{.50f,.40f}};   // magazine release (code 1), front (2), rear (5)
+    const ImVec2 buttons[3]={kAtRelease,kAtFront,kAtRear};   // magazine release (code 1), front (2), rear (5)
     const unsigned codes[3]={1,2,5};
+    // the hat: a flat cap on the side of the frame
+    dot(list,f,kAtHat.x,kAtHat.y,.095f,l.line);dot(list,f,kAtHat.x,kAtHat.y,.095f-s*.6f,l.body);dot(list,f,kAtHat.x,kAtHat.y,.04f,l.idle);
     for(int i=0;i<3;++i)if(!(lit&(1u<<codes[i])))dot(list,f,buttons[i].x,buttons[i].y,.052f,l.idle);
-    for(int i=0;i<3;++i)if(lit&(1u<<codes[i])) {dot(list,f,buttons[i].x,buttons[i].y,.165f,l.seam);dot(list,f,buttons[i].x,buttons[i].y,.128f,l.lit);}
-    if(lit&(1u<<4)) {dot(list,f,1.25f,.17f,.135f,l.seam);dot(list,f,1.25f,.17f,.11f,l.lit);dot(list,f,1.25f,.17f,.04f,l.seam);}
+    for(int i=0;i<3;++i)if(lit&(1u<<codes[i])) {dot(list,f,buttons[i].x,buttons[i].y,.15f,l.seam);dot(list,f,buttons[i].x,buttons[i].y,.118f,l.lit);}
+    if(lit&(1u<<4)) {dot(list,f,kAtHat.x,kAtHat.y,.14f,l.seam);dot(list,f,kAtHat.x,kAtHat.y,.115f,l.lit);dot(list,f,kAtHat.x,kAtHat.y,.04f,l.seam);}
 }
 // Catmull-Rom through the points: hands have no corners.
 static void smooth(ImDrawList& list,const Frame& f,std::initializer_list<ImVec2> points,bool closed) {

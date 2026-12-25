@@ -6,6 +6,8 @@
 // The drawing parts shared by the light gun's icons (gun_glyphs.cpp) and instruction pictures (gun_pictures.cpp).
 namespace uc::gun_draw {
 constexpr float kPi=3.14159265f;
+// Where the controls are on the RS3 Reaper's left side: two buttons at the front; the hat 2/5 of the way from the rear one to the trigger, its lower edge just above their tops.
+constexpr ImVec2 kAtTrigger={.72f,.63f},kAtFront={.17f,.43f},kAtRear={.36f,.43f},kAtHat={.504f,.25f},kAtRelease={.99f,.50f};
 constexpr float kGunWidth=1.38f;   // the silhouette's box in its own units; its height is 1
 struct Look {ImU32 body,lit,idle,seam,line,arrow;float stroke;};
 Look look(PromptStyle);

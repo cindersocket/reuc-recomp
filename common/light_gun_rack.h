@@ -45,6 +45,7 @@ private:
         GunMode mode=GunMode::unknown; bool was_mouse=false,failed=false,mouse_again=false;
         std::optional<bool> own_reload;           // what ZA / ZB last told it
         uint64_t next=0;                          // no command before this
+        bool cleared=false;                       // ZX was sent once: a game that crashed may have left the gun under its control, without recoil
         bool driven=false,locked=false;           // ZS was sent; Z0 was the last word about the slide
         std::optional<GunAmmo> shown;             // what the lights say
     };

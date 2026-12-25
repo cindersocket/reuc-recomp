@@ -110,11 +110,13 @@ void ammo() {
     for(int round=0;round<300;++round) {
         GunRack rack; rack.arrive(1,0x0483,0x5750,true,0);
         GunOrders o; o.drive=true;
-        uint64_t now=kGunListen,last=0; bool driven=false,slide=false; unsigned lights=0,kicks=0,shots=0,locks=0,empties=0; std::vector<std::pair<uint64_t,uint64_t>> held;
+        uint64_t now=kGunListen,last=0; bool cleared=false,driven=false,slide=false; unsigned lights=0,kicks=0,shots=0,locks=0,empties=0; std::vector<std::pair<uint64_t,uint64_t>> held;
         const auto held_in_30s=[&](uint64_t end) { uint64_t sum=0; for(const auto& [from,to]:held) { const uint64_t a=std::max(from,end>30000000000ull ? end-30000000000ull : 0),b=std::min(to ? to : end,end); if(b>a) sum+=b-a; } return sum; };
         const auto run=[&](uint64_t ms) {
             for(uint64_t end=now+ms*1000000;now<end;now+=5000000) for(const auto& c:rack.tick(now,o)) {
                 CHECK(!last || now-last>=83000000); last=now;
+                if(c.text=="ZS") CHECK(cleared);
+                if(c.text=="ZX") cleared=true;
                 if(c.text=="ZS" || c.text=="ZX") { CHECK(!slide); driven=c.text=="ZS"; lights=0; }
                 else if(c.text[1]>='0' && c.text[1]<='6') {
                     CHECK(driven);
@@ -136,7 +138,7 @@ void ammo() {
             }
             if(changed) ++shots;                                                         // another weapon may show itself with one kick
             if(!a.left && (was || changed)) ++empties;
-            if(r()%30==0) { rack.leave(1); if(slide) held.back().second=now; slide=driven=false; lights=0; run(50); rack.arrive(1,0x0483,0x5750,true,now); run(1200); ++empties; ++shots; }
+            if(r()%30==0) { rack.leave(1); if(slide) held.back().second=now; slide=driven=cleared=false; lights=0; run(50); rack.arrive(1,0x0483,0x5750,true,now); run(1200); ++empties; ++shots; }
             run(r()%8==0 ? 4000+r()%9000 : r()%3 ? 450 : 20+r()%200);
             if(r()%3==0) {
                 run(450);

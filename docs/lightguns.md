@@ -33,7 +33,7 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 
 An empty weapon does not reload by itself. The trigger clicks, the game's "reload" flashes beside the sight, and the hand below it shows the next move.
 
-**Slide and lights.** The five lights show how full the magazine is and the slide kicks with each shot. On empty the slide locks back until you have reloaded. To keep its magnet cool, the game never locks a gun's slide for more than 10 seconds in any 30. After that it closes, lights up and stays closed, even though the weapon is still empty. If the game crashes, a gun may stay under computer control: starting and quitting the game normally puts it right.
+**Slide and lights.** The five lights show how full the magazine is and the slide kicks with each shot. On empty the slide locks back until you have reloaded. To keep its magnet cool, the game never locks a gun's slide for more than 10 seconds in any 30. After that it closes, lights up and stays closed, even though the weapon is still empty. If the game crashes, a gun may stay under its control and stop kicking: start the game again and quit it normally. While the game runs, no other program can send commands to the guns, so calibrate before you start it.
 
 **Looking around with two players.** Both sticks turn the view. Pushed the same way they are no faster, pushed against each other they cancel out. The game's own options let you give the camera to one player.
 

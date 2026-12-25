@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
 namespace uc {
@@ -66,26 +67,31 @@ public:
         events_.clear();
     }
     bool command(uint64_t id,std::string_view text) override {
-        std::string path;
+        std::string path; int fd=-1;
         {
             std::lock_guard lock(mutex_);
             const auto at=usb_.find(id);
             if(at==usb_.end()) return false;
-            CF<CFTypeRef> name(IORegistryEntrySearchCFProperty(at->second,kIOServicePlane,CFSTR("IOCalloutDevice"),kCFAllocatorDefault,kIORegistryIterateRecursively));
-            char buffer[256];
-            if(!name.ref || CFGetTypeID(name.ref)!=CFStringGetTypeID() || !CFStringGetCString(CFStringRef(name.ref),buffer,sizeof buffer,kCFStringEncodingUTF8)) return false;   // the port shows up a moment after the HID interface
-            path=buffer;
+            if(const auto port=ports_.find(id); port!=ports_.end()) { fd=port->second; ports_.erase(port); }   // out of the map while in use: left() must not close it meanwhile
+            else {
+                CF<CFTypeRef> name(IORegistryEntrySearchCFProperty(at->second,kIOServicePlane,CFSTR("IOCalloutDevice"),kCFAllocatorDefault,kIORegistryIterateRecursively));
+                char buffer[256];
+                if(!name.ref || CFGetTypeID(name.ref)!=CFStringGetTypeID() || !CFStringGetCString(CFStringRef(name.ref),buffer,sizeof buffer,kCFStringEncodingUTF8)) return false;   // the port shows up a moment after the HID interface
+                path=buffer;
+            }
         }
-        const int fd=::open(path.c_str(),O_RDWR|O_NOCTTY|O_NONBLOCK|O_CLOEXEC);
-        if(fd<0) return false;
-        termios mode{};
-        bool sent=tcgetattr(fd,&mode)==0;
-        if(sent) {
-            cfmakeraw(&mode); cfsetspeed(&mode,B115200); mode.c_cflag|=CLOCAL|CREAD;
-            sent=tcsetattr(fd,TCSANOW,&mode)==0 && ::write(fd,text.data(),text.size())==ssize_t(text.size());
+        if(fd<0) {
+            fd=::open(path.c_str(),O_RDWR|O_NOCTTY|O_NONBLOCK|O_CLOEXEC);
+            if(fd<0) return false;
+            termios mode{};
+            bool ready=::ioctl(fd,TIOCEXCL)==0 && tcgetattr(fd,&mode)==0;   // ours while the gun is here: commands of two programs would mix
+            if(ready) { cfmakeraw(&mode); cfsetspeed(&mode,B115200); mode.c_cflag|=CLOCAL|CREAD; ready=tcsetattr(fd,TCSANOW,&mode)==0; }
+            if(!ready) { ::close(fd); return false; }
         }
+        const bool sent=::write(fd,text.data(),text.size())==ssize_t(text.size());
         usleep(100000);   // the maker asks for 83 ms between two commands
-        ::close(fd);
+        std::lock_guard lock(mutex_);
+        if(sent && usb_.contains(id) && !ports_.contains(id)) ports_.emplace(id,fd); else ::close(fd);
         return sent;
     }
 private:
@@ -123,7 +129,8 @@ private:
             IOHIDDeviceRegisterInputReportCallback(device,gun.buffer.data(),CFIndex(gun.buffer.size()),nullptr,nullptr);
             IOHIDDeviceClose(device,kIOHIDOptionsTypeNone);
         }
-        { std::lock_guard lock(mutex_); if(const auto usb=usb_.find(gun.id); usb!=usb_.end()) { IOObjectRelease(usb->second); usb_.erase(usb); } }
+        { std::lock_guard lock(mutex_); if(const auto usb=usb_.find(gun.id); usb!=usb_.end()) { IOObjectRelease(usb->second); usb_.erase(usb); }
+          if(const auto port=ports_.find(gun.id); port!=ports_.end()) { ::close(port->second); ports_.erase(port); } }
         GunEvent e; e.kind=GunEvent::Kind::left; e.id=gun.id; events_.push_back(std::move(e));
         std::fprintf(stderr,"[lightgun] the gun of player %u is gone\n",unsigned(gun.product-kGunFirstProduct+1));
         guns_.erase(at); CFRelease(device);
@@ -134,6 +141,7 @@ private:
     uint64_t last_id_=0;
     bool asked_=false;
     std::mutex mutex_;
+    std::map<uint64_t,int> ports_;          // under mutex_: the open serial ports
     std::map<uint64_t,io_service_t> usb_;   // under mutex_: command() reads it from another thread
 };
 }

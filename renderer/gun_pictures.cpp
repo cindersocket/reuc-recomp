@@ -35,7 +35,7 @@ void held(Panel& p,const Frame& g,ImVec2 at,float x) {
         p.list.PathStroke(pass ? p.l.lit : p.l.seam,0,(pass ? .05f : .085f)*g.unit);
     }
 }
-constexpr ImVec2 kAtTrigger={.72f,.63f},kAtFront={.21f,.40f},kAtRear={.50f,.40f},kAtHat={1.25f,.17f},kMuzzle={-.17f,.21f};
+constexpr ImVec2 kMuzzle={-.17f,.21f};
 // Everything drawn since `first` fades to k.
 void fade(ImDrawList& list,int first,float k) {for(int v=first;v<list.VtxBuffer.Size;++v) {auto& c=list.VtxBuffer[v].col;c=faded(c,(c>>24)/255.f*k);}}
 // A short, light line or three where something was hit.
@@ -199,7 +199,7 @@ void draw_gun_look(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,Prom
     target(p,x,y,.1f);
     arrow(list,p.f,{1.15f+ux*.42f,.9f+uy*.34f},{1.15f+ux*.82f,.9f+uy*.64f},.13f,p.l);
     p.pistol(1.25f,2.3f,.95f,kHat);
-    stroke(list,p.f,{{2.05f,1.95f},{2.6f,1.55f}},p.l.idle,.05f);   // the hat, enlarged
+    stroke(list,p.f,{{1.22f,2.04f},{2.65f,1.68f}},p.l.idle,.05f);   // the hat, enlarged
     hat(list,p.f.shifted(3.1f,1.15f,1.45f),0,0,p.l,1u<<step,false);
 }
 void draw_gun_next_weapon(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,PromptStyle style) {
