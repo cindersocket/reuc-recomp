@@ -30,7 +30,7 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 **Calibration.** On the title screen, hold a gun's front button until the bar in the lower right corner is full. Or press **Calibrate the light guns** in the in-game menu (**Tab**), **Controllers**, **Light guns**. The guns of player 1 and player 2 take their turns; guns set to player 3 or 4 are left alone.
 
 1. Stand far enough back for the gun to see all four sensors and pull the trigger. The front button skips this gun.
-2. Shoot the four targets: middle, top left, bottom right, top right. Hold still for a moment after each shot. You have 30 seconds.
+2. Shoot the four targets: middle, top left, bottom right, top right. Keep aiming at the target after the shot until the next one appears: the gun measures just after the kick. You have 30 seconds.
 3. The gun saves and restarts, which takes about three seconds. Leave it plugged in.
 4. At the end each gun has a sight on the screen, to check the result. The front button or **Esc** goes back.
 

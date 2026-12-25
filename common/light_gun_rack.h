@@ -18,8 +18,8 @@ struct GunStatus {
     bool same_number=false;   // two guns set to the same player: the second is not used
     bool operator==(const GunStatus&) const=default;
 };
-// reads: calibration bytes go this way, not over the serial port (common/gun_calibration.h); text then only names them. turn: the calibration waits for the answer to this one.
-struct GunCommand { uint64_t id=0; std::string text; unsigned player=0; std::vector<GunRead> reads{}; std::optional<unsigned> turn{}; bool operator==(const GunCommand&) const=default; };
+// reads: calibration bytes go this way, not over the serial port (common/gun_calibration.h); text then only names them. at: when it was given. turn: the calibration waits for the answer to this one.
+struct GunCommand { uint64_t id=0; std::string text; unsigned player=0; std::vector<GunRead> reads{}; std::optional<unsigned> turn{}; uint64_t at=0; bool operator==(const GunCommand&) const=default; };
 // The weapon in a player's hands. known: the game has said so; reloading: the shots are on their way, the gun keeps showing what it shows.
 struct GunAmmo { bool known=false,reloading=false; uint32_t weapon=0,left=0,capacity=0; bool operator==(const GunAmmo&) const=default; };
 struct GunOrders {

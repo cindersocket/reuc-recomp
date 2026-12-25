@@ -37,7 +37,7 @@ void GunCalibration::trigger(unsigned player,uint64_t now) {
     if(view_.stage==Stage::check && player<kGunPlayers) { out_.push_back({Kind::kick,player,0,turn_}); return; }
     if(player!=view_.player || now<accept_ || unanswered_) return;
     if(view_.stage==Stage::ready) { taken_=true; view_.stage=Stage::opening; order(Kind::mouse); order(Kind::clear); }
-    else if(view_.stage==Stage::aim) { begun_=true; accept_=~uint64_t(0); order(Kind::byte,kGunShotByte[view_.target]); }
+    else if(view_.stage==Stage::aim) { begun_=true; accept_=~uint64_t(0); order(Kind::kick); order(Kind::byte,kGunShotByte[view_.target]); }   // the kick with the pull; the gun measures at the end of the byte, a quarter of a second later, when the jolt is over
 }
 void GunCalibration::front(unsigned player,uint64_t now) {
     if(view_.stage==Stage::ready && player==view_.player) end(Result::skipped,now);
@@ -56,7 +56,6 @@ void GunCalibration::finished(unsigned turn,bool ok,uint64_t now) {
     switch(view_.stage) {
     case Stage::opening: view_.stage=Stage::aim; view_.target=0; accept_=now+kGunFirstShot; limit_=now+kGunCalibrationLimit; break;
     case Stage::aim:
-        order(Kind::kick);   // only now: the gun has taken its measure, the jolt cannot spoil it
         if(view_.target+1<kGunTargets.size()) { ++view_.target; accept_=now+kGunNextShot; } else { view_.stage=Stage::saving; since_=now; }
         break;
     case Stage::saving: begun_=false; since_=now; break;

@@ -54,7 +54,7 @@ void LightGunInput::read() {
 }
 void LightGunInput::order(uint64_t now) {
     bool any=false;
-    const auto queue=[&](GunCommand command) { any=true; commands_[command.player].push_back(std::move(command)); };
+    const auto queue=[&](GunCommand command) { any=true; command.at=now; commands_[command.player].push_back(std::move(command)); };
     for(const auto& o:calibration_.tick(now,usable())) if(auto command=rack_.carry_out(o,orders_.recoil)) queue(std::move(*command));
     for(auto& command:rack_.tick(now,calibration_.active() ? gun_calibration_orders(orders_) : orders_)) queue(std::move(command));
     if(any) wake_.notify_all();
@@ -71,11 +71,16 @@ void LightGunInput::send(unsigned player) {
         if(!transport) continue;
         lock.unlock();
         bool sent=false;
-        const unsigned tries=!command.reads.empty() || (command.text>="Z1" && command.text<="Z5") ? 1 : 5;   // a kick that comes late is worse than none
+        const bool kick=command.reads.empty() && command.text>="Z1" && command.text<="Z5";
+        if(kick && now_ns()-command.at>300000000) { lock.lock(); continue; }   // a kick that comes late is worse than none
+        const unsigned tries=!command.reads.empty() || kick ? 1 : 75;   // the serial port appears some time after the gun, five seconds were seen; what is lost here the gun would never be told
         for(unsigned attempt=0;attempt<tries && !sent;++attempt) {   // the serial port appears a moment after the gun, and another program may have it open
             sent=command.reads.empty() ? transport->command(command.id,command.text) : transport->calibrate(command.id,command.reads);
             if(!sent && stop_) break;
-            if(!sent) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if(sent || attempt+1==tries) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            std::lock_guard again(mutex_);
+            if(!rack_.number(command.id)) break;   // the gun is gone
         }
         std::fprintf(stderr,"[lightgun] gun %u: %s %s %s\n",player+1,command.reads.empty() ? "command" : "calibration",command.text.c_str(),sent ? "sent" : "not sent");
         lock.lock();
