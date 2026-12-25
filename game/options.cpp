@@ -170,6 +170,7 @@ std::variant<Options, std::string> parse_options(std::span<const std::string_vie
             auto value = arguments[i];
             if(arg=="--display") { options.display=std::string(value); continue; }   // a monitor as config.json names it, or its name alone
             if(arg=="--window-mode") {
+                options.window_mode_fixed=true;
                 if(value=="windowed") options.window_mode=WindowMode::windowed;
                 else if(value=="borderless") options.window_mode=WindowMode::borderless;
                 else if(value=="exclusive") options.window_mode=WindowMode::exclusive;

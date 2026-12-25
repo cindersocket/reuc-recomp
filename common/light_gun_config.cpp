@@ -30,6 +30,9 @@ GunSettings light_gun_from_config(const ConfigDocument& document) {
         else if(i.key()=="edge_size") {
             if(!value.is_number_unsigned() || value.get<uint64_t>()<kGunEdgeMin || value.get<uint64_t>()>kGunEdgeMax) invalid("edge_size must be 1..20");
             s.edge_size=value.get<uint32_t>();
+        } else if(i.key()=="recoil") {
+            if(!value.is_boolean()) invalid("recoil must be true or false");
+            s.recoil=value.get<bool>();
         } else if(i.key()=="offscreen") {
             if(!value.is_array() || value.size()!=s.offscreen.size()) invalid("offscreen must list both players");
             for(size_t n=0;n<s.offscreen.size();++n) s.offscreen[n]=GunOffscreen(choice(value[n],kOffscreen,"offscreen"));
@@ -41,6 +44,6 @@ void store_light_gun(ConfigDocument& document,const GunSettings& s) {
     if(auto error=validate_light_gun(s)) invalid(*error);
     Json offscreen=Json::array();
     for(const auto o:s.offscreen) offscreen.push_back(kOffscreen[size_t(o)]);
-    document.properties["lightgun"]={{"reload",kReloads[size_t(s.reload)]},{"offscreen",offscreen},{"edge",kEdges[s.bottom_only]},{"edge_size",s.edge_size}};
+    document.properties["lightgun"]={{"reload",kReloads[size_t(s.reload)]},{"offscreen",offscreen},{"edge",kEdges[s.bottom_only]},{"edge_size",s.edge_size},{"recoil",s.recoil}};
 }
 }

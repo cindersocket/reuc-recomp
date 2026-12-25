@@ -71,11 +71,15 @@ std::vector<GunCommand> GunRack::tick(uint64_t now,const GunOrders& orders) {
         const bool own=orders.offscreen[n]==GunOffscreen::aim;
         if(text.empty() && gun->own_reload!=own) { gun->own_reload=own; text=own ? "ZA" : "ZB"; }
         if(text.empty() && !gun->cleared) { gun->cleared=true; text="ZX"; }
-        if(text.empty() && gun->driven!=orders.drive) {
-            if(!orders.drive && gun->locked) { unlock(*gun,now); text="Z6"; }
-            else { gun->driven=orders.drive; gun->shown.reset(); text=orders.drive ? "ZS" : "ZX"; }
+        const bool drive=orders.drive || !orders.recoil;
+        if(text.empty() && gun->driven!=drive) {
+            if(!drive && gun->locked) { unlock(*gun,now); text="Z6"; }
+            else { gun->driven=drive; gun->shown.reset(); text=drive ? "ZS" : "ZX"; }
         }
-        if(text.empty() && gun->driven) text=show(*gun,orders.ammo[n],now);   // several shots within one pause are one kick with the newest count
+        if(!orders.recoil || !orders.drive) {
+            if(text.empty() && gun->locked) { unlock(*gun,now); text="Z6"; }
+            gun->shown.reset();
+        } else if(text.empty() && gun->driven) text=show(*gun,orders.ammo[n],now);   // several shots within one pause are one kick with the newest count
         if(!text.empty()) { gun->next=now+kGunPause; out.push_back({gun->id,std::move(text),n}); }
     }
     return out;

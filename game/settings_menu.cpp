@@ -158,6 +158,7 @@ void SettingsMenu::light_gun_section(float unit) {
         ImGui::Dummy({0,6*unit});
         return picked;
     };
+    { bool recoil=gun.recoil; if(compact_checkbox("##gun_recoil",tr("gun_recoil"),recoil,unit)) gun.recoil=recoil; ImGui::Dummy({0,6*unit}); }
     gun.reload=GunReload(combo("##gun_reload","gun_reload",{"gun_reload_magazine","gun_reload_button"},int(gun.reload)));
     gun.offscreen[0]=GunOffscreen(combo("##gun_off_1","gun_offscreen_1",{"off","gun_offscreen_shoot","gun_offscreen_aim"},int(gun.offscreen[0])));
     gun.offscreen[1]=GunOffscreen(combo("##gun_off_2","gun_offscreen_2",{"off","gun_offscreen_shoot","gun_offscreen_aim"},int(gun.offscreen[1])));
@@ -245,8 +246,9 @@ void SettingsMenu::main_tab(float unit) {
     if(shown("window_mode") && !host_view_.displays.empty()) {
         const char* modes[]={"windowed","borderless","exclusive"};
         ImGui::TextUnformatted(tr("window"));
-        if(ImGui::BeginCombo("##window",tr(modes[size_t(options.window_mode)]))) {
-            for(int i=0;i<3;++i) if(ImGui::Selectable(tr(modes[i]),i==int(options.window_mode))) options.window_mode=WindowMode(i);
+        const int least=host_view_.gun_screen ? 1 : 0;   // a light gun aims at the whole monitor: no window
+        if(ImGui::BeginCombo("##window",tr(modes[std::max(least,int(options.window_mode))]))) {
+            for(int i=least;i<3;++i) if(ImGui::Selectable(tr(modes[i]),i==int(options.window_mode))) options.window_mode=WindowMode(i);
             ImGui::EndCombo();
         }
         ImGui::Dummy({0,6*unit});

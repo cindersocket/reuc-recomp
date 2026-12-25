@@ -20,6 +20,7 @@ struct GunOrders {
     std::array<GunOffscreen,kGunPlayers> offscreen{};
     bool drive=false;                             // the game drives slide and lights; false: the gun kicks at its trigger by itself
     std::array<GunAmmo,kGunPlayers> ammo{};
+    bool recoil=true;                             // false: the game takes the slide over whatever `drive` says and never moves it; the lights stand still too, every command for them kicks
 };
 // Safety: the magnet that holds the slide back gets hot. In any 30 seconds a gun's slide is locked for 10 seconds at most, however often the weapon runs empty and whether or not the
 // gun is plugged in again. The game stops half a second earlier, because a command needs a moment to arrive; a lock that could not last a second is not begun.

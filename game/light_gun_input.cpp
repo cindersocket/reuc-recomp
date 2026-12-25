@@ -106,7 +106,7 @@ void LightGunInput::update(std::array<Player,kGunPlayers> players,bool active,co
     std::deque<Timed> reports; GunStatus status;
     {
         std::lock_guard lock(mutex_);
-        reports.swap(reports_); orders_.offscreen=settings.offscreen; settings_known_=true; status=rack_.status();
+        reports.swap(reports_); orders_.offscreen=settings.offscreen; orders_.recoil=settings.recoil; settings_known_=true; status=rack_.status();
         if(!stop_) order(now_ns());   // here too, not only in the reader: the slide should kick with the shot
     }
     const uint64_t now=now_ns();

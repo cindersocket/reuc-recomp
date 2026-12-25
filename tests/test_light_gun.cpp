@@ -18,7 +18,7 @@ std::vector<uint8_t> controller(unsigned x,unsigned y,unsigned buttons,unsigned 
 void magazine(unsigned seed) {
     std::mt19937 r(seed);
     GunState gun; GunSettings s; std::vector<GunOutput> out;
-    s.reload=GunReload(r()%2); s.bottom_only=r()%2; s.edge_size=1+r()%20;
+    s.reload=GunReload(r()%2); s.bottom_only=r()%2; s.edge_size=1+r()%20; s.recoil=r()%2;
     GunPlay play{true,GunOffscreen(r()%3)};
     unsigned raw=0; bool out_of_gun=false; uint64_t now=ms,last_blow=0; std::set<unsigned> held; int reloads=0;
     for(int step=0;step<3000;++step) {
@@ -110,7 +110,7 @@ void ammo() {
     for(int round=0;round<300;++round) {
         GunRack rack; rack.arrive(1,0x0483,0x5750,true,0);
         GunOrders o; o.drive=true;
-        uint64_t now=kGunListen,last=0; bool cleared=false,driven=false,slide=false; unsigned lights=0,kicks=0,shots=0,locks=0,empties=0; std::vector<std::pair<uint64_t,uint64_t>> held;
+        uint64_t now=kGunListen,last=0,emptied=0; bool cleared=false,driven=false,slide=false; unsigned lights=0,kicks=0,shots=0,locks=0,empties=0; std::vector<std::pair<uint64_t,uint64_t>> held;
         const auto held_in_30s=[&](uint64_t end) { uint64_t sum=0; for(const auto& [from,to]:held) { const uint64_t a=std::max(from,end>30000000000ull ? end-30000000000ull : 0),b=std::min(to ? to : end,end); if(b>a) sum+=b-a; } return sum; };
         const auto run=[&](uint64_t ms) {
             for(uint64_t end=now+ms*1000000;now<end;now+=5000000) for(const auto& c:rack.tick(now,o)) {
@@ -130,6 +130,13 @@ void ammo() {
         CHECK(driven && lights==5 && !slide && !kicks);
         for(int step=0;step<40;++step) {
             const auto was=a.left; bool changed=false;
+            if(r()%12==0) {   // quiet: the slide lies still from the first moment, whoever drove it before
+                o.recoil=false; o.drive=r()%2; run(400); CHECK(driven && !slide);
+                const auto silent=kicks+locks;
+                for(int i=0;i<20;++i) { a.left=r()%(a.capacity+1); a.weapon+=r()%3==0; run(r()%400); }
+                CHECK(driven && !slide && kicks+locks==silent);
+                o.recoil=o.drive=true; changed=true; if(!a.left) ++empties;
+            }
             switch(r()%6) {
             case 0: a.reloading=true; run(r()%900); a.reloading=false; a.left=a.capacity; break;
             case 1: a.weapon+=1; a.capacity=1+r()%60; a.left=r()%(a.capacity+1); changed=true; break;
@@ -137,12 +144,12 @@ void ammo() {
             default: if(a.left) { --a.left; ++shots; }
             }
             if(changed) ++shots;                                                         // another weapon may show itself with one kick
-            if(!a.left && (was || changed)) ++empties;
+            if(!a.left && (was || changed)) { ++empties; emptied=now; }
             if(r()%30==0) { rack.leave(1); if(slide) held.back().second=now; slide=driven=cleared=false; lights=0; run(50); rack.arrive(1,0x0483,0x5750,true,now); run(1200); ++empties; ++shots; }
             run(r()%8==0 ? 4000+r()%9000 : r()%3 ? 450 : 20+r()%200);
             if(r()%3==0) {
                 run(450);
-                CHECK(!slide || !a.left); if(!a.left && !slide) CHECK(held_in_30s(now)>0);   // open on an empty weapon only when the slide has been locked for long enough
+                CHECK(!slide || !a.left); if(!a.left && !slide) CHECK(std::any_of(held.begin(),held.end(),[&](const auto& h) { return h.second+30000000000ull>emptied; }));   // closed on an empty weapon only after a lock: during this emptiness, or so shortly before that the magnet was warm
                 CHECK(held_in_30s(now)<=9600000000ull);
                 if(a.left && !(lights==5 && locks)) CHECK(lights==std::clamp((a.left*5+a.capacity-1)/a.capacity,1u,5u));
             }
@@ -228,9 +235,9 @@ void screens() {
 void config() {
     std::mt19937 r(13);
     for(int i=0;i<2000;++i) {
-        GunSettings s; s.reload=GunReload(r()%2); s.offscreen={GunOffscreen(r()%3),GunOffscreen(r()%3)}; s.bottom_only=r()%2; s.edge_size=kGunEdgeMin+r()%(kGunEdgeMax-kGunEdgeMin+1);
+        GunSettings s; s.recoil=r()%2; s.reload=GunReload(r()%2); s.offscreen={GunOffscreen(r()%3),GunOffscreen(r()%3)}; s.bottom_only=r()%2; s.edge_size=kGunEdgeMin+r()%(kGunEdgeMax-kGunEdgeMin+1);
         ConfigDocument d; CHECK(light_gun_from_config(d)==GunSettings{}); store_light_gun(d,s); CHECK(light_gun_from_config(d)==s);
-        auto& object=d.properties["lightgun"]; const char* keys[]={"reload","offscreen","edge","edge_size","new"}; object[keys[r()%5]]=nlohmann::ordered_json::parse(i%2 ? "\"?\"" : "99");
+        auto& object=d.properties["lightgun"]; const char* keys[]={"reload","offscreen","edge","edge_size","recoil","new"}; object[keys[r()%6]]=nlohmann::ordered_json::parse(i%2 ? "\"?\"" : "99");
         bool refused=false; try { light_gun_from_config(d); } catch(const std::invalid_argument&) { refused=true; } CHECK(refused);
     }
 }

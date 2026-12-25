@@ -34,6 +34,7 @@ struct GunSettings {
     std::array<GunOffscreen,kGunPlayers> offscreen{};
     bool bottom_only=false;           // only the lower edge counts as off the screen; false: every edge
     uint32_t edge_size=5;             // percent of the screen's width and height that belongs to the edge (the gun's position stops at the edge, it never leaves the screen)
+    bool recoil=true;                 // false: the slide never moves, for quiet play
     bool operator==(const GunSettings&) const=default;
 };
 constexpr uint32_t kGunEdgeMin=1,kGunEdgeMax=20;

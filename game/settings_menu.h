@@ -48,7 +48,7 @@ public:
     void set_second_player(const SecondPlayer& state) { std::lock_guard lock(second_mutex_); second_state_=state; }
     void set_second_command(std::function<void(SecondCommand)> command) { second_command_=std::move(command); }
     // What only the host's thread may ask (SDL, the guns' reader): a fresh snapshot every loop. `confirm`: seconds left to keep a new monitor or window mode before it goes back (0: no question).
-    struct HostView { std::vector<DisplayInfo> displays; uint32_t monitor_width=0,monitor_height=0; int confirm=0; bool guns_supported=false; GunStatus guns; bool operator==(const HostView&) const=default; };
+    struct HostView { std::vector<DisplayInfo> displays; uint32_t monitor_width=0,monitor_height=0; int confirm=0; bool guns_supported=false; GunStatus guns; bool gun_screen=false; bool operator==(const HostView&) const=default; };
     void set_host_view(const HostView& view) { std::lock_guard lock(second_mutex_); if(!(view==host_state_)) host_state_=view; }
     void set_window_answer(std::function<void(bool keep)> answer) { window_answer_=std::move(answer); }   // from commit()
     void upscaler_failed(UpscalerKind kind) { failed_.insert(kind); }   // could not start in this process: greyed out, changed in the launcher

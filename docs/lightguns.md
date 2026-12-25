@@ -37,7 +37,9 @@ An empty weapon does not reload by itself. The trigger clicks, the game's "reloa
 
 **Looking around with two players.** Both sticks turn the view. Pushed the same way they are no faster, pushed against each other they cancel out. The game's own options let you give the camera to one player.
 
-The monitor and full screen are in the same menu. The gun aims at the whole monitor, so a window works too.
+**Quiet play.** Switch **Recoil** off in the same menu and the slide never moves. The lights then stay as they are, because every light command also kicks the slide.
+
+**Full screen.** The gun aims at the whole monitor, so the game goes to full screen as soon as it finds one. You can pick the monitor in the menu. Your own window setting comes back when you play without a gun.
 
 ## Reload by shooting at the edge of the screen
 
@@ -108,5 +110,5 @@ The launcher and the in-game menu write these for you; they are listed for those
 | `pointer_smoothing` | 0-90 (percent), 0 by default |
 | `reload_zone` | `"off"` (default), `"corner"` or `"edge"` |
 | `reload_zone_size` | 1-20 (percent of the window), 5 by default |
-| `lightgun` | object, the RS3 Reaper on the Mac: `reload` (`"magazine"` or `"button"`), `offscreen` (one per player: `"off"`, `"shoot"` or `"aim"`), `edge` (`"any"` or `"bottom"`), `edge_size` (1-20) |
+| `lightgun` | object, the RS3 Reaper on the Mac: `reload` (`"magazine"` or `"button"`), `offscreen` (one per player: `"off"`, `"shoot"` or `"aim"`), `edge` (`"any"` or `"bottom"`), `edge_size` (1-20), `recoil` (`true` or `false`) |
 | `wiimote` | object: `enabled`, `smoothing`, `swing_threshold`, `stick_dead_zone` and `bindings` |

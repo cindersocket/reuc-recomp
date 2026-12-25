@@ -1118,6 +1118,8 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     bool restart_forced=false;   // the picture's shape or the exclusive mode changed: only a new renderer takes that
     struct WindowChange { uc::WindowMode mode; std::string display; std::chrono::steady_clock::time_point until; };
     std::optional<WindowChange> window_change; bool window_reverting=false;
+    bool gun_screen=false;   // a light gun was there: full screen until the end, because it aims at the whole monitor. The saved setting stays what it is.
+    std::function<void(uc::WindowMode,const std::string&)> change_window;
     std::vector<uc::DisplayInfo> displays_now; bool displays_stale=true;
     bool restart_pending=false;   // apply upscaling changes at the next frame boundary; replace the device only when required
     std::optional<uc::LiveSettings> live_settings;
@@ -1163,7 +1165,8 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         targets.fov=[&](uint32_t percent) { options.fov=percent; if(!options.netplay && !fov_fixed) uc::set_view_fov(percent); };   // a network game keeps the host's value agreed at the start
         targets.auto_qte=[&](bool on) { options.auto_qte=on; if(!options.netplay) uc::game_input_set_auto_qte(on); };   // a network game keeps the host's value agreed at the start
         targets.light_gun=[&](const uc::GunSettings& settings) { options.light_gun=settings; };   // the main loop hands it to the guns
-        if(!controlled) targets.window=[&](uc::WindowMode mode,const std::string& key) {
+        if(!controlled) targets.window=change_window=[&](uc::WindowMode mode,const std::string& key) {
+            if(gun_screen && mode==uc::WindowMode::windowed) mode=uc::WindowMode::borderless;
             const WindowChange before{options.window_mode,options.display,std::chrono::steady_clock::now()+std::chrono::seconds(10)};
             displays_now=uc::connected_displays();
             const int at=uc::choose_display(displays_now,key);
@@ -1468,6 +1471,16 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 view.guns_supported=light_guns.has_value();
 #endif
                 if(light_guns) view.guns=light_guns->status();
+                if(!gun_screen && !options.window_mode_fixed && (view.guns.players[0].present || view.guns.players[1].present)) {
+                    gun_screen=true;
+                    if(options.window_mode==uc::WindowMode::windowed && !window_change) {
+                        const auto here=SDL_GetDisplayForWindow(window.get());   // on the monitor where the window is
+                        std::string key=options.display;
+                        for(const auto& d:displays_now) if(d.id==here) key=uc::display_key(d);
+                        window_reverting=true; change_window(uc::WindowMode::borderless,key); window_reverting=false;   // no question about keeping it
+                    }
+                }
+                view.gun_screen=gun_screen;
                 settings_menu->set_host_view(view);
             }
             SDL_Event event;

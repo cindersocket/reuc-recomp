@@ -49,6 +49,7 @@ struct Options {
     uint32_t width = 0, height = 0, seconds = 0; //0 resolves to the monitor size at startup.
     double render_scale=0; //0 selects the monitor's720p multiplier once at startup.
     WindowMode window_mode=WindowMode::windowed;
+    bool window_mode_fixed=false;   // given on the command line: a light gun does not change it to full screen
     bool ultrawide=true;   // graphics.ultrawide / --no-ultrawide: a picture of another shape than 16:9 shows more of the scene; off stretches the 16:9 picture over the window
     HudPosition hud_position=HudPosition::automatic;   // graphics.hud_position / --hud-position auto|center|edges
     PromptStyle prompt_style=PromptStyle::sculpted;   // cyan highlight ("Style 1"); monochrome is "Style 2"
