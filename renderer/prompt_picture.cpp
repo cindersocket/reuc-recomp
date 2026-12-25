@@ -87,14 +87,14 @@ std::vector<std::vector<Token>> tokens(const PromptDescription& description,bool
     return rows;
 }
 float length(ImVec2 a,ImVec2 b) {return std::hypot(a.x-b.x,a.y-b.y);}
-// The light gun's reload below the game's "reload": it moves and pulses with the word, but never fades away with it. Above the word where the picture ends below it.
+// The light gun's reload below the game's "reload": it moves and pulses with the word, but never fades away with it. Above the word where it would reach the subtitles.
 void gun_hint(ImDrawList& list,const std::array<ImVec2,4>& corners,float alpha,GunReloadHint hint,RenderExtent extent,PromptStyle style) {
     float x0=corners[0].x,x1=x0,y0=corners[0].y,y1=y0;
     for(const auto& c:corners) {x0=std::min(x0,c.x);x1=std::max(x1,c.x);y0=std::min(y0,c.y);y1=std::max(y1,c.y);}
     const float word=y1-y0,height=word*.72f,width=height*kGunHintAspect;
     if(height<4)return;
     float top=y1-word*.06f;
-    if(top+height>extent.height)top=y0+word*.12f-height;
+    if(top+height>extent.height*.78f)top=y0+word*.12f-height;
     const float left=std::clamp((x0+x1-width)/2,0.f,std::max(0.f,extent.width-width));
     const int first=list.VtxBuffer.Size;
     const uint64_t loop=uint64_t(kGunHintSeconds*1000);

@@ -20,6 +20,7 @@ struct PadState {
     uint64_t generation=0,qte_token=0,native_holds=0;
     uint32_t actor=0;
     std::deque<uc::ActionEvent> requests;
+    float saved=0;   // every_pull_fires: seconds that fast shots are ahead of the original game's pace
 };
 // Guest baton owns both states. Scoped selection also preserves nested guest calls.
 PadState active_pad,other_pad;
@@ -31,6 +32,7 @@ auto& qte_token=active_pad.qte_token;
 auto& native_holds=active_pad.native_holds;
 auto& actor=active_pad.actor;
 auto& requests=active_pad.requests;
+auto& saved=active_pad.saved;
 struct PadScope {
     unsigned previous=player;
     explicit PadScope(unsigned next) { select(next); }
@@ -79,6 +81,14 @@ bool ready(const ppc::Ctx& c,uint32_t expected_actor) {
     if(!current_requests() || actor!=expected_actor || current_context!=uc::InputContext::gameplay)return false;
     const auto state=uc::input_probe_snapshot(c,false);
     return state.players[player].address==expected_actor && uc::game_input_context(state,player)==uc::InputContext::gameplay;
+}
+// The handguns, weapon records 0 and 19: semi-automatic, so with a light gun every pull of the trigger is a shot. The game makes a weapon wait after each shot (state 0, seconds from its record)
+// and drops what is pressed meanwhile, which fits a button but not a real trigger.
+constexpr float kOriginalShot=.25f;   // measured: a trigger pulled 8 times a second fired every second time, 4 times a second every time
+bool every_pull_fires(ppc::Ctx& c,uint32_t object) {
+    if(!manual_reload[player].load(std::memory_order_relaxed) || !actor || object!=actor+0x48)return false;
+    const auto weapon=ppc::rd32(c,object+0x480);
+    return weapon==0 || weapon==19;
 }
 struct NativeResult { uint32_t word; double scalar; };
 NativeResult invoke(ppc::Ctx& c,uint32_t address,std::initializer_list<uint32_t> args) {
@@ -272,6 +282,13 @@ void hle_GameActionMask(ppc::Ctx& c) {
         }
         return;
     }
+    // "Is the trigger let go" after a shot (8006C614): pulled again since the last sample means it was, even if the sample shows it down. f28 is the wait of this update.
+    if(index==0 && c.lr==0x8006C614 && every_pull_fires(c,c.r[21]) && int32_t(ppc::rd32(c,c.r[21]+0x48C))>0) {
+        c.f[28]=0;
+        const auto fire=(ppc::rd8(c,c.r[3]+0x54)&1) ? 0 : 0x400u;
+        const uint32_t pressed=ppc::rd32(c,0x8043A818u+ppc::rd32(c,c.r[21]+0x494)*6628u+28u);   // this player's pad (80068DBC, +8)
+        if(pressed&fire) { c.r[3]=0xFFFFFFFFu; return; }
+    }
     // An empty weapon reloads by itself at the next pull of the trigger (8006C584). A player with a light gun reloads by hand: the trigger only clicks. The two questions of the weapon
     // update about the trigger are "was it pulled" (8006C46C) and, between two shots, "is it let go" (8006C614); r21 is the weapon object, r18 the pads' pressed bits.
     if(index==0 && (c.lr==0x8006C46C || c.lr==0x8006C614) && manual_reload[player].load(std::memory_order_relaxed) && actor && c.r[21]==actor+0x48 && int32_t(ppc::rd32(c,actor+0x48+0x48C))<=0) {
@@ -298,7 +315,11 @@ void hle_GameWeaponUpdate(ppc::Ctx& c) {
         if(allow!=1 || ppc::rd32(c,object+0x490)>1 || !(ppc::rdf32(c,actor+0x4F8+0xEC)>0))
             std::erase_if(requests,[](auto request){return weapon(request.action);});
     }
+    const bool semi=player_weapon && every_pull_fires(c,object); const auto loaded=ppc::rd32(c,object+0x48C);
+    if(semi && ppc::rd32(c,object+0x490)==0)ppc::wrf32(c,object+0x478,1000);   // the wait is over
+    if(player_weapon)saved=std::max(0.f,saved-float(ppc::rdf32(c,0x804D331C)));   // the seconds of this step
     original_update(c,0x8006C26C,128,0x4B0);
+    if(semi && ppc::rd32(c,object+0x48C)<loaded)saved+=kOriginalShot;
     if(!player_weapon || actor!=expected_actor)return;
     // A character nobody plays is there too, without life and with an empty weapon: that is no gun that ran dry.
     if(manual_reload[player].load(std::memory_order_relaxed) && ppc::rd32(c,actor+0x794)==1 && ppc::rdf32(c,actor+0x4F8+0xEC)>0) {
@@ -317,7 +338,13 @@ void hle_GameWeaponUpdate(ppc::Ctx& c) {
         const auto amount=ppc::rd32(c,object+0x48C),inventory_key=ppc::rd32(c,object+0x484);
         const bool refill=inventory_key==0 || (invoke(c,0x801BD014,{0x8056A2D0,ppc::rd32(c,object+0x494),inventory_key}).word&0xFFFF)>1;
         if(int32_t(capacity)>0 && amount<capacity && refill && ready(c,expected_actor)) {
-            invoke(c,0x8006D980,{object}); accepted=ppc::rd32(c,object+0x490)==2;
+            // What fast shots saved is paid back here: from the first shot of one magazine to the first of the next it takes about as long as the original game does at its fastest.
+            const auto record=every_pull_fires(c,object) ? invoke(c,0x8006C8C8,{ppc::rd32(c,object+0x480)}).word : 0;
+            const float times[2]={record ? ppc::rdf32(c,record+0x38) : 0,record ? ppc::rdf32(c,record+0x58) : 0};
+            if(record) { ppc::wrf32(c,record+0x38,times[0]+saved); ppc::wrf32(c,record+0x58,times[1]+saved); saved=0; }
+            invoke(c,0x8006D980,{object});
+            if(record) { ppc::wrf32(c,record+0x38,times[0]); ppc::wrf32(c,record+0x58,times[1]); }
+            accepted=ppc::rd32(c,object+0x490)==2;
         }
     }
     action_log("Reload",object,accepted);
