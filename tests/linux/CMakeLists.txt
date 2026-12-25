@@ -139,6 +139,8 @@ target_include_directories(test_instance_lock_posix PRIVATE ${CMAKE_CURRENT_SOUR
 
 uc_linux_test(test_gun_session uc_gun_session test_support)
 uc_linux_test(test_tutorial_skip test_support)
+uc_linux_test(test_movie_player uc_movie_player)   # its argument: tests/data/counting.ivf
+target_include_directories(test_movie_player PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 uc_linux_test(test_art_upscaler uc_art_upscaler)
 target_include_directories(test_art_upscaler PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_SOURCE_DIR}/tools/texture_convert)   # check.h, bc7.h
 target_include_directories(test_gun_session PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h

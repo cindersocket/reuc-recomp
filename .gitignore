@@ -72,3 +72,4 @@ scripts/uctest/mods/movie_replace/
 motion.bin
 programs.bin
 samples.bin
+tools/movie_sharpen/*.pth

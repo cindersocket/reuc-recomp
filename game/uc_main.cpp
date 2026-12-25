@@ -36,6 +36,7 @@
 #include "tutorial_skip.h"
 #include "tutorial_skip_screen.h"
 #include "light_gun_test.h"
+#include "movie_player.h"
 #include "control_choice.h"
 #include "display_choice.h"
 #ifdef _WIN32
@@ -548,6 +549,12 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     if(options.netplay)network=std::make_unique<uc::NetGame>(options,input,exe_path(),local_save_root);
     uc::SaveFs saves(network ? network->save_root() : local_save_root);
     uc::save_hle_init(saves);
+    std::optional<uc::MoviePlayer> movies;   // sharper pictures for the game's movies, if the player prepared some (tools/movie_sharpen); not where pictures are compared
+    if(const auto folder=exe_dir()/"data"/"movies"; std::filesystem::is_directory(folder) && (!deterministic || options.netplay) && options.demo_record.empty() && options.demo_play.empty()) {
+        movies.emplace(folder);
+        uc::dvd_on_movie([&movies](const std::string& name,uint64_t size) { movies->open(name,size); });
+        uc::gx_set_movie_pictures([&movies](uint32_t number,std::span<const uint8_t,768> tone) { return movies->picture(number,tone); });
+    }
     uc::DvdSession dvd_session(dvd);
     uc::dvd_log(options.log_dvd,!uc::diagnostic_directory().empty());
     uc::set_clock_speed(options.speed);

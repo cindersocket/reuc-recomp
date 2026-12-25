@@ -17,6 +17,7 @@ Their licence texts are in the `licenses` folder next to the game.
 | [Lua](https://www.lua.org) 5.4.7 | Lua scripts of mods | `licenses/lua/license-and-readme.html` (the licence is at the end of the page) |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.10.1 | JavaScript scripts of mods | `licenses/quickjs-ng/LICENSE` |
 | [mimalloc](https://github.com/microsoft/mimalloc) 3.6.0 | memory allocator of the game | `licenses/mimalloc/LICENSE` |
+| [dav1d](https://code.videolan.org/videolan/dav1d) 1.5.3 | AV1 decoder of the sharpened movies | `licenses/dav1d/COPYING` |
 | [miniz](https://github.com/richgel999/miniz) 3.0.2 | zip files of mods | `licenses/miniz/LICENSE` |
 | [Wit (Wiimms ISO Tools)](https://wit.wiimm.de/) v3.05a r8638, Windows build, with its Cygwin libraries (`tools/wit/`) | unpacking the game disc image selected in the launcher, run as a separate program | `licenses/wit/` (GPL-2.0, source locations, library licences) |
 | [stb_vorbis](https://github.com/nothings/stb) 1.22 | Ogg Vorbis audio of mods | public domain (dedication and MIT alternative at the end of `modding/third_party/stb_vorbis.c`) |
