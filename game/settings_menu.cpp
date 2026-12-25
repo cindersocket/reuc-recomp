@@ -534,7 +534,7 @@ void SettingsMenu::controllers_tab(float unit) {
     wii_seen_=options.wiimote.bindings;
     wii_panel_.heading=fonts_.serif; wii_panel_.heading_size=heading_size_; wii_panel_.control_width=.75f;
     options=current();   // the gamepad tab above may have queued a change: this one builds on it
-    if(wiimote_tab(wii_panel_,options.wiimote,wii_editor_,wii_status_ ? wii_status_() : WiimoteStatus{},unit,[this](std::string_view key) { return tr(key); })) pending_=options;
+    if(shown("wiimote") && wiimote_tab(wii_panel_,options.wiimote,wii_editor_,wii_status_ ? wii_status_() : WiimoteStatus{},unit,[this](std::string_view key) { return tr(key); })) pending_=options;
     if(shown("light_guns")) light_gun_section(unit);
     const auto& second=second_view_;
     if(!second.available) return;   // local two-player play is off here (the Steam Deck, network play, a test run)
@@ -551,7 +551,7 @@ void SettingsMenu::controllers_tab(float unit) {
         if(ImGui::Button(tr("coop_disconnect"))) second_pick_=SecondCommand::disconnect;
     } else ImGui::TextWrapped("%s",tr("coop_waiting"));
     if(!second.problem.empty()) { ImGui::PushStyleColor(ImGuiCol_Text,{1,.52f,.52f,1}); ImGui::TextWrapped("%s",second.problem.c_str()); ImGui::PopStyleColor(); }
-    ImGui::TextDisabled("%s",tr("coop_wii_note"));
+    if(shown("wiimote")) ImGui::TextDisabled("%s",tr("coop_wii_note"));
     ImGui::PopTextWrapPos();
     ImGui::Dummy({0,6*unit});
     ImGui::PushID("player2");   // the same window as the first player's: its own ids

@@ -200,7 +200,7 @@ static void exercise(uc::SettingsMenu& menu,uc::LiveSettings& live,uc::FeatureRe
             CHECK(after.size()==1 && after[0].input==(uc::PhysicalInput{uc::PhysicalKind::pad_button,3}));
         }
         io.AddKeyEvent(ImGuiKey_Escape,true); frame(); io.AddKeyEvent(ImGuiKey_Escape,false); frame();
-        {   // the Wii Remote button below it opens the remote's own window; a press on the remote captures one binding of its table and leaves the others alone
+        if(uc::kWiimoteSupported) {   // the Wii Remote button below it opens the remote's own window; a press on the remote captures one binding of its table and leaves the others alone
             page=find_page("controllers-page"); CHECK(page);
             const auto wii_button=page->GetID(std::string(uc::launcher::text("ru","wiimote")).c_str());
             bool wii_found=false;

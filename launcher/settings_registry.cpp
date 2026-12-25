@@ -166,7 +166,7 @@ const std::vector<Item>& table() {
         t.push_back(custom("key_bindings","bindings",C,DM|DL));
         // Gamepad: on the desktop the shared Controllers window holds all of these; the Deck menu draws them as rows
         t.push_back(custom("pad_panel","gamepad",P,DM|DL));
-        t.push_back(custom("wiimote","wiimote",P,DM|DL));
+        t.push_back(custom("wiimote","wiimote",P,kWiimoteSupported ? DM|DL : 0));
         t.push_back(choice("gyro_mode","gyro_mode",P,KM|KL,
             [](const Options&,const Env&,const Text& tr) { return std::vector<std::string>{tr("off"),tr("gyro_always"),tr("gyro_hold")}; },
             [](const Options& o,const Env&) { return int(o.gamepad.gyro.mode); },[](Options& o,const Env&,int i) { o.gamepad.gyro.mode=GyroMode(i); }));

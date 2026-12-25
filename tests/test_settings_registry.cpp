@@ -12,7 +12,7 @@ int main() {
         std::set<std::string> ids;
         for(const auto& item:items()) {
             CHECK(ids.insert(item.id).second);   // ids are unique
-            CHECK(item.surfaces!=0);
+            CHECK(item.surfaces!=0 || (std::string(item.id)=="wiimote" && !uc::kWiimoteSupported));
             for(const auto& language:launcher::languages()) {   // every label and hint is translated into every language
                 CHECK(!launcher::text(language.code,item.label_key).empty());
                 if(item.hint_key) CHECK(!launcher::text(language.code,item.hint_key).empty());
@@ -33,6 +33,7 @@ int main() {
         for(const char* id:{"frame_generation","hdr_peak","hdr_paper_white","ray_tracing","dlss5","wiimote","pad_panel","key_bindings","renderer","window_mode","upscale_mode","sharpening"}) CHECK(!shown(id,deck_menu));   // nothing the Deck cannot do
         for(const char* id:{"hud_position","upscaling","ambient_occlusion","prompt_style","pointer_device","mouse_sensitivity"}) CHECK(!shown(id,deck_menu) && !shown(id,deck_launcher) && shown(id,desktop_menu));   // left out of the Deck on purpose
         for(const char* id:{"render_scale","fps_limit","anisotropy","bloom","hdr","hdr_ui","gyro_mode","gyro_sens_x","crosshair_scale","reload_zone","reload_zone_size","pointer_smoothing","rumble"}) CHECK(shown(id,deck_menu));
+        for(const auto surface:{desktop_menu,desktop_launcher}) CHECK(shown("wiimote",surface)==uc::kWiimoteSupported);
         CHECK(shown("rumble",deck_launcher) && shown("rumble",desktop_menu) && shown("rumble",desktop_launcher));   // everywhere a pad can be used
         for(const char* id:{"render_scale","fps_limit","dlss5","frame_generation","hdr","key_bindings","pad_panel"}) CHECK(shown(id,desktop_menu) || shown(id,desktop_launcher));
         CHECK(shown("skip_intro",desktop_launcher) && !shown("skip_intro",desktop_menu) && !shown("skip_intro",deck_menu));   // the launcher's own page

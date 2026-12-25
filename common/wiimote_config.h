@@ -3,6 +3,11 @@
 #include <optional>
 #include <string>
 namespace uc {
+#ifdef __APPLE__
+inline constexpr bool kWiimoteSupported=false;   // no reader for it on macOS (wiimote_none.cpp): the menus do not mention it
+#else
+inline constexpr bool kWiimoteSupported=true;
+#endif
 // The "wiimote" object of config.json: whether the remote is read at all, the pointer's smoothing, how hard a push counts as a swing, the nunchuk stick's dead zone,
 // and the remote's own binding table.
 struct WiimoteSettings {
