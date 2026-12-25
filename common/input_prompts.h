@@ -10,10 +10,11 @@ enum class PromptStyle:uint8_t {monochrome,sculpted};
 enum class PromptGesture:uint8_t {directional_motion,shake};
 struct PromptChoice {std::vector<Binding> bindings;bool held=false;};
 struct PromptAlternative {std::vector<PromptChoice> choices;std::optional<PromptGesture> gesture;};
-// Which controller the prompts are for: the keyboard and mouse (default), a gamepad of one family, or the Wii Remote; gyro: the gestures (shake, swing) are done with the
+// Which controller the prompts are for: the keyboard and mouse (default), a gamepad of one family, the Wii Remote or a light gun; gyro: the gestures (shake, swing) are done with the
 // gamepad's motion (the Wii Remote always has its own).
-struct PromptDevice {bool gamepad=false;PadFamily family=PadFamily::generic;bool gyro=false;bool wiimote=false;bool operator==(const PromptDevice&) const=default;};
-struct PromptDescription {Action action;std::vector<PromptAlternative> alternatives;PromptDevice device;};
+struct PromptDevice {bool gamepad=false;PadFamily family=PadFamily::generic;bool gyro=false;bool wiimote=false;bool lightgun=false;bool operator==(const PromptDevice&) const=default;};
+// gun_hint: a moving picture (GunReloadHint of renderer/gun_pictures.h) that goes below the game's own picture and leaves that in place; every other prompt replaces the picture.
+struct PromptDescription {Action action;std::vector<PromptAlternative> alternatives;PromptDevice device;std::optional<uint8_t> gun_hint={};};
 // `bindings` is the keyboard table for the keyboard device, the gamepad table for a gamepad device and the Wii Remote table for the remote; any other kind is refused (std::invalid_argument).
 PromptDescription describe_prompt(const Bindings&,Action,const PromptDevice& device={});
 // Inline text glyphs: first assignment of each action, first input of each choice.

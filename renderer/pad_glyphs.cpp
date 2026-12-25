@@ -1,4 +1,5 @@
 #include "pad_glyphs.h"
+#include "gun_glyphs.h"
 #include "imgui.h"
 #include <algorithm>
 #include <cmath>
@@ -132,6 +133,7 @@ void draw_wii_glyph(ImDrawList& list,ImVec2 p,ImVec2 size,unsigned code) {
 }
 }
 float pad_glyph_aspect(PhysicalInput input) {
+    if(input.kind==PhysicalKind::gun_button) return gun_glyph_aspect(input.code);
     if(input.kind==PhysicalKind::wii_button) return input.code==7 || input.code==11 ? 1.4f : 1.f;
     if(is_shoulder(input) || is_trigger(input)) return 1.8f;
     if(is_button(input) && (input.code==4 || input.code==6)) return 1.5f;
@@ -142,6 +144,7 @@ float pad_glyph_aspect(PhysicalInput input) {
 }
 float gyro_icon_aspect() { return 1.5f; }
 void draw_pad_glyph(ImDrawList& list,ImVec2 position,ImVec2 size,PhysicalInput input,PadFamily family) {
+    if(input.kind==PhysicalKind::gun_button) {draw_gun_glyph(list,position,size,input.code,PromptStyle::sculpted);return;}
     if(input.kind==PhysicalKind::wii_button) {draw_wii_glyph(list,position,size,input.code);return;}
     if(!is_button(input) && !is_axis(input)) return;
     const ImVec2 center{position.x+size.x/2,position.y+size.y/2};

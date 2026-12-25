@@ -1,6 +1,8 @@
 #include "prompt_picture.h"
 #include "prompt_icons.h"
 #include "pad_glyphs.h"
+#include "gun_glyphs.h"
+#include "gun_pictures.h"
 #include "wide_view.h"
 #ifdef _WIN32
 #include <intrin.h> // Load Clang's intrinsic guards before SDL 3.2.0's compatibility definitions.
@@ -21,7 +23,8 @@
 namespace uc {
 namespace {
 struct Token {std::string label;std::optional<PhysicalInput> input;bool cap=false;bool both_directions=false;bool gyro=false;};   // gyro: the gamepad's motion icon (the gesture of a shake or swing)
-bool pad_token(const Token& token) {return token.input && (token.input->kind==PhysicalKind::pad_button || token.input->kind==PhysicalKind::pad_axis || token.input->kind==PhysicalKind::wii_button);}
+bool pad_token(const Token& token) {return token.input && (token.input->kind==PhysicalKind::pad_button || token.input->kind==PhysicalKind::pad_axis || token.input->kind==PhysicalKind::wii_button || token.input->kind==PhysicalKind::gun_button);}
+bool gun_token(const Token& token) {return token.input && token.input->kind==PhysicalKind::gun_button;}
 std::string physical_name(PhysicalInput input) {
     if(input.kind==PhysicalKind::mouse) {
         if(input.code==1)return "ЛКМ";
@@ -54,9 +57,9 @@ std::vector<std::vector<Token>> tokens(const PromptDescription& description,bool
                 row.push_back({icon ? "" : physical_name(binding.input),binding.input,true});
             }
         }
-        if(alternative.gesture) {   // a mouse picture (a gamepad with turning arrows for a gamepad) stands in for the Wii Remote of the shake/swing prompts and moves with its pane
+        if(alternative.gesture) {   // a mouse picture (a gamepad, the remote or the light gun with arrows for those) stands in for the Wii Remote of the shake/swing prompts and moves with its pane
             if(!row.empty() && row.back().label!="/")row.push_back({"+",{},false});
-            if(description.device.gamepad || description.device.wiimote)row.push_back({"",{},true,false,true});
+            if(description.device.gamepad || description.device.wiimote || description.device.lightgun)row.push_back({"",{},true,false,true});
             else row.push_back({"",PhysicalInput{PhysicalKind::mouse,0},true});
         }
     }
@@ -70,6 +73,23 @@ std::vector<std::vector<Token>> tokens(const PromptDescription& description,bool
     return rows;
 }
 float length(ImVec2 a,ImVec2 b) {return std::hypot(a.x-b.x,a.y-b.y);}
+// The light gun's reload below the game's "reload": it moves and pulses with the word, but never fades away with it. Above the word where the picture ends below it.
+void gun_hint(ImDrawList& list,const std::array<ImVec2,4>& corners,float alpha,GunReloadHint hint,RenderExtent extent,PromptStyle style) {
+    float x0=corners[0].x,x1=x0,y0=corners[0].y,y1=y0;
+    for(const auto& c:corners) {x0=std::min(x0,c.x);x1=std::max(x1,c.x);y0=std::min(y0,c.y);y1=std::max(y1,c.y);}
+    const float word=y1-y0,height=word*.72f,width=height*kGunHintAspect;
+    if(height<4)return;
+    float top=y1-word*.06f;
+    if(top+height>extent.height)top=y0+word*.12f-height;
+    const float left=std::clamp((x0+x1-width)/2,0.f,std::max(0.f,extent.width-width));
+    const int first=list.VtxBuffer.Size;
+    const uint64_t loop=uint64_t(kGunHintSeconds*1000);
+    list.PushClipRectFullScreen();
+    draw_gun_reload_hint(list,{left,top},{width,height},hint,float(SDL_GetTicks()%loop)/loop,style);
+    list.PopClipRect();
+    const float shown=.6f+.4f*std::clamp(alpha,0.f,1.f);
+    for(int i=first;i<list.VtxBuffer.Size;++i) {auto& c=list.VtxBuffer[i].col;c=(c&0x00FFFFFFu)|(ImU32((c>>24)*shown)<<24);}
+}
 void picture(ImDrawList& list,const gx::PromptDraw& prompt,RenderExtent extent,const std::array<uint32_t,4>& source,PromptStyle style) {
     const auto place_x=[&](float x){return (x-source[0])*extent.width/source[2];};
     const auto place_y=[&](float y){return (y-source[1])*extent.height/source[3];};
@@ -78,6 +98,7 @@ void picture(ImDrawList& list,const gx::PromptDraw& prompt,RenderExtent extent,c
     // Native ultrawide: the prompts' corners were narrowed with the text line they stand in when the packet was sealed (renderer/ultrawide.h).
     const float width=length(corners[0],corners[1]),height=length(corners[0],corners[3]);
     if(width<1 || height<1)return;
+    if(prompt.description.gun_hint) {gun_hint(list,corners,prompt.alpha[0],GunReloadHint(*prompt.description.gun_hint),extent,style);return;}
     const auto rows=tokens(prompt.description,prompt.compact);
     const float pad=prompt.compact ? 1 : 4;
     auto* font=ImGui::GetFont();
@@ -87,6 +108,8 @@ void picture(ImDrawList& list,const gx::PromptDraw& prompt,RenderExtent extent,c
     auto has_icon=[](const Token& token){return token.cap && !token.gyro && !pad_token(token) && (!token.input || token.input->kind!=PhysicalKind::key);};
     auto mouse=[](const Token& token){return token.input && token.input->kind!=PhysicalKind::key && !pad_token(token);};
     auto token_width=[&](const Token& token) {
+        if(gun_token(token))return gun_glyph_aspect(token.input->code)*font_size*1.35f;   // as tall as the mouse: the lit part must be found
+        if(token.gyro && prompt.description.device.lightgun)return gun_motion_aspect()*font_size*1.35f;
         if(pad_token(token))return pad_glyph_aspect(*token.input)*font_size*1.2f;   // gamepad inputs are drawn in the look of the controller, not as keys
         if(token.gyro)return gyro_icon_aspect()*font_size*1.2f;
         const float label=font->CalcTextSizeA(font_size,FLT_MAX,0,token.label.c_str()).x;
@@ -101,9 +124,11 @@ void picture(ImDrawList& list,const gx::PromptDraw& prompt,RenderExtent extent,c
             for(const auto& token:row) {
                 const float w=token_width(token),h=font_size*1.55f;
                 if(!prompt.compact && x>pad && x+w>width-pad) {x=pad;y+=h;}
-                if(draw && pad_token(token)) draw_pad_glyph(list,{x,y+font_size*.2f},{w,font_size*1.2f},*token.input,family);
+                if(draw && gun_token(token)) draw_gun_glyph(list,{x,y+font_size*.1f},{w,font_size*1.35f},token.input->code,style);
+                else if(draw && pad_token(token)) draw_pad_glyph(list,{x,y+font_size*.2f},{w,font_size*1.2f},*token.input,family);
                 else if(draw && token.gyro) {
-                    if(prompt.description.device.wiimote) draw_wii_motion_icon(list,{x,y+font_size*.2f},{w,font_size*1.2f});
+                    if(prompt.description.device.lightgun) draw_gun_motion_icon(list,{x,y+font_size*.1f},{w,font_size*1.35f},style);
+                    else if(prompt.description.device.wiimote) draw_wii_motion_icon(list,{x,y+font_size*.2f},{w,font_size*1.2f});
                     else draw_gyro_icon(list,{x,y+font_size*.2f},{w,font_size*1.2f},family);
                 }
                 else if(draw) {

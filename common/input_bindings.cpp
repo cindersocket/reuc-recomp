@@ -5,7 +5,7 @@
 namespace uc {
 namespace {
 constexpr uint64_t bit(Action a) { return uint64_t(1)<<unsigned(a); }
-enum class Device { keyboard,pad,wii,both };   // which inputs a table may hold
+enum class Device { keyboard,pad,wii,gun,both };   // which inputs a table may hold
 bool valid(PhysicalInput input,Device device,bool wheel=true) {
     const bool desk=device==Device::keyboard || device==Device::both,gamepad=device==Device::pad || device==Device::both,remote=device==Device::wii || device==Device::both;
     switch(input.kind) {
@@ -15,6 +15,7 @@ bool valid(PhysicalInput input,Device device,bool wheel=true) {
     case PhysicalKind::pad_button: return gamepad && input.code<32;
     case PhysicalKind::pad_axis: return gamepad && input.code<16;
     case PhysicalKind::wii_button: return remote && input.code<kWiiButtonCount;
+    case PhysicalKind::gun_button: return (device==Device::gun || device==Device::both) && input.code<kGunButtonCount;
     }
     return false;
 }
@@ -26,6 +27,7 @@ size_t slot_of(PhysicalInput input) {
     case PhysicalKind::pad_button: return 768+input.code;
     case PhysicalKind::pad_axis: return 800+input.code;
     case PhysicalKind::wii_button: return 816+input.code;
+    case PhysicalKind::gun_button: return 829+input.code;
     case PhysicalKind::wheel: break;
     }
     return SIZE_MAX;
@@ -129,12 +131,31 @@ Bindings default_wii_bindings() {
     result[size_t(Action::back)]={wii_button(7)};
     return result;
 }
+const Bindings& gun_bindings() {
+    // GunButton codes: trigger 0, magazine release 1, front button 2, palm strike 3, stick press 4, rear button 5. The rear button is the remote's A: with a sweep of the gun it is the
+    // knife, with the trigger a grenade (the keyboard table's special entries, as for every device).
+    static const Bindings table=[] {
+        const auto gun=[](uint16_t code) { return Binding{BindingKind::physical,{PhysicalKind::gun_button,code},{}}; };
+        Bindings t;
+        t[size_t(Action::interact)]={gun(5)};
+        t[size_t(Action::fire)]={gun(0)};
+        t[size_t(Action::weapon_next)]={gun(4)};
+        t[size_t(Action::reload)]={gun(kGunReload)};
+        t[size_t(Action::pause)]={gun(2)};
+        t[size_t(Action::confirm)]={gun(0)};
+        t[size_t(Action::back)]={gun(5)};
+        t[size_t(Action::qte_shake)]={gun(3)};
+        return t;
+    }();
+    return table;
+}
+std::optional<std::string> validate_gun_bindings(const Bindings& bindings) { return validate(bindings,Device::gun); }
 std::optional<std::string> validate_bindings(const Bindings& bindings) { return validate(bindings,Device::keyboard); }
 std::optional<std::string> validate_pad_bindings(const Bindings& bindings) { return validate(bindings,Device::pad); }
 std::optional<std::string> validate_wii_bindings(const Bindings& bindings) { return validate(bindings,Device::wii); }
-Bindings merge_bindings(const Bindings& keyboard,const Bindings& pad,const Bindings& wii) {
+Bindings merge_bindings(const Bindings& keyboard,const Bindings& pad,const Bindings& wii,const Bindings& gun) {
     Bindings result=keyboard;
-    for(const Bindings* table:{&pad,&wii}) for(size_t a=0;a<result.size();++a) for(const auto& binding:(*table)[a])
+    for(const Bindings* table:{&pad,&wii,&gun}) for(size_t a=0;a<result.size();++a) for(const auto& binding:(*table)[a])
         if(std::find(result[a].begin(),result[a].end(),binding)==result[a].end()) result[a].push_back(binding);
     return result;
 }
@@ -253,6 +274,12 @@ void BindingResolver::release_wii() {
     for(unsigned code=0;code<kWiiButtonCount;++code) {
         blocked_[816+code]=false;
         if(down_[816+code]) button({PhysicalKind::wii_button,uint16_t(code)},false);
+    }
+}
+void BindingResolver::release_gun() {
+    for(unsigned code=0;code<kGunButtonCount;++code) {
+        blocked_[829+code]=false;
+        if(down_[829+code]) button({PhysicalKind::gun_button,uint16_t(code)},false);
     }
 }
 void BindingResolver::wheel(int steps) {

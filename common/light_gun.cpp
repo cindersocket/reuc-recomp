@@ -1,0 +1,86 @@
+#include "light_gun.h"
+#include <algorithm>
+namespace uc {
+namespace {
+constexpr uint32_t bit(GunButton b) { return 1u<<unsigned(b); }
+constexpr uint64_t ms=1000000ull;
+// Measured on the gun: release to strike takes about 0.8 s, and the blow throws the aim over most of the screen. The sight stands still for that long, but a player who
+// takes the magazine out and waits must be able to aim again.
+constexpr uint64_t kReleaseHold=1200*ms,kStrikeHold=250*ms;
+constexpr uint64_t kStrikeRepeat=600*ms;   // one blow closes the contact twice (58 ms, then again 0.3 s later)
+}
+std::optional<unsigned> gun_player(uint16_t vendor,uint16_t product) {
+    if(vendor!=kGunVendor || product<kGunFirstProduct || product>=kGunFirstProduct+kGunProducts) return std::nullopt;
+    return unsigned(product-kGunFirstProduct);
+}
+std::optional<GunReport> parse_gun_report(std::span<const uint8_t> r) {
+    if(r.empty()) return std::nullopt;
+    const auto word=[&](size_t at) { return unsigned(r[at])|unsigned(r[at+1])<<8; };
+    GunReport out;
+    out.blank=std::all_of(r.begin()+1,r.end(),[](uint8_t b) { return b==0; });
+    if(r[0]==3 && r.size()>=8) {
+        out.mode=GunMode::controller; out.off=word(1)==0 && word(3)==0; out.aimed=!out.off;
+        out.x=std::min(1.f,word(1)/1023.f); out.y=std::min(1.f,word(3)/1023.f);
+        out.buttons=r[5]&0x3F;                                       // the bits are in GunButton's order
+        static constexpr int8_t dx[9]={0,0,1,1,1,0,-1,-1,-1},dy[9]={0,-1,-1,0,1,1,1,0,-1};
+        if(r[7]<9) out.stick={dx[r[7]],dy[r[7]]};
+        return out;
+    }
+    if(r[0]==1 && r.size()>=6) { out.mode=GunMode::mouse; return out; }    // only recognised: in this mode the system has the gun as a mouse
+    if(r[0]==2 && r.size()>=2) { out.mode=GunMode::mouse; return out; }
+    return std::nullopt;
+}
+bool gun_off_screen(float x,float y,const GunSettings& s) {
+    const float edge=s.edge_size/100.f;
+    return y>=1-edge || (!s.bottom_only && (y<=edge || x<=edge || x>=1-edge));
+}
+void GunState::reload(std::vector<GunOutput>& out) { magazine_out_=false; out.push_back({GunOutput::Kind::reload}); }
+void GunState::send(GunButton b,bool down,std::vector<GunOutput>& out) {
+    if(bool(sent_&bit(b))==down) return;
+    sent_^=bit(b); out.push_back({GunOutput::Kind::button,b,down});
+}
+void GunState::feed(const GunReport& r,uint64_t now,const GunPlay& play,const GunSettings& s,std::vector<GunOutput>& out) {
+    if(r.mode!=GunMode::controller) return;
+    tick(now,play,s,out);                          // what the time before this report brought
+    const uint32_t pressed=r.buttons&~raw_,released=raw_&~r.buttons;
+    raw_=r.buttons;
+    bool blow=pressed&bit(GunButton::strike);
+    if(blow && strike_at_ && now-strike_at_<kStrikeRepeat) blow=false;
+    if(blow) strike_at_=now;
+    off_=r.off || (r.aimed && gun_off_screen(r.x,r.y,s));
+    // The gun's own off-screen reload (command ZA) arrives as a reload button while the gun points off the screen: the whole reload at once.
+    const bool own=play.gameplay && play.offscreen==GunOffscreen::aim && off_ && (blow || (pressed&bit(GunButton::mag_release)));
+    if(own) reload(out);
+    else if(play.gameplay) {
+        if((pressed&bit(GunButton::mag_release)) && s.reload==GunReload::magazine) { magazine_out_=true; hold_until_=now+kReleaseHold; held_=true; }
+        if(blow && (magazine_out_ || s.reload==GunReload::button)) { reload(out); hold_until_=now+kStrikeHold; held_=true; }   // with the magazine in, a blow is only a blow (the counter)
+    }
+    if(r.aimed) {
+        x_=r.x; y_=r.y;
+        if(held_) waiting_=true; else out.push_back({GunOutput::Kind::aim,{},false,x_,y_});   // before the buttons: a shot goes where the gun points now
+    }
+    bool shot=pressed&bit(GunButton::trigger);
+    if(shot && off_ && play.gameplay && play.offscreen==GunOffscreen::shoot) { reload(out); shot=false; }   // the game never sees that shot
+    for(unsigned b=0;b<unsigned(GunButton::count);++b) {
+        const auto button=GunButton(b);
+        if(released&bit(button)) send(button,false,out);
+        if((pressed&bit(button)) && (button!=GunButton::trigger || shot) && (button!=GunButton::strike || (blow && !own))) send(button,true,out);
+    }
+    if(r.stick!=stick_) { stick_=r.stick; out.push_back({GunOutput::Kind::stick,{},false,float(stick_[0]),float(stick_[1])}); }
+}
+void GunState::tick(uint64_t now,const GunPlay& play,const GunSettings& s,std::vector<GunOutput>& out) {
+    if(!play.gameplay || s.reload!=GunReload::magazine) magazine_out_=false;
+    if(!play.gameplay) hold_until_=0;
+    if(held_ && now>=hold_until_) {
+        held_=false; out.push_back({GunOutput::Kind::lift});
+        if(waiting_) out.push_back({GunOutput::Kind::aim,{},false,x_,y_});
+        waiting_=false;
+    }
+}
+void GunState::reset(std::vector<GunOutput>& out) {
+    for(unsigned b=0;b<unsigned(GunButton::count);++b) send(GunButton(b),false,out);
+    if(stick_[0] || stick_[1]) out.push_back({GunOutput::Kind::stick});
+    out.push_back({GunOutput::Kind::lift});
+    *this=GunState{};
+}
+}

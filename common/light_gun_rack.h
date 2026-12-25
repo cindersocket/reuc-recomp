@@ -1,0 +1,60 @@
+#pragma once
+#include "light_gun.h"
+#include <string>
+namespace uc {
+// Which guns are plugged in, whose they are, and which commands they still need. No I/O and no clock of its own: the reader (game/light_gun_input.h) tells it what happened and sends
+// what tick() asks for. The commands are the maker's two-letter ones: ZJ controller mode, ZM mouse mode, ZA / ZB the gun's own off-screen reload on / off, ZS / ZX the computer / the gun
+// itself drives slide, rumble and lights; under ZS: Z1..Z5 one kick of the slide and that many lights, Z0 the slide locked back, Z6 the slide released with all five lights.
+enum class GunProblem:uint8_t { none,switch_failed,no_access };   // switch_failed: it stays a mouse; no_access: the system does not let the game read it
+struct GunLink { bool present=false; GunMode mode=GunMode::unknown; GunProblem problem=GunProblem::none; bool operator==(const GunLink&) const=default; };
+struct GunStatus {
+    std::array<GunLink,kGunPlayers> players{};
+    bool bad_number=false;    // a gun set to player 3 or 4
+    bool same_number=false;   // two guns set to the same player: the second is not used
+    bool operator==(const GunStatus&) const=default;
+};
+struct GunCommand { uint64_t id=0; std::string text; unsigned player=0; bool operator==(const GunCommand&) const=default; };
+// The weapon in a player's hands. known: the game has said so; reloading: the shots are on their way, the gun keeps showing what it shows.
+struct GunAmmo { bool known=false,reloading=false; uint32_t weapon=0,left=0,capacity=0; bool operator==(const GunAmmo&) const=default; };
+struct GunOrders {
+    std::array<GunOffscreen,kGunPlayers> offscreen{};
+    bool drive=false;                             // the game drives slide and lights; false: the gun kicks at its trigger by itself
+    std::array<GunAmmo,kGunPlayers> ammo{};
+};
+// Safety: the magnet that holds the slide back gets hot. In any 30 seconds a gun's slide is locked for 10 seconds at most, however often the weapon runs empty and whether or not the
+// gun is plugged in again. The game stops half a second earlier, because a command needs a moment to arrive; a lock that could not last a second is not begun.
+constexpr uint64_t kGunLockSpan=30000000000ull,kGunLockMost=10000000000ull,kGunLockLimit=kGunLockMost-500000000ull,kGunLockLeast=1000000000ull;
+constexpr uint64_t kGunPause=100000000ull;        // between two commands to the same gun (the maker: 83 ms at least)
+constexpr uint64_t kGunListen=250000000ull;       // how long a new gun is listened to before it is switched: only a mouse report now tells that it was a mouse
+constexpr uint64_t kGunSettle=300000000ull;       // reports of the old mode may still arrive this long after the command
+constexpr uint64_t kGunRetry=2000000000ull;
+constexpr unsigned kGunTries=3;
+class GunRack {
+public:
+    void arrive(uint64_t id,uint16_t vendor,uint16_t product,bool readable,uint64_t now_ns);   // readable=false: found, but the system refuses it
+    void leave(uint64_t id);
+    // The player the report belongs to when the game is to have it; nullopt for a gun that plays for nobody, or that is still a mouse (the system has it then).
+    std::optional<unsigned> report(uint64_t id,const GunReport&,uint64_t now_ns);
+    std::vector<GunCommand> tick(uint64_t now_ns,const GunOrders&);   // at most one command per gun and call
+    std::vector<GunCommand> closing() const;      // the game ends: the slide is let go, the gun drives itself again, and one that was seen as a mouse before the first command becomes one again
+    GunStatus status() const;
+private:
+    struct Gun {
+        uint64_t id=0; unsigned number=0; bool readable=true;
+        uint64_t arrived=0,sent=0; unsigned tries=0;
+        GunMode mode=GunMode::unknown; bool was_mouse=false,failed=false,mouse_again=false;
+        std::optional<bool> own_reload;           // what ZA / ZB last told it
+        uint64_t next=0;                          // no command before this
+        bool driven=false,locked=false;           // ZS was sent; Z0 was the last word about the slide
+        std::optional<GunAmmo> shown;             // what the lights say
+    };
+    struct Lock { uint64_t from=0,to=0; };        // to=0: still locked
+    uint64_t locked_time(unsigned player,uint64_t now_ns);   // within the last kGunLockSpan
+    void unlock(Gun&,uint64_t now_ns);
+    std::string show(Gun&,const GunAmmo&,uint64_t now_ns);   // the command that brings the gun to this ammo, empty for none
+    Gun* player(unsigned number);
+    const Gun* player(unsigned number) const;
+    std::vector<Gun> guns_;                       // in the order they came
+    std::array<std::vector<Lock>,kGunPlayers> locks_;   // by player, not by plugged-in gun: a gun that comes back is still warm
+};
+}

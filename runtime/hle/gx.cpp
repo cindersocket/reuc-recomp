@@ -749,7 +749,11 @@ uint64_t seal_with(gx::DrawQueue&& queue,SealParams&& p) {
         } else {
             // EFB content persists across DrawDone/non-clearing copies until the display copy presents it.
             for(auto& draw:frame.draws)if(draw.native_prompt)carried_prompts.push_back(std::move(*draw.native_prompt));
-            std::erase_if(frame.draws,[](const auto& draw){return draw.native_prompt.has_value();});
+            std::erase_if(frame.draws,[](auto& draw){
+                if(!draw.native_prompt)return false;
+                if(!draw.native_prompt->description.gun_hint)return true;
+                draw.native_prompt.reset();return false;   // the hint stands beside the game's picture
+            });
             if(p.present) {prompt_present+=carried_prompts.size();frame.prompts=std::move(carried_prompts);carried_prompts.clear();}
         }
 #ifdef UC_GX_STREAM

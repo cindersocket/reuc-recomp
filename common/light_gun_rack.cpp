@@ -1,0 +1,100 @@
+#include "light_gun_rack.h"
+#include <algorithm>
+#include <utility>
+namespace uc {
+const GunRack::Gun* GunRack::player(unsigned number) const {
+    const auto at=std::find_if(guns_.begin(),guns_.end(),[&](const Gun& g) { return g.number==number; });   // the first that came
+    return at==guns_.end() ? nullptr : &*at;
+}
+GunRack::Gun* GunRack::player(unsigned number) { return const_cast<Gun*>(std::as_const(*this).player(number)); }
+void GunRack::arrive(uint64_t id,uint16_t vendor,uint16_t product,bool readable,uint64_t now) {
+    const auto number=gun_player(vendor,product);
+    if(!number) return;
+    leave(id);
+    Gun gun; gun.id=id; gun.number=*number; gun.readable=readable; gun.arrived=now;
+    guns_.push_back(gun);
+}
+void GunRack::leave(uint64_t id) { std::erase_if(guns_,[&](const Gun& g) { return g.id==id; }); }
+std::optional<unsigned> GunRack::report(uint64_t id,const GunReport& r,uint64_t now) {
+    const auto at=std::find_if(guns_.begin(),guns_.end(),[&](const Gun& g) { return g.id==id; });
+    if(at==guns_.end() || at->number>=kGunPlayers || player(at->number)!=&*at) return std::nullopt;
+    Gun& gun=*at;
+    if(r.mode==GunMode::mouse) {
+        if(r.blank) return std::nullopt;                                    // follows every mode command: says nothing
+        if(!gun.sent) gun.was_mouse=true;
+        else if(now-gun.sent<kGunSettle) return std::nullopt;
+        if(gun.mode==GunMode::controller) { gun.tries=0; gun.failed=false; }   // switched by hand while playing: asked again
+        gun.mode=GunMode::mouse; gun.mouse_again=gun.sent!=0;
+        return std::nullopt;
+    }
+    if(!r.blank || r.buttons) { gun.mode=GunMode::controller; gun.mouse_again=false; gun.failed=false; }
+    return gun.number;
+}
+uint64_t GunRack::locked_time(unsigned n,uint64_t now) {
+    auto& locks=locks_[n]; uint64_t sum=0; const uint64_t since=now>kGunLockSpan ? now-kGunLockSpan : 0;
+    std::erase_if(locks,[&](const Lock& l) { return l.to && l.to<=since; });
+    for(const auto& l:locks) sum+=(l.to ? l.to : now)-std::max(l.from,since);
+    return sum;
+}
+void GunRack::unlock(Gun& gun,uint64_t now) {
+    gun.locked=false;
+    if(auto& locks=locks_[gun.number]; !locks.empty() && !locks.back().to) locks.back().to=now;
+}
+std::string GunRack::show(Gun& gun,const GunAmmo& ammo,uint64_t now) {
+    if(!ammo.known || ammo.reloading || !ammo.capacity || gun.shown==ammo) return {};
+    const auto before=std::exchange(gun.shown,ammo);
+    const bool other=!before || before->weapon!=ammo.weapon;
+    if(!ammo.left) {
+        if(gun.locked) return {};                 // once only: a repeated Z0 would keep the gun from letting go by itself, which it does after ten seconds
+        if(locked_time(gun.number,now)+kGunLockLeast>kGunLockLimit) return !other && before->left ? "Z1" : "";   // too warm to lock: the last shot is an ordinary kick
+        gun.locked=true; locks_[gun.number].push_back({now,0}); return "Z0";
+    }
+    if(gun.locked || (ammo.left>=ammo.capacity && (other || before->left<ammo.left))) { unlock(gun,now); return "Z6"; }
+    if(!other && before->left==ammo.left) return {};
+    return {'Z',char('0'+std::clamp<uint64_t>((uint64_t(ammo.left)*5+ammo.capacity-1)/ammo.capacity,1,5))};
+}
+std::vector<GunCommand> GunRack::tick(uint64_t now,const GunOrders& orders) {
+    std::vector<GunCommand> out;
+    for(unsigned n=0;n<kGunPlayers;++n) {
+        Gun* gun=player(n);
+        if((!gun || !gun->locked) && !locks_[n].empty() && !locks_[n].back().to) locks_[n].back().to=now;   // unplugged while locked
+        if(!gun || !gun->readable || now-gun->arrived<kGunListen || now<gun->next) continue;
+        std::string text;
+        if(gun->locked && locked_time(n,now)>=kGunLockLimit) {   // before anything else
+            unlock(*gun,now); gun->next=now+kGunPause; out.push_back({gun->id,"Z6",n}); continue;
+        }
+        const bool first=!gun->sent,again=gun->mouse_again && now-gun->sent>=kGunRetry;
+        if(first || again) {
+            if(gun->tries>=kGunTries) gun->failed=true;
+            else { ++gun->tries; gun->sent=now; gun->mouse_again=false; text="ZJ"; }
+        }
+        const bool own=orders.offscreen[n]==GunOffscreen::aim;
+        if(text.empty() && gun->own_reload!=own) { gun->own_reload=own; text=own ? "ZA" : "ZB"; }
+        if(text.empty() && gun->driven!=orders.drive) {
+            if(!orders.drive && gun->locked) { unlock(*gun,now); text="Z6"; }
+            else { gun->driven=orders.drive; gun->shown.reset(); text=orders.drive ? "ZS" : "ZX"; }
+        }
+        if(text.empty() && gun->driven) text=show(*gun,orders.ammo[n],now);   // several shots within one pause are one kick with the newest count
+        if(!text.empty()) { gun->next=now+kGunPause; out.push_back({gun->id,std::move(text),n}); }
+    }
+    return out;
+}
+std::vector<GunCommand> GunRack::closing() const {
+    std::vector<GunCommand> out;
+    for(const auto& gun:guns_) {
+        if(gun.locked) out.push_back({gun.id,"Z6",gun.number});
+        if(gun.driven) out.push_back({gun.id,"ZX",gun.number});
+        if(gun.was_mouse && gun.sent) out.push_back({gun.id,"ZM",gun.number});
+    }
+    return out;
+}
+GunStatus GunRack::status() const {
+    GunStatus s;
+    for(const auto& gun:guns_) {
+        if(gun.number>=kGunPlayers) { s.bad_number=true; continue; }
+        if(player(gun.number)!=&gun) { s.same_number=true; continue; }
+        s.players[gun.number]={true,gun.mode,!gun.readable ? GunProblem::no_access : gun.failed ? GunProblem::switch_failed : GunProblem::none};
+    }
+    return s;
+}
+}

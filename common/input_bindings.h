@@ -20,8 +20,11 @@ enum class InputContext:uint8_t { inactive,menu,gameplay,qte };
 // pad_button code: SDL_GamepadButton (0..31), except the top two: the first / second touchpad of the pad (the Steam Deck's left and right trackpads) pressed past a soft threshold
 // (kPadTrackpadPress + the touchpad's index): firmer than a touch, lighter than the physical click, which is the pad's own SDL button. pad_axis code: SDL_GamepadAxis*2 + (positive direction ? 1 : 0), a stick direction or a trigger pulled past half (0..15).
 // wii_button code: a WiiButton of common/wiimote_protocol.h (0..kWiiButtonCount-1): the remote's buttons, then the nunchuk's Z and C.
-enum class PhysicalKind:uint8_t { key,mouse,wheel,pad_button,pad_axis,wii_button };
+// gun_button code: a GunButton of common/light_gun.h (0..5), then kGunReload: the reload the gun's magazine or an off-screen shot asks for.
+enum class PhysicalKind:uint8_t { key,mouse,wheel,pad_button,pad_axis,wii_button,gun_button };
 constexpr unsigned kWiiButtonCount=13;
+constexpr uint16_t kGunReload=6;
+constexpr unsigned kGunButtonCount=7;
 constexpr uint16_t kPadTrackpadPress=30;   // pad_button 30 and 31: a soft press on touchpad 0 and 1
 // Touchpad pressure (0..1) that presses, and below which the press ends (a hysteresis, so a steady finger does not flutter). Measured on a Steam Deck: a resting finger reads up to about .07,
 // a medium press .1 to .25, a firm one .8 to 1 (the reading saturates), so the soft press sits just above a touch.
@@ -44,7 +47,9 @@ std::optional<std::string> validate_pad_bindings(const Bindings&);   // gamepad 
 Bindings default_wii_bindings();   // the Wii Remote table: only wii_button inputs (and the special kinds), in the layout of the original game
 std::optional<std::string> validate_wii_bindings(const Bindings&);
 // The tables as one for the resolver: per action the keyboard entries, then the gamepad entries and the Wii Remote entries that the earlier ones do not already list.
-Bindings merge_bindings(const Bindings& keyboard,const Bindings& pad,const Bindings& wii={});
+Bindings merge_bindings(const Bindings& keyboard,const Bindings& pad,const Bindings& wii={},const Bindings& gun={});
+const Bindings& gun_bindings();   // what the light gun's controls do: one fixed table, like the original game's gun shell had
+std::optional<std::string> validate_gun_bindings(const Bindings&);
 struct ActionEvent { Action action; bool down; float direction_x=0,direction_y=0; bool pulse=false; };
 // camera: the analog camera stick (gamepad), -127..127 per axis, x right and y up positive like InputSample::stick_x/stick_y; the camera_* actions stay digital and add to it.
 struct ActionFrame { uint64_t held=0,pressed=0,released=0,generation=0; std::array<ActionEvent,256> events{}; size_t count=0; std::array<int8_t,2> camera{}; };
@@ -58,6 +63,7 @@ public:
     bool down(PhysicalInput) const;   // a key, mouse button or gamepad input that is held right now (never the wheel)
     void release_pad();               // releases every held gamepad button and axis input: a gamepad went away or focus left
     void release_wii();               // the same for the Wii Remote's buttons
+    void release_gun();               // and for the light gun's
     void wheel(int);
     // swipe: a finger on a touchscreen. It swings the knife without Interact held (a held finger must not be the knife/grenade stance) but needs twice the speed.
     void motion(float,float,uint64_t timestamp_ns=0,bool swipe=false);
@@ -77,7 +83,7 @@ private:
     Bindings bindings_=default_bindings();
     InputContext context_=InputContext::inactive;
     bool focused_=false,suppress_fire_=false,qte_window_=false;
-    std::bitset<832> down_,blocked_;   // one slot per physical button: keys 0..511, mouse 512..767, gamepad buttons 768..799, gamepad axes 800..815, Wii Remote buttons 816..828
+    std::bitset<836> down_,blocked_;   // one slot per physical button: keys 0..511, mouse 512..767, gamepad buttons 768..799, gamepad axes 800..815, Wii Remote buttons 816..828, light gun 829..835
     uint64_t raw_actions_=0,canceled_releases_=0;
     ActionFrame frame_;
     std::optional<size_t> motion_event_;

@@ -53,6 +53,7 @@ Json physical_json(PhysicalInput input) {
     case PhysicalKind::pad_button: name="pad_button"; break;
     case PhysicalKind::pad_axis: name="pad_axis"; break;
     case PhysicalKind::wii_button: name="wii_button"; break;
+    case PhysicalKind::gun_button: name="gun_button"; break;   // never in a saved table: the gun's is fixed
     case PhysicalKind::wheel: break;
     }
     return {{"kind",name},{"code",input.code}};
