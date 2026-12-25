@@ -28,11 +28,12 @@ public:
     void commit();  // main loop, outside rendering: apply and save what build() picked
     bool capturing() const { return editor_.capturing().has_value() || p2_editor_.capturing().has_value(); }
     void capture_event(const SDL_Event&);   // key/mouse events while a binding is being captured
-    void focus_lost() { editor_.focus(false); pad_editor_.focus(false); wii_editor_.focus(false); p2_editor_.focus(false); p2_pad_editor_.focus(false); }
+    void focus_lost() { editor_.focus(false); pad_editor_.focus(false); wii_editor_.focus(false); gun_editor_.focus(false); p2_editor_.focus(false); p2_pad_editor_.focus(false); }
     // The menu was closed (Esc and Insert reach the host, not the menu): a capture still waiting for a pad press is dropped, and the Gamepad and Wii Remote windows close with the menu.
     void menu_closed() { focus_lost(); pad_panel_.modal_open=false; wii_panel_.modal_open=false; p2_pad_panel_.modal_open=false; }
     // The same for the Wii Remote window: WiimoteInput's capture sink calls this for every remote button press and release.
     void wii_capture(PhysicalInput input,bool down) { wii_editor_.event(input,down); }
+    void gun_capture(PhysicalInput input,bool down) { gun_editor_.event(input,down); }   // and for the light guns' tab
     void set_wii_status(std::function<WiimoteStatus()> status) { wii_status_=std::move(status); }   // the connected Wii Remote, asked while the tab is drawn
     // The Controllers tab's gamepad window waits for a pad button while a binding is captured: GamepadInput's capture sink calls this for every pad press and release.
     // (Not part of capturing(): the menu keeps its mouse and keyboard while it waits, and Esc or a click cancels.)
@@ -70,7 +71,7 @@ private:
     void dlss5_tab(float unit);
     void new_device_modal(float unit);
     void window_modal(float unit);     // "Keep this picture?" after a change of the monitor or the window mode
-    void light_gun_section(float unit);
+    void light_guns_tab(float unit);
     // A tab's content as a page of its own below the title and the tab bar, which stay where they are: the page scrolls as a whole (a scrollbar when it does not fit). Room is
     // left under it for the error line.
     template<class Content> void page(const char* id,Content&& content);   // defined in settings_menu.cpp, used only there
@@ -90,6 +91,8 @@ private:
     Bindings wii_seen_;          // the saved Wii Remote table as the tab last saw it
     WiimotePanelState wii_panel_;
     std::function<WiimoteStatus()> wii_status_;
+    BindingEditor gun_editor_;   // the light guns' table (their own tab)
+    Bindings gun_seen_;          // the saved one as the tab last saw it
     BindingEditor p2_editor_;       // the second player's keyboard-and-mouse table (the Controls tab, "Player 2"): only its mouse entries act
     BindingEditor p2_pad_editor_;   // the second player's gamepad table (the Controllers tab)
     Bindings p2_seen_,p2_pad_seen_;   // the saved tables as the tabs last saw them: a different one is a change from outside

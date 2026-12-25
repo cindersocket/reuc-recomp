@@ -53,8 +53,9 @@ std::vector<PromptLine> control_lines(const ControlPage& page) {
     add({Action::weapon_next});
     if(auto look=look_inputs(page.table,page.device,page.left_stick_looks);!look.empty())lines.push_back({std::move(look),look_label});
     if(page.device.lightgun) {   // no controls of their own: the action button with a sweep, or with the trigger
-        const PhysicalInput action{PhysicalKind::gun_button,uint16_t(GunButton::rear)},trigger{PhysicalKind::gun_button,uint16_t(GunButton::trigger)};
-        lines.push_back({{action},labels[size_t(Action::knife)],false,true});lines.push_back({{action,trigger},labels[size_t(Action::grenade)]});
+        const auto& action=page.table[size_t(Action::interact)];const auto& fire=page.table[size_t(Action::fire)];
+        if(!action.empty())lines.push_back({{action.front().input},labels[size_t(Action::knife)],false,true});
+        if(!action.empty() && !fire.empty())lines.push_back({{action.front().input,fire.front().input},labels[size_t(Action::grenade)]});
     } else {add({Action::knife});add({Action::grenade});}
     add({Action::pause});
     return lines;
@@ -152,7 +153,7 @@ PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),excepti
     }
     if(entry==0x801EC3AC) {   // the game looks a text up: r4 = its id
         const int gun=gun_text.load(std::memory_order_relaxed);   // the words follow the pictures
-        if(gun>=0)c.r[4]=device_text_id(c.r[4],device.lightgun ? DeviceText(gun) : device.gamepad || device.wiimote ? DeviceText::any : DeviceText::mouse);
+        if(gun>=0)c.r[4]=device_text_id(c.r[4],device.lightgun ? (gun_text_fits(c.r[4],shown()) ? DeviceText(gun) : DeviceText::gun_moved) : device.gamepad || device.wiimote ? DeviceText::any : DeviceText::mouse);
         return;
     }
     if(entry==0x8024F280) {object_=c.r[3];gate_=test_state_skip_tutorial(c);return;}   // original tutorial opener, r3 = tutorial object
@@ -220,7 +221,7 @@ PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),excepti
                     const auto bytes=memory(c).read(c.r[28],0xEC).subspan(0xB8,16);
                     const std::string pane(reinterpret_cast<const char*>(bytes.data()),size_t(std::find(bytes.begin(),bytes.end(),std::byte{})-bytes.begin()));
                     const int hint=pane=="hot_1P" ? gun_hints[0].load(std::memory_order_relaxed) : pane=="hot_2P" ? gun_hints[1].load(std::memory_order_relaxed) : -1;
-                    if(hint>=0) {
+                    if(hint>=0 && game_input_context(input_probe_snapshot(c,false))==InputContext::gameplay) {   // a page or a menu lies over the game's "reload", the port's pictures would lie over the page
                         description_=PromptDescription{Action::reload,{},{}};description_->device.lightgun=true;description_->gun_hint=uint8_t(hint);
                         checkpoint_=gx_prompt_checkpoint();
                     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "input_bindings.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -35,6 +36,7 @@ struct GunSettings {
     bool bottom_only=false;           // only the lower edge counts as off the screen; false: every edge
     uint32_t edge_size=5;             // percent of the screen's width and height that belongs to the edge (the gun's position stops at the edge, it never leaves the screen)
     bool recoil=true;                 // false: the slide never moves, for quiet play
+    Bindings bindings=default_gun_bindings();   // what the controls do, for both players' guns
     bool operator==(const GunSettings&) const=default;
 };
 constexpr uint32_t kGunEdgeMin=1,kGunEdgeMax=20;
@@ -47,14 +49,14 @@ struct GunOutput {
     float x=0,y=0;
     bool operator==(const GunOutput&) const=default;
 };
-struct GunPlay { bool gameplay=false; GunOffscreen offscreen=GunOffscreen::off; GunReload reload=GunReload::magazine; };   // gameplay: the magazine and the off-screen reload exist only while the game is played
-constexpr GunPlay gun_play(const GunSettings& s,unsigned player,bool gameplay) { return {gameplay,s.offscreen[player],s.reload[player]}; }
+struct GunPlay { bool gameplay=false; GunOffscreen offscreen=GunOffscreen::off; GunReload reload=GunReload::magazine;
+    uint32_t fire=1u<<unsigned(GunButton::trigger),weapon=1u<<unsigned(GunButton::stick); };   // gameplay: the magazine and the off-screen reload exist only while the game is played
+GunPlay gun_play(const GunSettings&,unsigned player,bool gameplay);   // fire, weapon: the buttons (a bit per GunButton) that shoot and that change the weapon
 class GunState {
 public:
     void feed(const GunReport&,uint64_t now_ns,const GunPlay&,const GunSettings&,std::vector<GunOutput>& out);
     void tick(uint64_t now_ns,const GunPlay&,const GunSettings&,std::vector<GunOutput>& out);   // once per loop, reports or not: a gun that is held still sends none
     void reset(std::vector<GunOutput>& out);        // the gun went away or the game stopped listening: everything held is let go, the magazine is in
-    void magazine_in() { magazine_out_=false; }     // the game changed the weapon
     bool magazine_out() const { return magazine_out_; }   // the gun cannot fire
 private:
     void reload(std::vector<GunOutput>& out);

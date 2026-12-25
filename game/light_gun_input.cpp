@@ -126,7 +126,6 @@ void LightGunInput::deliver(unsigned n,const Player& player,const GunScreen& scr
     if(input) for(const auto& o:out_) switch(o.kind) {
         case GunOutput::Kind::button:
             input->gun_fire_lock(state_[n].magazine_out());
-            if(o.button==GunButton::stick && o.down) state_[n].magazine_in();   // the next weapon has a magazine of its own
             input->host_button({PhysicalKind::gun_button,uint16_t(o.button)},o.down);
             if(o.down) ++activity_[n];
             break;
@@ -174,6 +173,11 @@ void LightGunInput::update(std::array<Player,kGunPlayers> players,bool active,co
         const bool gone=present_[n] && !status.players[n].present;
         present_[n]=status.players[n].present;
         if(fed_[n] && (gone || !active || fed_[n]!=players[n].input)) { quiet(n,fed_[n]); fed_[n]=nullptr; }
+    }
+    for(const auto& item:reports) {
+        const uint32_t before=std::exchange(captured_[item.player],item.report.buttons);
+        for(unsigned b=0;!active && !calibrating && capture_ && b<unsigned(GunButton::count);++b)
+            if((item.report.buttons&~before)&(1u<<b)) capture_({PhysicalKind::gun_button,uint16_t(b)},true);
     }
     if(!active) return;   // what arrived meanwhile never turns into a press
     for(const auto& item:reports) {

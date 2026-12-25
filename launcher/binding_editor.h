@@ -1,9 +1,9 @@
 #pragma once
 #include "input_bindings.h"
 namespace uc {
-// Which table the editor edits: the keyboard and mouse table (the Controls tab), the gamepad table or the Wii Remote table (the Controllers tab). Each table takes only
+// Which table the editor edits: the keyboard and mouse table (the Controls tab), the gamepad table or the Wii Remote table (the Controllers tab), or the light guns'. Each table takes only
 // its own inputs, has its own defaults, and the gamepad and Wii Remote tables have no modifier keys: a pressed button is a binding at once.
-enum class BindingTable:uint8_t { keyboard,gamepad,wiimote };
+enum class BindingTable:uint8_t { keyboard,gamepad,wiimote,lightgun };
 class BindingEditor {
 public:
     explicit BindingEditor(Bindings bindings=default_bindings(),BindingTable table=BindingTable::keyboard);
@@ -22,6 +22,7 @@ public:
 private:
     void capture(PhysicalInput);
     std::optional<std::string> validate(const Bindings&) const;
+    void settle() {if(table_==BindingTable::lightgun)keep_gun_reload(bindings_);}
     BindingTable table_;
     Bindings bindings_;
     std::optional<Action> capture_;

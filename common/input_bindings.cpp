@@ -131,7 +131,7 @@ Bindings default_wii_bindings() {
     result[size_t(Action::back)]={wii_button(7)};
     return result;
 }
-const Bindings& gun_bindings() {
+const Bindings& default_gun_bindings() {
     // GunButton codes: trigger 0, magazine release 1, front button 2, palm strike 3, stick press 4, rear button 5. The rear button is the remote's A: with a sweep of the gun it is the
     // knife, with the trigger a grenade (the keyboard table's special entries, as for every device).
     static const Bindings table=[] {
@@ -148,6 +148,11 @@ const Bindings& gun_bindings() {
         return t;
     }();
     return table;
+}
+void keep_gun_reload(Bindings& table) {
+    const Binding own{BindingKind::physical,{PhysicalKind::gun_button,kGunReload},{}};
+    for(auto& entries:table) std::erase(entries,own);
+    auto& reload=table[size_t(Action::reload)]; reload.insert(reload.begin(),own);
 }
 std::optional<std::string> validate_gun_bindings(const Bindings& bindings) { return validate(bindings,Device::gun); }
 std::optional<std::string> validate_bindings(const Bindings& bindings) { return validate(bindings,Device::keyboard); }

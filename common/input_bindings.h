@@ -48,8 +48,9 @@ Bindings default_wii_bindings();   // the Wii Remote table: only wii_button inpu
 std::optional<std::string> validate_wii_bindings(const Bindings&);
 // The tables as one for the resolver: per action the keyboard entries, then the gamepad entries and the Wii Remote entries that the earlier ones do not already list.
 Bindings merge_bindings(const Bindings& keyboard,const Bindings& pad,const Bindings& wii={},const Bindings& gun={});
-const Bindings& gun_bindings();   // what the light gun's controls do: one fixed table, like the original game's gun shell had
+const Bindings& default_gun_bindings();   // the light guns' table: only gun_button inputs, one table for both players
 std::optional<std::string> validate_gun_bindings(const Bindings&);
+void keep_gun_reload(Bindings&);   // puts kGunReload back in front of the reload action's entries: how the gun reloads is a setting of its own, a button only adds to it
 struct ActionEvent { Action action; bool down; float direction_x=0,direction_y=0; bool pulse=false; };
 // camera: the analog camera stick (gamepad), -127..127 per axis, x right and y up positive like InputSample::stick_x/stick_y; the camera_* actions stay digital and add to it.
 struct ActionFrame { uint64_t held=0,pressed=0,released=0,generation=0; std::array<ActionEvent,256> events{}; size_t count=0; std::array<int8_t,2> camera{}; };

@@ -72,6 +72,7 @@ constexpr DeviceTextRow kRows[]={
 {1537,gun,{"Hold the rear button  Α  down\nand sweep the gun to\nswing the knife and attack.","後ろのボタン  Α  を押したまま\n銃を振ることで\nナイフ攻撃を繰り出すことができます。","Maintenir le bouton arrière  Α  et\nbalayer avec le pistolet pour\nattaquer avec le couteau.","Halte den hinteren Knopf  Α  gedrückt\nund schwinge die Pistole,\num mit dem Messer anzugreifen.","Tieni premuto il pulsante posteriore  Α\ne muovi veloce la pistola\nper agitare il pugnale e attaccare.","Mantén pulsado el botón trasero  Α  y\nmueve rápidamente la pistola\npara mover el cuchillo y atacar."}},
 {1564,any,{"Press Η\nwhen \"Counterattack\" is\ndisplayed to attack the zombie.","[カウンター]と一緒に表示されている\nΗを押すことで\nカウンターアクションを発生させることができます。","Appuyez sur Η\nquand \"Contre-attaquer\"\napparaît pour attaquer un zombie.","Drücke bei der Anzeige von \"Gegenangriff\"\nΗ, um den\nZombie anzugreifen.","Quando viene visualizzato\nContrattacco, premi Η\nper attaccare lo zombi.","Pulsa Η\ncuando “Contraatacar” se muestre\nen pantalla para atacar al zombie."}},
 {1564,mouse,{"Shake the mouse\nwhen \"Counterattack\" is\ndisplayed to attack the zombie.","[カウンター]と一緒に表示されている\nマウスを振ることで\nカウンターアクションを発生させることができます。","Secouez la souris\nquand \"Contre-attaquer\"\napparaît pour attaquer un zombie.","Schüttel bei der Anzeige von \"Gegenangriff\"\ndie Maus, um den\nZombie anzugreifen.","Quando viene visualizzato\nContrattacco, scuoti il mouse\nper attaccare lo zombi.","Agita el ratón\ncuando “Contraatacar” se muestre\nen pantalla para atacar al zombie."}},
+{1537,gun_moved,{"Hold  Α  down\nand sweep the gun to\nswing the knife and attack.","Α  を押したまま\n銃を振ることで\nナイフ攻撃を繰り出すことができます。","Maintenir  Α  et\nbalayer avec le pistolet pour\nattaquer avec le couteau.","Halte  Α  gedrückt\nund schwinge die Pistole,\num mit dem Messer anzugreifen.","Tieni premuto  Α\ne muovi veloce la pistola\nper agitare il pugnale e attaccare.","Mantén pulsado  Α  y\nmueve rápidamente la pistola\npara mover el cuchillo y atacar."}},
 {1564,gun,{"Slap the magazine or shake the gun\nwhen \"Counterattack\" is\ndisplayed to attack the zombie.","[カウンター]の表示中に\nマガジンを叩くか、銃を振ることで\nカウンターアクションを発生させることができます。","Tapez le chargeur ou secouez le pistolet\nquand \"Contre-attaquer\"\napparaît pour attaquer un zombie.","Schlage bei der Anzeige von \"Gegenangriff\"\nauf das Magazin oder schüttel die Pistole,\num den Zombie anzugreifen.","Quando viene visualizzato Contrattacco,\ncolpisci il caricatore o scuoti la pistola\nper attaccare lo zombi.","Golpea el cargador o agita la pistola\ncuando “Contraatacar” se muestre\nen pantalla para atacar al zombie."}},
 {1580,any,{"If you have a second controller, another\nplayer can join the game.","コントローラが２つある場合、２人で\n同時にプレイができます。","Si vous possédez une deuxième\nmanette, un autre\njoueur peut se joindre à vous.","Wenn du einen zweiten Controller hast,\nkann ein weiterer Spieler mitmachen.","Se hai un secondo controller, un altro\ngiocatore può aggregarsi alla partita.","Si tienes un segundo mando, otro\njugador puede unirse a la partida."}},
 {1580,gun,{"If you have a second gun, another\nplayer can join the game.","銃が２つある場合、２人で\n同時にプレイができます。","Si vous possédez un deuxième\npistolet, un autre\njoueur peut se joindre à vous.","Wenn du eine zweite Pistole hast,\nkann ein weiterer Spieler mitmachen.","Se hai una seconda pistola, un altro\ngiocatore può aggregarsi alla partita.","Si tienes una segunda pistola, otro\njugador puede unirse a la partida."}},
@@ -109,10 +110,21 @@ std::span<const DeviceTextRow> device_text_rows() {return kRows;}
 uint32_t device_text_id(uint32_t id,DeviceText kind) {
     if(kind==any || id>=1u<<24)return id;
     if(!exists(id,kind)) {
-        if(kind<=gun || !exists(id,gun))return id;
+        if(kind<=gun || kind==gun_moved || !exists(id,gun))return id;
         kind=gun;
     }
     return id+(uint32_t(kind)<<24);
+}
+bool gun_text_fits(uint32_t id,const Bindings& table) {
+    const auto usual=[&](Action action) {const auto& now=table[size_t(action)];const auto& then=default_gun_bindings()[size_t(action)];return !now.empty() && now.front()==then.front();};
+    switch(id) {
+    case 1504: return usual(Action::fire);
+    case 1519: return usual(Action::weapon_next);
+    case 1564: return usual(Action::qte_shake);
+    case 1541: return usual(Action::fire) && usual(Action::interact);
+    case 1528: case 1533: case 1536: case 1537: case 1552: case 1584: return usual(Action::interact);
+    default: return true;
+    }
 }
 std::vector<uint8_t> with_device_texts(std::span<const uint8_t> file,std::string_view language) {
     const size_t at=column(language);

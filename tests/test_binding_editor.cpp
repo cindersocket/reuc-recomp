@@ -1,5 +1,7 @@
 #include "check.h"
 #include "binding_editor.h"
+#include <algorithm>
+#include <random>
 using namespace uc;
 static PhysicalInput key(uint16_t code) {return {PhysicalKind::key,code};}
 static PhysicalInput button(uint16_t code) {return {PhysicalKind::pad_button,code};}
@@ -24,6 +26,29 @@ static void wiimote_editor() {
     BindingEditor pad(default_pad_bindings(),BindingTable::gamepad); pad.begin_capture(Action::reload,true);
     pad.event(wii(3),true); CHECK(pad.capturing()==Action::reload);
     editor.begin_capture(Action::reload,true); editor.focus(false); CHECK(!editor.capturing());   // focus lost: the capture ends
+}
+// The light guns' table under random clicks and presses: it stays valid, holds nothing but the gun's inputs, and the reload the gun makes by itself is always the first entry and the only one.
+static void gun_editor() {
+    std::mt19937 random(5); BindingEditor editor(default_gun_bindings(),BindingTable::lightgun);
+    const Binding own{BindingKind::physical,{PhysicalKind::gun_button,kGunReload},{}};
+    for(int step=0;step<20000;++step) {
+        const auto action=Action(random()%unsigned(Action::count));const auto before=editor.bindings();
+        const PhysicalInput input{PhysicalKind(random()%7),uint16_t(random()%6)};
+        switch(random()%6) {
+        case 0: editor.begin_capture(action,random()%2); break;
+        case 1: case 2: {
+            const bool waiting=editor.capturing().has_value();editor.event(input,true);
+            CHECK((editor.bindings()!=before)<=(waiting && input.kind==PhysicalKind::gun_button));
+            if(waiting && input.kind==PhysicalKind::gun_button) CHECK(editor.capturing().has_value()==editor.error().has_value());   // refused (a button the action has, a key of the port): still waiting
+            break;
+        }
+        case 3: if(const auto count=editor.bindings()[size_t(action)].size()) editor.remove(action,random()%count); break;
+        case 4: editor.clear(action); break;
+        default: if(random()%20==0) {editor.restore_defaults();CHECK(editor.bindings()==default_gun_bindings());}
+        }
+        size_t reloads=0;for(const auto& entries:editor.bindings()) reloads+=std::count(entries.begin(),entries.end(),own);
+        CHECK(!validate_gun_bindings(editor.bindings()) && reloads==1 && editor.bindings()[size_t(Action::reload)].front()==own);
+    }
 }
 // The gamepad table: its own defaults and rule, only gamepad inputs are captured, and no modifier keys.
 static void gamepad_editor() {
@@ -57,7 +82,7 @@ static void gamepad_editor() {
     CHECK(keyboard.add(Action::fire,{BindingKind::physical,button(3),{}}));
 }
 int main() {
-    wiimote_editor();
+    wiimote_editor(); gun_editor();
     gamepad_editor();
     BindingEditor editor;
     editor.clear(Action::grenade); CHECK(editor.bindings()[size_t(Action::grenade)].empty());

@@ -10,7 +10,7 @@
 using namespace uc;
 namespace {
 constexpr const char* kLanguages[]={"us","jp","fr","ge","it","sp"};
-constexpr DeviceText kKinds[]={DeviceText::any,DeviceText::mouse,DeviceText::gun,DeviceText::gun_slap,DeviceText::gun_shoot_off,DeviceText::gun_aim_off};
+constexpr DeviceText kKinds[]={DeviceText::any,DeviceText::mouse,DeviceText::gun,DeviceText::gun_slap,DeviceText::gun_shoot_off,DeviceText::gun_aim_off,DeviceText::gun_moved};
 std::vector<std::string> split(const std::string& text) {
     std::vector<std::string> lines(1);
     for(const char c:text) if(c=='\n') lines.emplace_back(); else lines.back()+=c;

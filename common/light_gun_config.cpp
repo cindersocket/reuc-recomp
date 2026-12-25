@@ -16,7 +16,7 @@ std::optional<std::string> validate_light_gun(const GunSettings& s) {
     for(const auto r:s.reload) if(r>GunReload::button) return "invalid reload";
     for(const auto o:s.offscreen) if(o>GunOffscreen::aim) return "invalid offscreen";
     if(s.edge_size<kGunEdgeMin || s.edge_size>kGunEdgeMax) return "edge_size must be 1..20";
-    return {};
+    return validate_gun_bindings(s.bindings);
 }
 GunSettings light_gun_from_config(const ConfigDocument& document) {
     GunSettings s;
@@ -36,6 +36,10 @@ GunSettings light_gun_from_config(const ConfigDocument& document) {
         } else if(i.key()=="recoil") {
             if(!value.is_boolean()) invalid("recoil must be true or false");
             s.recoil=value.get<bool>();
+        } else if(i.key()=="bindings") {
+            try { s.bindings=bindings_from_json(value,s.bindings); } catch(const Json::exception& error) { invalid(error.what()); }
+            if(auto error=validate_gun_bindings(s.bindings)) invalid(*error);
+            keep_gun_reload(s.bindings);
         } else if(i.key()=="offscreen") {
             if(!value.is_array() || value.size()!=s.offscreen.size()) invalid("offscreen must list both players");
             for(size_t n=0;n<s.offscreen.size();++n) s.offscreen[n]=GunOffscreen(choice(value[n],kOffscreen,"offscreen"));
@@ -49,6 +53,6 @@ void store_light_gun(ConfigDocument& document,const GunSettings& s) {
     Json reload=Json::array();
     for(const auto r:s.reload) reload.push_back(kReloads[size_t(r)]);
     for(const auto o:s.offscreen) offscreen.push_back(kOffscreen[size_t(o)]);
-    document.properties["lightgun"]={{"reload",reload},{"offscreen",offscreen},{"edge",kEdges[s.bottom_only]},{"edge_size",s.edge_size},{"recoil",s.recoil}};
+    document.properties["lightgun"]={{"reload",reload},{"offscreen",offscreen},{"edge",kEdges[s.bottom_only]},{"edge_size",s.edge_size},{"recoil",s.recoil},{"bindings",bindings_to_json(s.bindings)}};
 }
 }

@@ -14,6 +14,7 @@ BindingTable table_of(PhysicalInput input) {
     case PhysicalKind::pad_button:
     case PhysicalKind::pad_axis: return BindingTable::gamepad;
     case PhysicalKind::wii_button: return BindingTable::wiimote;
+    case PhysicalKind::gun_button: return BindingTable::lightgun;
     default: return BindingTable::keyboard;
     }
 }
@@ -25,25 +26,27 @@ std::optional<std::string> BindingEditor::validate(const Bindings& bindings) con
     switch(table_) {
     case BindingTable::gamepad: return validate_pad_bindings(bindings);
     case BindingTable::wiimote: return validate_wii_bindings(bindings);
+    case BindingTable::lightgun: return validate_gun_bindings(bindings);
     default: return validate_bindings(bindings);
     }
 }
 std::optional<std::string> BindingEditor::add(Action action,const Binding& binding) {
     auto replacement=bindings_; replacement[index(action)].push_back(binding);
     error_=validate(replacement);
-    if(!error_)bindings_=std::move(replacement);
+    if(!error_) {bindings_=std::move(replacement);settle();}
     return error_;
 }
 void BindingEditor::remove(Action action,size_t entry) {
     auto& entries=bindings_[index(action)];
     if(entry>=entries.size())throw std::out_of_range("invalid binding index");
     entries.erase(entries.begin()+entry);
+    settle();
 }
 void BindingEditor::clear(Action action) {
-    bindings_[index(action)].clear(); if(capture_==action)cancel_capture();
+    bindings_[index(action)].clear(); settle(); if(capture_==action)cancel_capture();
 }
 void BindingEditor::restore_defaults() {
-    bindings_=table_==BindingTable::gamepad ? default_pad_bindings() : table_==BindingTable::wiimote ? default_wii_bindings() : default_bindings();
+    bindings_=table_==BindingTable::gamepad ? default_pad_bindings() : table_==BindingTable::wiimote ? default_wii_bindings() : table_==BindingTable::lightgun ? default_gun_bindings() : default_bindings();
     cancel_capture();
 }
 void BindingEditor::begin_capture(Action action,bool replace) {index(action);cancel_capture();capture_=action;replace_=replace;}
@@ -65,7 +68,7 @@ void BindingEditor::capture(PhysicalInput input) {
     if(replace_)entries.clear();
     entries.push_back({BindingKind::physical,input,std::move(modifiers)});
     error_=validate(replacement);
-    if(!error_) {bindings_=std::move(replacement);cancel_capture();}
+    if(!error_) {bindings_=std::move(replacement);settle();cancel_capture();}
 }
 void BindingEditor::event(PhysicalInput input,bool down) {
     if(!capture_ || table_of(input)!=table_)return;   // each table waits for its own device

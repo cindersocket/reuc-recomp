@@ -1,4 +1,5 @@
 #include "settings_menu.h"
+#include "panel_widgets.h"
 #include "frame_limit_cap.h"
 #include "dlss5_panel.h"
 #include "graphite.h"
@@ -61,7 +62,7 @@ void draw_reticle_sample(ImDrawList& draw,ImVec2 centre,float radius,const Retic
 }
 SettingsMenu::SettingsMenu(LiveSettings& live,std::string language,std::function<const FeatureReport*()> features,uint32_t monitor_width,uint32_t monitor_height,RendererBackend backend)
     : live_(live),language_(std::move(language)),features_(std::move(features)),monitor_width_(monitor_width),monitor_height_(monitor_height),backend_ui_(backend_ui(backend)),editor_(live.bindings()),pad_editor_(live.options().gamepad.bindings,BindingTable::gamepad),wii_editor_(live.options().wiimote.bindings,BindingTable::wiimote),
-      p2_editor_(live.options().player2.bindings),p2_pad_editor_(live.options().player2.gamepad.bindings,BindingTable::gamepad) {}
+      gun_editor_(live.options().light_gun.bindings,BindingTable::lightgun),p2_editor_(live.options().player2.bindings),p2_pad_editor_(live.options().player2.gamepad.bindings,BindingTable::gamepad) {}
 const char* SettingsMenu::tr(std::string_view key) const { return launcher::text(language_,key).data(); }
 void SettingsMenu::setup() {
     fonts_=ui::load_fonts(*ImGui::GetIO().Fonts);   // the previous menu context (if any) is gone: its atlas no longer reads the old bytes
@@ -131,12 +132,11 @@ void SettingsMenu::window_modal(float unit) {
     }
     ImGui::PopStyleVar();
 }
-// The light guns: what is plugged in and what is wrong with it, then how they reload.
-void SettingsMenu::light_gun_section(float unit) {
-    if(!host_view_.guns_supported) return;
+// The light guns: what is plugged in and what is wrong with it, how they reload, and what their buttons do.
+void SettingsMenu::light_guns_tab(float unit) {
+    if(gun_editor_.capturing() && ImGui::IsMouseClicked(ImGuiMouseButton_Left,false)) gun_editor_.cancel_capture();   // before the widgets: a click on a button starts a new capture
     auto options=current(); auto& gun=options.light_gun; const auto& guns=host_view_.guns;
-    ImGui::Dummy({0,14*unit});
-    ImGui::PushFont(fonts_.serif,heading_size_); ImGui::TextWrapped("%s",tr("gun_title")); ImGui::PopFont();
+    ImGui::Dummy({0,8*unit});
     ImGui::PushTextWrapPos(0);
     const auto problem=[&](const char* key) { ImGui::PushStyleColor(ImGuiCol_Text,{1,.52f,.52f,1}); ImGui::TextWrapped("%s",tr(key)); ImGui::PopStyleColor(); };
     for(unsigned n=0;n<kGunPlayers;++n) {
@@ -178,6 +178,17 @@ void SettingsMenu::light_gun_section(float unit) {
         if(launcher::slider_int("##gun_edge_size",size,int(kGunEdgeMin),int(kGunEdgeMax),"%d%%")) gun.edge_size=uint32_t(std::clamp(size,int(kGunEdgeMin),int(kGunEdgeMax)));
     }
     ImGui::PopItemWidth();
+    ImGui::Dummy({0,8*unit}); ImGui::Separator(); ImGui::Dummy({0,8*unit});
+    ImGui::TextUnformatted(tr("bindings")); ImGui::Dummy({0,6*unit});
+    // A change from outside is shown, as in the controllers' windows; the editor holds the table the player is editing.
+    if(!gun_editor_.capturing() && gun.bindings!=gun_editor_.bindings() && gun.bindings!=gun_seen_) gun_editor_=BindingEditor(gun.bindings,BindingTable::lightgun);
+    gun_seen_=gun.bindings;
+    static constexpr Action actions[]={Action::fire,Action::interact,Action::reload,Action::weapon_next,Action::weapon_previous,Action::knife,Action::grenade,Action::qte_shake,Action::pause,Action::confirm,Action::back};
+    panel_shared::bindings_rows(gun_editor_,actions,PadFamily::generic,unit,[this](std::string_view key) { return tr(key); });
+    ImGui::TextWrapped("%s",tr(gun_editor_.capturing() ? "gun_capture" : "gun_fixed_note"));
+    if(gun_editor_.error()) ImGui::TextWrapped("%s: %s",tr("rejected"),gun_editor_.error()->c_str());
+    if(ImGui::Button(tr("defaults"))) gun_editor_.restore_defaults();
+    if(!gun_editor_.capturing()) gun.bindings=gun_editor_.bindings();
     if(gun!=current().light_gun) pending_=options;
 }
 void SettingsMenu::build() {
@@ -217,6 +228,7 @@ void SettingsMenu::build() {
         if(backend_ui_.dlss5 && shown("dlss5") && current().dlss5_enabled && ImGui::BeginTabItem(tr("dlss5"))) { dlss5_tab(unit); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem(tr("menu_controls"))) { page("controls-page",[&] { controls_tab(unit); }); ImGui::EndTabItem(); }
         if(shown("pad_panel") && ImGui::BeginTabItem(tr("controllers"))) { page("controllers-page",[&] { controllers_tab(unit); }); ImGui::EndTabItem(); }
+        if(shown("light_guns") && host_view_.guns_supported && ImGui::BeginTabItem(tr("gun_title"))) { page("light-guns-page",[&] { light_guns_tab(unit); }); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem(tr("reticle"))) { reticle_tab(unit); ImGui::EndTabItem(); }
         if(mod_menu_) {   // mods: one manager tab; each mod's settings open in a window from there
             if(ImGui::BeginTabItem((mod_menu_->manager_title()+"###mods").c_str())) { page("mods-page",[&] { mod_menu_->manager_tab(unit); }); ImGui::EndTabItem(); }
@@ -541,7 +553,6 @@ void SettingsMenu::controllers_tab(float unit) {
     wii_panel_.heading=fonts_.serif; wii_panel_.heading_size=heading_size_; wii_panel_.control_width=.75f;
     options=current();   // the gamepad tab above may have queued a change: this one builds on it
     if(shown("wiimote") && wiimote_tab(wii_panel_,options.wiimote,wii_editor_,wii_status_ ? wii_status_() : WiimoteStatus{},unit,[this](std::string_view key) { return tr(key); })) pending_=options;
-    if(shown("light_guns")) light_gun_section(unit);
     const auto& second=second_view_;
     if(!second.available) return;   // local two-player play is off here (the Steam Deck, network play, a test run)
     // The second player: who it is, the command that sends the device back, the gamepad window of its own (its own table, sticks and gyro); the Wii Remote has no table of its own.

@@ -27,7 +27,7 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 | Front button on the side | Pause |
 | Palm strike or a fast sweep | When the game asks you to shake |
 
-**Calibration.** On the title screen, hold a gun's front button until the bar in the lower right corner is full. Or press **Calibrate the light guns** in the in-game menu (**Tab**), **Controllers**, **Light guns**. The guns of player 1 and player 2 take their turns; guns set to player 3 or 4 are left alone.
+**Calibration.** On the title screen, hold a gun's front button until the bar in the lower right corner is full. Or press **Calibrate the light guns** in the in-game menu (**Tab**), **Light guns**. The guns of player 1 and player 2 take their turns; guns set to player 3 or 4 are left alone.
 
 1. Stand far enough back for the gun to see all four sensors and pull the trigger. The front button skips this gun.
 2. Shoot the four targets: middle, top left, bottom right, top right. Keep aiming at the target after the shot until the next one appears: the gun measures just after the kick. You have 30 seconds.
@@ -36,10 +36,14 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 
 The game stands still meanwhile and no shot counts in it. The gun itself keeps the calibration, so it also holds in other programs. **Esc**, running out of time or unplugging before the last shot leaves the old one as it was. The slide kicks for each shot at a target, unless **Recoil** is off.
 
-**Reload** is in the in-game menu (**Tab**), **Controllers**, **Light guns**:
+**Reload** is in the in-game menu (**Tab**), **Light guns**:
 
 - For each player: **Drop the magazine, then slap it back in** (default), or **Just slap the magazine**.
 - Off the screen, for each player: **Shoot off the screen**, or **Point below the screen** (the gun does this one itself). Off by default. The magazine works as well.
+
+**Buttons.** The same page lists what each control does. Click an action and press a button on the gun, **+** adds a second one, **Clear all** removes them, and **Restore default bindings** brings the table above back. It applies at once, to both players' guns, and the prompts in the game follow. The stick always looks around, and the reload chosen above always works: a button for **Reload** is an extra. Joining as player 2 and calibrating stay on the front button.
+
+**The pistol.** With a gun in your hand, every pull of the trigger is a shot. The original makes the handguns wait about a quarter of a second between shots, which loses pulls. To keep the balance, the reload takes longer by the time your quick shots saved, so a magazine and its reload last about as long as before. Other weapons keep their own pace.
 
 **The game's own pages.** The training pages and the options name the controls you have in your hand: gun, mouse and keyboard, or gamepad. **Options**, **Controller Setup**, **Key Configuration** lists every control of each player and has three buttons per player:
 

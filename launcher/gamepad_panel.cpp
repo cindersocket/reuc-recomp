@@ -1,6 +1,7 @@
 #include "gamepad_panel.h"
 #include "panel_widgets.h"
 #include "input_prompts.h"
+#include "gun_glyphs.h"
 #include "pad_glyphs.h"
 #include "graphite.h"
 #include "imgui.h"
@@ -48,13 +49,17 @@ bool toggle(const char* label,bool& value,float unit) {   // the launcher's chec
     ImGui::PopStyleVar(3);
     return changed;
 }
-std::string input_name(PhysicalInput input,PadFamily family) { return pad_glyph_label(input,family); }
+std::string input_name(PhysicalInput input,PadFamily family,const PanelText& tr) {
+    static constexpr const char* gun[]={"gun_btn_trigger","gun_btn_release","gun_btn_front","gun_btn_strike","gun_btn_hat","gun_btn_rear","gun_btn_reload"};
+    return input.kind==PhysicalKind::gun_button && input.code<std::size(gun) ? tr(gun[input.code]) : pad_glyph_label(input,family);
+}
+float glyph_aspect(PhysicalInput input) { return input.kind==PhysicalKind::gun_button ? gun_glyph_aspect(input.code) : pad_glyph_aspect(input); }
 std::string binding_name(const Binding& binding,PadFamily family,const PanelText& tr) {
     if(binding.kind==BindingKind::interact_fire) return tr("interact_fire");
     if(binding.kind==BindingKind::interact_motion) return tr("interact_motion");
     if(binding.kind==BindingKind::qte_motion) return tr("rapid");
-    std::string text; for(auto modifier:binding.modifiers) text+=input_name(modifier,family)+" + ";
-    return text+input_name(binding.input,family);
+    std::string text; for(auto modifier:binding.modifiers) text+=input_name(modifier,family,tr)+" + ";
+    return text+input_name(binding.input,family,tr);
 }
 // One action's bindings as the controller's own pictures: "LT + A / B", the special kinds as words.
 std::vector<Piece> pieces(const std::vector<Binding>& entries,const PanelText& tr) {
@@ -72,10 +77,11 @@ std::vector<Piece> pieces(const std::vector<Binding>& entries,const PanelText& t
 void draw_pieces(ImDrawList& list,ImVec2 low,ImVec2 high,const std::vector<Piece>& parts,PadFamily family,const char* empty) {
     auto* font=ImGui::GetFont();
     const float font_size=ImGui::GetFontSize(),area=high.y-low.y;
-    float glyph=area*.78f;
+    const bool gun=std::any_of(parts.begin(),parts.end(),[](const Piece& p) {return p.input && p.input->kind==PhysicalKind::gun_button;});
+    float glyph=area*(gun ? .98f : .78f);   // the gun's pictures are finer
     auto width_of=[&](float height) {
         float total=0;
-        for(const auto& part:parts) total+=(part.input ? pad_glyph_aspect(*part.input)*height : font->CalcTextSizeA(font_size,FLT_MAX,0,part.text.c_str()).x)+font_size*.35f;
+        for(const auto& part:parts) total+=(part.input ? glyph_aspect(*part.input)*height : font->CalcTextSizeA(font_size,FLT_MAX,0,part.text.c_str()).x)+font_size*.35f;
         return total-font_size*.35f;
     };
     if(parts.empty()) {
@@ -89,8 +95,9 @@ void draw_pieces(ImDrawList& list,ImVec2 low,ImVec2 high,const std::vector<Piece
     list.PushClipRect(low,high,true);
     for(const auto& part:parts) {
         if(part.input) {
-            const float w=pad_glyph_aspect(*part.input)*glyph;
-            draw_pad_glyph(list,{x,(low.y+high.y-glyph)/2},{w,glyph},*part.input,family);
+            const float w=glyph_aspect(*part.input)*glyph;
+            if(part.input->kind==PhysicalKind::gun_button) draw_gun_glyph(list,{x,(low.y+high.y-glyph)/2},{w,glyph},part.input->code,PromptStyle::sculpted);
+            else draw_pad_glyph(list,{x,(low.y+high.y-glyph)/2},{w,glyph},*part.input,family);
             x+=w+font_size*.35f;
         } else {
             const auto size=font->CalcTextSizeA(font_size,FLT_MAX,0,part.text.c_str());
@@ -136,7 +143,12 @@ void bindings_rows(BindingEditor& editor,std::span<const Action> actions,PadFami
         if(ImGui::Button("##bind",{width,0})) editor.begin_capture(action,true);
         if(waiting) ImGui::PopStyleColor();
         const ImVec2 low=ImGui::GetItemRectMin(),high=ImGui::GetItemRectMax();
-        draw_pieces(*ImGui::GetWindowDrawList(),low,high,waiting ? std::vector<Piece>{} : pieces(entries,tr),family,waiting ? "…" : tr("unbound"));
+        auto parts=waiting ? std::vector<Piece>{} : pieces(entries,tr);
+        if(parts.size()==1 && parts[0].input && parts[0].input->kind==PhysicalKind::gun_button) {   // which control lights up is easier to read with its name
+            const auto name=input_name(*parts[0].input,family,tr);
+            if(ImGui::CalcTextSize(name.c_str()).x+glyph_aspect(*parts[0].input)*(high.y-low.y)+ImGui::GetFontSize()<high.x-low.x) parts.push_back({name,{}});
+        }
+        draw_pieces(*ImGui::GetWindowDrawList(),low,high,parts,family,waiting ? "…" : tr("unbound"));
         if(ImGui::IsItemHovered()) {
             std::string names; for(const auto& entry:entries) {if(!names.empty())names+=", ";names+=binding_name(entry,family,tr);}
             launcher::tooltip(names.empty() ? tr("unbound") : names.c_str());
@@ -203,7 +215,7 @@ bool modal(GamepadPanelState& state,GamepadSettings& s,BindingEditor& editor,con
     if(s.gyro.mode==GyroMode::hold) {
         ImGui::TextUnformatted(tr("gyro_hold_button"));
         std::vector<std::string> names; int index=0;
-        for(size_t i=0;i<kHoldChoices.size();++i) {names.push_back(input_name(kHoldChoices[i],family)); if(kHoldChoices[i]==s.gyro_hold) index=int(i);}
+        for(size_t i=0;i<kHoldChoices.size();++i) {names.push_back(input_name(kHoldChoices[i],family,tr)); if(kHoldChoices[i]==s.gyro_hold) index=int(i);}
         if(combo("##gyro-hold",names[size_t(index)],names,index,width,state.combo_unit)) {s.gyro_hold=kHoldChoices[size_t(index)];changed=true;}
         gap(unit);
     }

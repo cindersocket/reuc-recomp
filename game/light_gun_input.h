@@ -1,4 +1,5 @@
 #pragma once
+#include "input_bindings.h"
 #include "light_gun_rack.h"
 #include "light_gun_transport.h"
 #include <atomic>
@@ -26,6 +27,7 @@ public:
     // second player's gun while it plays for nobody; returns the input it feeds from then on, or null.
     void update(std::array<Player,kGunPlayers> players,bool active,const GunScreen&,const GunSettings&,const std::function<Player()>& joining={});
     void ammo(bool drive,const std::array<GunAmmo,kGunPlayers>&);   // before update(): what the guns' slide and lights show; drive=false leaves both to the gun
+    void capture_sink(std::function<void(PhysicalInput,bool)> sink) { capture_=std::move(sink); }   // from update(): the presses while the guns play for nobody, for the menu that assigns buttons
     void inject(unsigned player,const GunReport&,uint64_t now_ns);   // the test harness's gun: the same path as a real one's reports
     GunStatus status() const;
     bool playing(unsigned player) const { return fed_[player]!=nullptr; }   // its gun feeds the game now (main thread)
@@ -62,6 +64,7 @@ private:
     std::array<GunReport,kGunPlayers> pointed_{};   // under mutex_
     std::array<uint64_t,kGunPlayers> pointed_at_{}; // under mutex_
     bool offer_=false,offered_=false,hold_done_=false; std::array<GunHold,kGunPlayers> hold_; std::array<bool,kGunPlayers> front_taken_{};   // main thread
+    std::function<void(PhysicalInput,bool)> capture_; std::array<uint32_t,kGunPlayers> captured_{};   // main thread
     std::array<GunState,kGunPlayers> state_;
     std::array<NativeInput*,kGunPlayers> fed_{};
     std::array<bool,kGunPlayers> present_{};

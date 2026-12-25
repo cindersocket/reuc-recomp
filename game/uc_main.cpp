@@ -640,6 +640,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     input2.bindings(options.player2.bindings);   // the second player: own mouse and gamepad tables, the first player's Wii Remote table
     input2.pad_settings(options.player2.gamepad);
     input2.wiimote_settings(options.wiimote);
+    input.gun_bindings(options.light_gun.bindings); input2.gun_bindings(options.light_gun.bindings);
     input2.pointer_smoothing(options.pointer_smoothing/100.f);
     input2.reload_zone(options.reload_zone,options.reload_zone_size/100.f);
     uc::HostInput host_input;
@@ -794,7 +795,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         prompts_pad=false;
         if(prompts_gun()) {   // whatever control type is chosen: it says which of the other devices to show
             uc::PromptDevice gun; gun.lightgun=true;
-            uc::prompt_hooks_set_gamepad(uc::gun_bindings(),gun);
+            uc::prompt_hooks_set_gamepad(options.light_gun.bindings,gun);
             return;
         }
         if(wii_last_used && pad.type==uc::ControlType::automatic && options.wiimote.enabled && ((wiimote && wiimote->status().connected) || (wiimote2 && wiimote2->status().connected))) {
@@ -1180,7 +1181,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         targets.wiimote=[&](const uc::WiimoteSettings& settings) { options.wiimote=settings; input.wiimote_settings(settings); input2.wiimote_settings(settings); refresh_prompt_device(); };
         targets.fov=[&](uint32_t percent) { options.fov=percent; if(!options.netplay && !fov_fixed) uc::set_view_fov(percent); };   // a network game keeps the host's value agreed at the start
         targets.auto_qte=[&](bool on) { options.auto_qte=on; if(!options.netplay) uc::game_input_set_auto_qte(on); };   // a network game keeps the host's value agreed at the start
-        targets.light_gun=[&](const uc::GunSettings& settings) { options.light_gun=settings; };   // the main loop hands it to the guns
+        targets.light_gun=[&](const uc::GunSettings& settings) { options.light_gun=settings; input.gun_bindings(settings.bindings); input2.gun_bindings(settings.bindings); refresh_prompt_device(); };   // the main loop hands the rest to the guns
         if(!controlled) targets.window=change_window=[&](uc::WindowMode mode,const std::string& key) {
             if(gun_screen && mode==uc::WindowMode::windowed) mode=uc::WindowMode::borderless;
             const WindowChange before{options.window_mode,options.display,std::chrono::steady_clock::now()+std::chrono::seconds(10)};
@@ -1235,6 +1236,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             [&mod_menu](const std::string& id) { return mod_menu.dll_hash(id); }},[&mod_menu] { mod_menu.registry_changed(); });   // the Deck menu's Mods page: the launcher's rows over the live mods
         settings_menu->set_pad_status([&] { return gamepad ? gamepad->status() : uc::PadStatus{}; });
         if(gamepad) gamepad->capture_sink([&](uc::PhysicalInput pad_input,bool down) { if(deck_menu) deck_menu->pad_capture(pad_input,down); else settings_menu->pad_capture(pad_input,down); });   // the menu's gamepad window waits for a pad press
+        if(light_guns) light_guns->capture_sink([&](uc::PhysicalInput gun_input,bool down) { settings_menu->gun_capture(gun_input,down); });
         settings_menu->set_wii_status([&] {   // the first player's remote may be either reader's: connected when one is
             uc::WiimoteStatus status=wiimote ? wiimote->status() : uc::WiimoteStatus{};
             if(wiimote2) { const auto other=wiimote2->status(); status.connected|=other.connected; status.has_nunchuk|=other.has_nunchuk; if(status.error.empty()) status.error=other.error; }
@@ -1696,7 +1698,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     for(unsigned n=0;n<2;++n) {
                         uc::ControlPage page;
                         if(page_guns[n]) {
-                            page.device.lightgun=true; page.table=uc::gun_bindings();
+                            page.device.lightgun=true; page.table=now.light_gun.bindings;
                             page.gun_reload=uc::gun_reload_picture(now.light_gun,n); page.choice=uc::gun_choice(now.light_gun,n);
                         } else if(n || prompts_pad) {   // a second player without a gun: a gamepad, the usual one
                             const auto& pad=n ? now.player2.gamepad : now.gamepad;

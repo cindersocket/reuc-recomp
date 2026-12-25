@@ -340,6 +340,17 @@ def lightgun_rs3(g, args):
         if g.frame["aim"] == first:
             g.fail(f"the pointer stays at {first} when the gun moves", "gun aim")
         shot()
+    with g.step("every_pull_fires"):   # a handgun shoots as fast as the trigger is pulled, eight times a second here, and once for a trigger that is held
+        steps.wait_gameplay(g, stable_ticks=1)
+        full = magazine()
+        for _ in range(8):
+            g.gun(x, y, "trigger"); time.sleep(.06); g.gun(x, y); time.sleep(.06)
+        g.advance(6)
+        if full - magazine() != 8:
+            g.fail(f"8 pulls, {full - magazine()} shots", "fast fire")
+        g.gun(x, y, "trigger"); g.advance(90); g.gun(x, y); g.advance(6)
+        if full - magazine() != 9:
+            g.fail(f"a held trigger fired {full - magazine() - 8} times", "held trigger")
     with g.step("fire_until_empty"):
         steps.wait_gameplay(g, stable_ticks=1)
         for _ in range(60):
@@ -492,7 +503,7 @@ def lightgun_calibration(g, args):
             g.fail(f"the calibration's buttons left the title screen for {screen_of(g.frame)}", "title")
     with g.step("from_the_menu"):
         g.host_key(g.INSERT); g.wait(lambda f: f["menu_open"], seconds=5, awaited="the menu")
-        g.menu_click(*MAC_CONTROLLERS_TAB); g.advance(10); shot()
+        g.menu_click(*LIGHT_GUNS_TAB); g.advance(10); shot()
         g.menu_click(*CALIBRATE_BUTTON); stage(READY, "turn of the first player", player=0)
         g.host_key(g.ESCAPE); stage(IDLE, "end after Esc")
         g.wait(lambda f: f["menu_open"], seconds=5, awaited="the menu again"); shot()
@@ -506,7 +517,35 @@ def lightgun_calibration(g, args):
     return result
 
 
-MAC_CONTROLLERS_TAB, CALIBRATE_BUTTON = (652, 83), (490, 445)   # in a 1280x720 window with the Mac's fonts and two guns connected
+def lightgun_buttons(g, args):
+    """The light guns' tab of the menu: the shot is assigned to the rear button by pressing it, and in the game that button fires and the trigger does not; then the defaults come back."""
+    reach_gameplay(g, args.chapter)
+    g.set_speed(1)
+    result, x, y = {"captures": []}, .42, .5
+    magazine = lambda: g.frame["player"]["magazine"]
+    def shots(button):
+        before = magazine()
+        g.gun_press(button, x, y); g.advance(20)
+        return before - magazine()
+    def assign(button):
+        g.host_key(g.INSERT); g.wait(lambda f: f["menu_open"], seconds=5, awaited="the menu")
+        g.menu_click(*LIGHT_GUNS_TAB); g.advance(10)
+        g.menu_click(*FIRE_ROW); g.advance(5)
+        g.gun_press(button, x, y); g.advance(10)
+        result["captures"].append(g.capture())
+        g.host_key(g.ESCAPE); g.wait(lambda f: not f["menu_open"], seconds=5, awaited="the menu closed")
+        g.gun(x, y); steps.wait_gameplay(g, stable_ticks=5)
+    g.host_aim(0, 0); g.gun(x, y); g.advance(10)
+    steps.wait_gameplay(g, stable_ticks=1)
+    for step, button, other in (("rear_button_fires", "rear", "trigger"), ("trigger_fires", "trigger", "rear")):
+        with g.step(step):
+            assign(button)
+            if shots(other) or shots(button) != 1:
+                g.fail(f"the {button} button was assigned to the shot, the magazine is at {magazine()}", "assigned button")
+    return result
+
+
+LIGHT_GUNS_TAB, CALIBRATE_BUTTON, FIRE_ROW = (745, 83), (490, 173), (651, 617)   # in a 1280x720 window with the Mac's fonts and two guns connected
 
 
 def coop(g, args):
@@ -1988,6 +2027,7 @@ SCENARIOS["damage_draws"] = damage_draws
 SCENARIOS["lightgun_rs3"] = lightgun_rs3
 SCENARIOS["lightgun_two"] = lightgun_two
 SCENARIOS["lightgun_calibration"] = lightgun_calibration
+SCENARIOS["lightgun_buttons"] = lightgun_buttons
 SCENARIOS["wiimote"] = wiimote
 SCENARIO_PREPARE = {"arc_member": prepare_arc_member, "movie_replace": prepare_movie_replace}   # run before the game starts: writes what the scenario needs; a returned text means 'skip'
 SCENARIO_MOD_SETTINGS = {"inspector_live": {"inspector": {"log_every": 1}}, "randomizer_live": {"randomizer": {"seed": 1, "strength": 100, "start_weapon": True}}}   # stored settings of the mods a scenario installs

@@ -55,6 +55,7 @@ public:
     void pad_reset() override;   // the keyboard and mouse are untouched
     // The Wii Remote: the IR pointer (smoothed, never a swing), the nunchuk stick as the analog camera, swings as knife and shake input, its buttons through host_button.
     void wiimote_settings(const WiimoteSettings&);   // smoothing and the binding table; throws std::invalid_argument for an invalid set
+    void gun_bindings(const Bindings&);   // the light guns' table
     void host_wii_pointer(float x,float y,uint64_t timestamp_ns) override;
     void host_wii_stick(float x,float y) override;
     void host_wii_motion(float dx,float dy,uint64_t timestamp_ns) override;
@@ -135,6 +136,7 @@ private:
     Bindings keyboard_=default_bindings();
     GamepadSettings pad_;
     WiimoteSettings wii_;
+    Bindings gun_=default_gun_bindings();
     std::array<float,2> wii_stick_{};   // the nunchuk stick, -1..1, y down positive
     std::array<float,2> gun_stick_{};
     bool gun_aims_=false,fire_locked_=false,fire_blocked_=false,fire_shown_=false;   // gun_aims_: the pointer was last moved by a gun, whose own off-screen rules replace the reload zone; fire_shown_: the game takes the trigger for held

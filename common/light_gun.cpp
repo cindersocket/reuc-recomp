@@ -30,6 +30,14 @@ std::optional<GunReport> parse_gun_report(std::span<const uint8_t> r) {
     if(r[0]==2 && r.size()>=2) { out.mode=GunMode::mouse; return out; }
     return std::nullopt;
 }
+GunPlay gun_play(const GunSettings& s,unsigned player,bool gameplay) {
+    const auto buttons=[&](Action action) {
+        uint32_t mask=0;
+        for(const auto& b:s.bindings[size_t(action)]) if(b.input.kind==PhysicalKind::gun_button && b.input.code<unsigned(GunButton::count)) mask|=1u<<b.input.code;
+        return mask;
+    };
+    return {gameplay,s.offscreen[player],s.reload[player],buttons(Action::fire),buttons(Action::weapon_next)|buttons(Action::weapon_previous)};
+}
 bool gun_off_screen(float x,float y,const GunSettings& s) {
     const float edge=s.edge_size/100.f;
     return y>=1-edge || (!s.bottom_only && (y<=edge || x<=edge || x>=1-edge));
@@ -59,12 +67,14 @@ void GunState::feed(const GunReport& r,uint64_t now,const GunPlay& play,const Gu
         x_=r.x; y_=r.y;
         if(held_) waiting_=true; else out.push_back({GunOutput::Kind::aim,{},false,x_,y_});   // before the buttons: a shot goes where the gun points now
     }
-    bool shot=pressed&bit(GunButton::trigger);
-    if(shot && off_ && play.gameplay && play.offscreen==GunOffscreen::shoot) { reload(out); shot=false; }   // the game never sees that shot
+    uint32_t down=pressed;                         // what the game is told
+    if(!blow || own) down&=~bit(GunButton::strike);
+    if(play.gameplay && (down&play.weapon)) magazine_out_=false;   // the next weapon has a magazine of its own
+    if((down&play.fire) && off_ && play.gameplay && play.offscreen==GunOffscreen::shoot) { reload(out); down&=~play.fire; }   // the game never sees that shot
     for(unsigned b=0;b<unsigned(GunButton::count);++b) {
         const auto button=GunButton(b);
         if(released&bit(button)) send(button,false,out);
-        if((pressed&bit(button)) && (button!=GunButton::trigger || shot) && (button!=GunButton::strike || (blow && !own))) send(button,true,out);
+        if(down&bit(button)) send(button,true,out);
     }
     if(r.stick!=stick_) { stick_=r.stick; out.push_back({GunOutput::Kind::stick,{},false,float(stick_[0]),float(stick_[1])}); }
 }

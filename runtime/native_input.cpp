@@ -139,7 +139,7 @@ void NativeInput::bindings(const Bindings& bindings) {
     try { install_bindings(); } catch(...) { keyboard_=std::move(previous); throw; }
 }
 void NativeInput::install_bindings() {
-    const auto merged=merge_bindings(keyboard_,pad_.bindings,wii_.bindings,gun_bindings());
+    const auto merged=merge_bindings(keyboard_,pad_.bindings,wii_.bindings,gun_);
     auto game=merged,service=merged;
     for(size_t i=0;i<merged.size();++i) {
         if(i==size_t(Action::menu) || i==size_t(Action::speed_up)) { game[i].clear(); service[i].clear(); continue; }   // host keys (game/host_keys.h, the speed key in uc_main): neither the game nor the service table sees them
@@ -180,6 +180,12 @@ void NativeInput::wiimote_settings(const WiimoteSettings& settings) {
     std::lock_guard lock(mutex_);
     auto previous=wii_; wii_=settings;
     try { install_bindings(); } catch(...) { wii_=std::move(previous); throw; }
+}
+void NativeInput::gun_bindings(const Bindings& table) {
+    if(auto error=validate_gun_bindings(table))throw std::invalid_argument(*error);
+    std::lock_guard lock(mutex_);
+    auto previous=gun_; gun_=table;
+    try { install_bindings(); } catch(...) { gun_=std::move(previous); throw; }
 }
 void NativeInput::host_wii_pointer(float x,float y,uint64_t) {
     if(!std::isfinite(x) || !std::isfinite(y) || std::abs(x)>1 || std::abs(y)>1)throw std::invalid_argument("invalid Wii Remote pointer");
