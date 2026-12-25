@@ -1,5 +1,6 @@
 """Scenarios: each takes (Game, argparse.Namespace) and returns a result dict; failures raise StepFailed."""
 from . import steps
+from .menus import TARGETS, screen_of
 
 ROUTE = ["title_start", "save_slot_1", "scenario_train", "chapter_1", "character_rebecca", "loadout_confirm", "start_yes"]
 
@@ -320,7 +321,7 @@ def wiimote(g, args):
     return result
 
 
-def lightgun(g, args):
+def lightgun_rs3(g, args):
     """The light gun from its USB reports on: aiming, firing until empty, the game's own "reload" prompt, a dry trigger, and the reload by magazine release and palm strike."""
     reach_gameplay(g, args.chapter)
     g.set_speed(1)
@@ -358,6 +359,88 @@ def lightgun(g, args):
         g.gun_press("strike", x, y); g.advance(8); shot()
         g.wait(lambda f: f["player"]["magazine"] > 0, seconds=10, awaited="a full magazine after the strike")
         g.advance(20); shot()
+    return result
+
+
+def lightgun_two(g, args):
+    """Two light guns and nothing else, from the title on: the first gun chooses in the menus with its trigger, the second joins with its front button, both choose a character and
+    confirm their equipment, and in the mission each gun aims, fires and reloads for its own player only."""
+    result = {"captures": []}
+    shot = lambda: result["captures"].append(g.capture())
+    with g.step("skip_movies"):
+        steps.skip_movies(g)
+    g.set_speed(2)
+    with g.step("measure_the_window"):   # the gun aims at the monitor, the window is somewhere on it: two points give the way back from the game's pointer
+        g.host_aim(0, 0)
+        seen = []
+        for x, y in ((.45, .45), (.55, .55)):
+            for _ in range(3):
+                g.gun(x, y); g.advance(6)
+            seen.append(list(g.frame["aim"]))
+        slope = [(seen[1][i] - seen[0][i]) / .1 for i in (0, 1)]
+        if min(slope) <= .1:
+            g.fail(f"the pointer does not follow the gun in the menu: {seen}", "gun aim in the menu")
+        at = lambda x, y: (.45 + (x - seen[0][0]) / slope[0], .45 + (y - seen[0][1]) / slope[1])
+    def pull(x, y, player=0):
+        spot = at(x, y)
+        for _ in range(2):
+            g.gun(*spot, player=player); g.advance(8)
+        g.gun_press("trigger", *spot, ticks=8, player=player); g.advance(20)
+    def until(screen, presses, tries=30):
+        for _ in range(tries):
+            if screen_of(g.frame) == screen:
+                return
+            for x, y, player in presses:
+                pull(x, y, player)
+        if screen_of(g.frame) != screen:
+            shot(); g.fail(f"the guns do not get from {screen_of(g.frame)} to {screen}", screen)
+    def choose(target):
+        t = TARGETS[target]
+        until(t.next, [(t.x, t.y, 0)])
+    with g.step("first_gun_menus"):
+        choose("title_start"); choose("save_slot_1")
+    with g.step("second_gun_joins"):
+        g.gun(.5, .5, player=1); g.advance(40)   # plugged in and switched
+        g.gun_press("front", player=1); g.advance(40)
+        shot()
+    with g.step("chapter"):
+        choose("scenario_train"); choose("chapter_1")
+        g.advance(120)
+    with g.step("both_characters"):
+        until("loadout", [(-.3, -.1, 0), (.3, -.1, 1)]); shot()
+    with g.step("both_loadouts"):
+        until("start_dialog", [(.625, .4, 0), (.625, .4, 1)])
+    with g.step("start"):
+        until("mission", [(-.35, .2, 1), (-.35, .2, 0)])
+        steps.wait_gameplay(g)
+        g.wait(lambda f: f["player2"]["valid"], seconds=20, awaited="a second player in the game")
+    g.set_speed(1)
+    loads = lambda: [g.frame[p]["magazine"] for p in ("player", "player2")]
+    with g.step("each_gun_its_own_player"):
+        g.host_aim(0, 0)
+        for player in (0, 1):
+            steps.wait_gameplay(g, stable_ticks=1)
+            x, y = at(-.3 if player == 0 else .3, 0)
+            for _ in range(2):
+                g.gun(x, y, player=player); g.advance(8)
+            before = loads()
+            for _ in range(3):
+                g.gun_press("trigger", x, y, player=player); g.advance(12)
+            after = loads()
+            if after[player] >= before[player] or after[1 - player] != before[1 - player]:
+                g.fail(f"gun {player + 1} fired: magazines {before} -> {after}", "own weapon")
+        aims = g.frame["aim"], g.frame["aim2"]
+        if not aims[0][0] < -.2 < .2 < aims[1][0]:
+            g.fail(f"the pointers are not where their guns point: {aims}", "own pointer")
+        shot()
+    with g.step("each_gun_reloads"):
+        for player in (0, 1):
+            x, y = at(-.3 if player == 0 else .3, 0)
+            before = loads()
+            g.gun_press("release", x, y, player=player); g.advance(12)
+            g.gun_press("strike", x, y, player=player)
+            g.wait(lambda f: loads()[player] > before[player], seconds=15, awaited=f"a full magazine for player {player + 1}")
+        shot()
     return result
 
 
@@ -1815,7 +1898,8 @@ SCENARIOS["coop"] = coop
 SCENARIOS["game_over"] = game_over
 SCENARIOS["pointer_range"] = pointer_range
 SCENARIOS["damage_draws"] = damage_draws
-SCENARIOS["lightgun"] = lightgun
+SCENARIOS["lightgun_rs3"] = lightgun_rs3
+SCENARIOS["lightgun_two"] = lightgun_two
 SCENARIOS["wiimote"] = wiimote
 SCENARIO_PREPARE = {"arc_member": prepare_arc_member, "movie_replace": prepare_movie_replace}   # run before the game starts: writes what the scenario needs; a returned text means 'skip'
 SCENARIO_MOD_SETTINGS = {"inspector_live": {"inspector": {"log_every": 1}}, "randomizer_live": {"randomizer": {"seed": 1, "strength": 100, "start_weapon": True}}}   # stored settings of the mods a scenario installs

@@ -746,7 +746,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         pointer_backend=uc::make_evdev_pointer_backend();
 #endif
     }
-    uc::CoopSession coop({input,input2,gamepad ? &*gamepad : nullptr,{wiimote ? &*wiimote : nullptr,wiimote2 ? &*wiimote2 : nullptr},pointer_backend.get()},coop_enabled);
+    uc::CoopSession coop({input,input2,gamepad ? &*gamepad : nullptr,{wiimote ? &*wiimote : nullptr,wiimote2 ? &*wiimote2 : nullptr},pointer_backend.get()},second_available);   // in a harness run only its simulated light gun can join: no other device is read there
     coop.sensitivity(options.mouse_sensitivity);
     std::optional<uc::LightGunInput> light_guns;   // the RS3 light guns, for a player's window only
     uc::TestGuns test_guns;                        // in a harness run: simulated ones, never the guns of whoever sits at this computer
@@ -1431,7 +1431,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         ++profile_loops;
         if (!options.headless) {
             sync_overlay();
-            if(coop_enabled) {   // what the game is doing now, before this loop's events go through the session: only a press during play joins a second player
+            if(second_available) {   // what the game is doing now, before this loop's events go through the session: only a press during play joins a second player
                 int coop_width=0,coop_height=0;
                 SDL_GetWindowSizeInPixels(window.get(),&coop_width,&coop_height);
                 const auto context=input.current_context();
@@ -1504,7 +1504,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 if (event.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED) renderer.hdr_state_changed();   // Windows HDR toggled or the window moved to another display
                 if(event.type==SDL_EVENT_KEY_DOWN) coop.note_keyboard();   // a keyboard player aims with a mouse: see CoopSession
 #ifdef _WIN32
-                coop.sdl_mouse(event);   // SDL's mouse id is the Raw Input device handle there: the mice tell themselves apart while the pointer backend is not listening
+                if(!controlled) coop.sdl_mouse(event);   // SDL's mouse id is the Raw Input device handle there: the mice tell themselves apart while the pointer backend is not listening
 #endif
                 if(controlled) { if(gamepad) gamepad->event(event,nullptr); continue; }   // with UC_TEST_REAL_PAD the pad opens and streams its gyro like in a player's run, but hands the game nothing
 #ifndef _WIN32
