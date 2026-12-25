@@ -320,6 +320,10 @@ private:
     std::array<float,3> rt_key_direction_=kRtOverheadDirection;   // the synthetic key light's view-space direction, turned with the camera so that it stands still in the world
     bool rt_shadow_traced_=false, rt_shadow_ran_last_=false;   // traced: the signal image holds a frame's trace; ran_last: the previous frame denoised (else the history is stale)
     VkBufferUsageFlags rt_input_usage() const { return ray_tracing_ ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0; }   // mesh and palette buffers the AS builder reads
+    struct SlotFiller { VkImage image=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE; VkImageView view=VK_NULL_HANDLE; };
+    std::array<SlotFiller,2> slot_fillers_{};   // stand-ins for the motion and G-buffer attachments (AttachmentSlots::filled)
+    VkExtent2D slot_filler_extent_{};
+    bool fill_slots_=false;
     bool motion_outputs_=false;   // upscaling: pipelines carry the motion attachment and the jitter (smoke.motion.*.spv)
     // Upscaling: the 3D scene of a guest frame renders into these internal-resolution targets up to the scene boundary, then the upscaler
     // fills efb_ and the rest of the frame (post chain, HUD) draws into efb_ at output resolution.
@@ -397,6 +401,8 @@ private:
     std::chrono::steady_clock::time_point last_upscale_{};
     std::array<VkSampler,256> scene_samplers_{};   // texture_samplers_ with the upscaling mip bias, for scene draws
     void destroy_scene_targets();
+    void make_slot_fillers(VkExtent2D extent);
+    void destroy_slot_fillers();
     // Ends the scene of this frame: reconstructs scene_color_ into efb_, carries the scene depth into depth_ for the draws after it.
     void record_upscale(VkCommandBuffer command, bool black_output);
     void configure_generation();

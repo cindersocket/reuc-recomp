@@ -7,6 +7,7 @@
 #include "texture_replacement.h"
 #include "post_effects.h"
 #include "vulkan_renderer.h"
+#include "attachment_slots.h"
 #include "render_scale.h"
 #include "copy_scale.h"
 #include "rebuild_gate.h"
@@ -301,19 +302,19 @@ void VulkanRenderer::initialize(SDL_Window* window, bool validation, const std::
             device_extensions.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);   // dependency of the low-latency extension Streamline enables
     }
     std::fprintf(stderr,"Vulkan fullscreen policy: %s\n",disallow_exclusive_ ? "exclusive disallowed" : exclusive_fullscreen ? "driver default (exclusive requested)" : "driver default (extension unavailable)");
-    // Upscaling: pipelines with the motion attachment also draw passes that bind none (post chain, HUD), which needs unused attachments.
+    // Upscaling: pipelines with the motion attachment also draw passes that have none (post chain, HUD).
     VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT unused{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_FEATURES_EXT};
     {
-        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; query.pNext = &unused;
-        vkGetPhysicalDeviceFeatures2(physical_, &query);
-        VkPhysicalDeviceFeatures core_features{}; vkGetPhysicalDeviceFeatures(physical_, &core_features);
-        if (unused.dynamicRenderingUnusedAttachments && core_features.independentBlend) { device_extensions.push_back(VK_EXT_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_EXTENSION_NAME); unused.pNext = features13.pNext; features13.pNext = &unused; motion_outputs_ = true; }
-        else { std::fprintf(stderr, "Upscaling unavailable: VK_EXT_dynamic_rendering_unused_attachments or independentBlend missing\n"); upscaler_kind_ = UpscalerKind::off; frame_generation_ = false; }
+        const char* missing = "";
+        const auto slots = attachment_slots(physical_, &missing);
+        motion_outputs_ = slots != AttachmentSlots::none; fill_slots_ = slots == AttachmentSlots::filled;
+        if (slots == AttachmentSlots::empty) { device_extensions.push_back(VK_EXT_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_EXTENSION_NAME); unused.dynamicRenderingUnusedAttachments = VK_TRUE; unused.pNext = features13.pNext; features13.pNext = &unused; }
+        else if (!motion_outputs_) { std::fprintf(stderr, "Upscaling unavailable: %s\n", missing); upscaler_kind_ = UpscalerKind::off; frame_generation_ = false; }
     }
     // Ray tracing (ray query in compute/fragment shaders): all of it or none, so a GPU without it still creates the device.
     VkPhysicalDeviceRayQueryFeaturesKHR ray_query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR}; ray_query.rayQuery = VK_TRUE;
     VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR}; acceleration.accelerationStructure = VK_TRUE;
-    ray_tracing_ = motion_outputs_ && !ray_tracing_gap(physical_);
+    ray_tracing_ = motion_outputs_ && !fill_slots_ && !ray_tracing_gap(physical_);   // its two attachments have no stand-in
     if (ray_tracing_) {
         for (const char* name : {VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME}) device_extensions.push_back(name);
         if (!features12_chained) { features12.pNext = features13.pNext; features13.pNext = &features12; features12_chained = true; }
@@ -1730,6 +1731,38 @@ void VulkanRenderer::sync_rt_material_targets() {
     make_attachment(scene_material_,scene_material_memory_,scene_material_view_,scene_extent_,false,kMaterialFormat);
     make_attachment(scene_albedo_,scene_albedo_memory_,scene_albedo_view_,scene_extent_,false,kAlbedoFormat);
 }
+void VulkanRenderer::destroy_slot_fillers() {
+    for (auto& filler:slot_fillers_) {
+        if (filler.view) vkDestroyImageView(device,filler.view,nullptr);
+        if (filler.image) vkDestroyImage(device,filler.image,nullptr);
+        if (filler.memory) vkFreeMemory(device,filler.memory,nullptr);
+        filler={};
+    }
+    slot_filler_extent_={};
+}
+void VulkanRenderer::make_slot_fillers(VkExtent2D extent) {
+    if (slot_filler_extent_.width==extent.width && slot_filler_extent_.height==extent.height) return;
+    destroy_slot_fillers();
+    const VkFormat formats[]={kMotionFormat,kGBufferFormat};
+    for (size_t i=0;i<slot_fillers_.size();++i) {
+        auto& filler=slot_fillers_[i];
+        VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; image.imageType=VK_IMAGE_TYPE_2D; image.format=formats[i]; image.extent={extent.width,extent.height,1}; image.mipLevels=image.arrayLayers=1;
+        image.samples=VK_SAMPLE_COUNT_1_BIT; image.tiling=VK_IMAGE_TILING_OPTIMAL; image.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+        vk_check(vkCreateImage(device,&image,nullptr,&filler.image),"slot filler image");
+        VkMemoryRequirements requirements; vkGetImageMemoryRequirements(device,filler.image,&requirements);
+        VkPhysicalDeviceMemoryProperties types; vkGetPhysicalDeviceMemoryProperties(physical_,&types);
+        const VkMemoryPropertyFlags lazy=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;   // tile memory only
+        bool has_lazy=false;
+        for (uint32_t t=0;t<types.memoryTypeCount;++t) has_lazy|=(requirements.memoryTypeBits>>t&1) && (types.memoryTypes[t].propertyFlags&lazy)==lazy;
+        VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; allocate.allocationSize=requirements.size;
+        allocate.memoryTypeIndex=memory_type(requirements.memoryTypeBits,has_lazy ? lazy : VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+        vk_check(vkAllocateMemory(device,&allocate,nullptr,&filler.memory),"slot filler memory"); vk_check(vkBindImageMemory(device,filler.image,filler.memory,0),"bind slot filler");
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image=filler.image; view.viewType=VK_IMAGE_VIEW_TYPE_2D; view.format=image.format; view.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        vk_check(vkCreateImageView(device,&view,nullptr,&filler.view),"slot filler view");
+        if (!i) std::fprintf(stderr,"Effects path: unused attachments are filled (%ux%u, %s)\n",extent.width,extent.height,has_lazy ? "tile memory" : "device memory");
+    }
+    slot_filler_extent_=extent;
+}
 void VulkanRenderer::make_attachment(VkImage& target,VkDeviceMemory& memory,VkImageView& target_view,VkExtent2D extent,bool depth,VkFormat format) {
     VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; image.imageType = VK_IMAGE_TYPE_2D; image.format = format!=VK_FORMAT_UNDEFINED ? format : depth ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
     image.extent = {extent.width, extent.height, 1}; image.mipLevels = image.arrayLayers = 1; image.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -1891,6 +1924,7 @@ void VulkanRenderer::rebuild() {
     }
     if (!efb_) make_attachment(efb_,efb_memory_,efb_view_,efb_extent_);
     if (!depth_) make_attachment(depth_,depth_memory_,depth_view_,efb_extent_,true);
+    if (fill_slots_) make_slot_fillers({std::max(efb_extent_.width,extent_.width),std::max(efb_extent_.height,extent_.height)});   // as large as any pass
     if (upscaler_ && upscaler_kind_==UpscalerKind::off && !scene_path_wanted()) { upscaler_.reset(); reset_next_=true; }   // the last effect that needed the scene targets went away
     if (motion_outputs_ && (upscaler_kind_!=UpscalerKind::off || scene_path_wanted()) && !upscaler_) {
         if (upscaler_kind_==UpscalerKind::off || upscaler_kind_==UpscalerKind::blit) upscaler_=make_blit_upscaler();   // off: the effects' pass-through at ratio 1
@@ -2423,6 +2457,11 @@ bool VulkanRenderer::render(const gx::FramePacket& packet, bool display,uint64_t
         rt_material_cleared_=rt_material_initialized_=true;
         scene_rt_layout_=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
+    if (fill_slots_) for (size_t i=0;i<slot_fillers_.size();++i) if (auto& unbound=colors[i+1]; !unbound.imageView) {   // neither loaded nor stored: the draws' writes to it go nowhere
+        barrier(slot.command,slot_fillers_[i].image,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        unbound.imageView=slot_fillers_[i].view; unbound.imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; unbound.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE; unbound.storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    }
     VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO}; rendering.renderArea = {{0, 0}, target.extent}; rendering.layerCount = 1; rendering.colorAttachmentCount = scene_color_attachments(); rendering.pColorAttachments = colors;
     const VkImageLayout depth_before=!initialized ? VK_IMAGE_LAYOUT_UNDEFINED : scene ? scene_depth_layout_ : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     // Effects/upscalers move sampled depth to GENERAL; while it stays an attachment, only earlier depth tests touch it.
@@ -2910,6 +2949,7 @@ void VulkanRenderer::shutdown() {
         hudless_extent_={};
         upscaler_.reset();
         dlss5_pass_.shutdown(); rcas_.shutdown(); hdr_pass_.shutdown(); bloom_pass_.shutdown(); occlusion_.shutdown(); motion_blur_.shutdown(); rt_shadow_.shutdown(); rt_shadow_denoiser_.shutdown(); rt_reflection_.shutdown(); rt_reflection_denoiser_.shutdown(); rt_lighting_.shutdown(); rt_lighting_denoiser_.shutdown(); rt_path_.shutdown(); rt_path_denoiser_.shutdown(); rr_inputs_.shutdown(); rt_.shutdown();
+        destroy_slot_fillers();
         destroy_scene_targets();
         for (auto& buffer:rt_records_) destroy_buffer(buffer);
         for (auto& buffer:rt_lights_) destroy_buffer(buffer);

@@ -4,6 +4,7 @@
 #include <windows.h>
 #endif
 #include "upscaler_probe.h"
+#include "attachment_slots.h"
 #include "public_release.h"
 #include "ngx_dlss5.h"
 #include "streamline.h"
@@ -166,13 +167,12 @@ void probe_effects(UpscalerSupport& support) {
     }
     if (!chosen) support.effects_reason=support.ray_tracing_reason="no Vulkan GPU";
     else {
-        VkPhysicalDeviceDynamicRenderingUnusedAttachmentsFeaturesEXT unused{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_UNUSED_ATTACHMENTS_FEATURES_EXT};
-        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; features.pNext=&unused;
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         vkGetPhysicalDeviceFeatures2(chosen, &features);
         VkPhysicalDeviceProperties properties; vkGetPhysicalDeviceProperties(chosen, &properties);
-        if (!unused.dynamicRenderingUnusedAttachments) support.effects_reason="the GPU lacks VK_EXT_dynamic_rendering_unused_attachments";
-        else if (!features.features.independentBlend) support.effects_reason="the GPU lacks independent blending";
-        else support.effects=true;
+        const char* missing="";
+        support.effects=attachment_slots(chosen,&missing)!=AttachmentSlots::none;
+        if (!support.effects) support.effects_reason=missing;
         if (!support.effects) support.ray_tracing_reason="the effects path is unavailable";
         else if (const char* gap=ray_tracing_gap(chosen)) support.ray_tracing_reason=gap;
         else support.ray_tracing=true;
