@@ -37,6 +37,12 @@ public:
         uint64_t now_ns=0;          // SDL_GetTicksNS(): the clock of SDL's event timestamps
         PointerWindow window;
     };
+    // The light guns carry their player's number: nothing is asked. The first player's gun is theirs with its first press; the second player's gun joins (true: it does) with its front
+    // button, under the same rule as any device: not in the middle of a one-player game.
+    void gun_used() { if(enabled_) roster_.press({DeviceKind::light_gun,0},false); }
+    bool gun_joins();
+    void gun_left();                // the second player's gun was unplugged
+    bool second_is_gun() const { return second_ && second_->kind==DeviceKind::light_gun; }
     void note_keyboard() { keyboard_used_=true; }   // any key press of the loop: a keyboard player aims with a mouse, so a lone (or the busiest) pointer device is theirs, not a second player's
     // Windows, where SDL's mouse id is the Raw Input device handle the backend uses too: SDL's own mouse events tell the devices apart while the backend does not listen (see
     // RawInputBackend). Motion counts as use, a button press may join. Not for platforms where the ids differ (Linux).

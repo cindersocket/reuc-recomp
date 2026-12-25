@@ -28,7 +28,10 @@ if otool -L "$INSTALL/uc" | grep -q '@rpath/vulkan.framework'; then
   vulkan="$(sed -n 's/^Vulkan_LIBRARY:[A-Z]*=//p' "$BUILD/CMakeCache.txt")"
   install_name_tool -add_rpath "$(dirname "${vulkan%%.framework*}.framework")" "$INSTALL/uc"
 fi
-codesign --force --sign - "$INSTALL/uc" "$INSTALL/libSDL3.0.dylib" 2>/dev/null
+# macOS remembers a permission (Input Monitoring for the light guns) for a signature. An ad hoc one changes with every build, so the game says itself which one it is.
+IDENTITY=org.reuc-recomp.umbrella-chronicles
+codesign --force --sign - "$INSTALL/libSDL3.0.dylib" 2>/dev/null
+codesign --force --sign - --identifier "$IDENTITY" -r="designated => identifier \"$IDENTITY\"" "$INSTALL/uc" 2>/dev/null
 mkdir -p "$INSTALL/data/shaders" "$INSTALL/assets/launcher" "$INSTALL/licenses/SMAA" "$INSTALL/licenses/mimalloc" "$INSTALL/licenses/SDL3"
 cp -f "$BUILD"/game/data/shaders/*.spv "$INSTALL/data/shaders/"   # data/pipeline_cache.bin, the GPU's own cache, stays
 cp -f "$BUILD/game/data/pipeline_keys.seed" "$ROOT"/project/{identified_sdk,symbols,gx_symbols}.txt "$INSTALL/data/"
@@ -78,6 +81,6 @@ osascript -e 'display alert "Umbrella Chronicles" message "The game was not foun
 exit 1
 EOF
 chmod 755 "$APP/Contents/MacOS/Umbrella Chronicles"
-codesign --force --sign - "$APP" 2>/dev/null
+codesign --force --sign - --identifier "$IDENTITY" -r="designated => identifier \"$IDENTITY\"" "$APP" 2>/dev/null
 touch "$APP"   # Finder and the Dock pick up the new icon
 echo "Done: open \"$APP\" (or drag it to the Dock)"

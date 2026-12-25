@@ -45,6 +45,17 @@ void CoopSession::answer_second() {
     if(second_) release_second();                               // replaced: its device goes back to the first player
     if(roster_.press(device,true)) join(device);                // an unknown device with no second player: it joins
 }
+bool CoopSession::gun_joins() {
+    const DeviceId gun{DeviceKind::light_gun,1};
+    if(!enabled_ || second_is_gun() || (frame_.in_gameplay && !two_player_mode_)) return false;
+    if(pending_) cancel_pending();
+    if(second_) release_second();
+    roster_.remove(gun);
+    if(!roster_.press(gun,true)) return false;
+    join(gun);
+    return true;
+}
+void CoopSession::gun_left() { if(second_is_gun()) { roster_.remove(*second_); leave(); } }
 void CoopSession::cancel_pending() { unmute_pending(); pending_.reset(); }
 void CoopSession::join(DeviceId device) {
     second_=device;
@@ -61,7 +72,7 @@ void CoopSession::join(DeviceId device) {
             swallow_until_=frame_.now_ns+150000000ull;
         }
         break;
-    case DeviceKind::keyboard: break;
+    case DeviceKind::keyboard: case DeviceKind::light_gun: break;
     }
     two_player_mode_=true;
     input_hle_set_second_connected(true);   // the game sees the second pad from now on, and keeps seeing it (see the spec: leaving mid-mission is not announced)
@@ -74,9 +85,9 @@ void CoopSession::leave() {
     case DeviceKind::gamepad: if(gamepad_) gamepad_->assign_second(0); break;
     case DeviceKind::wiimote: if(second_remote_<remotes_.size() && remotes_[second_remote_]) remotes_[second_remote_]->set_player(0); break;   // its target goes back in update_remotes
     case DeviceKind::pointer: if(pointers_) pointers_->capture(device.id,false); break;   // also for a device that went away: the backend forgets it
-    case DeviceKind::keyboard: break;
+    case DeviceKind::keyboard: case DeviceKind::light_gun: break;
     }
-    second_input_.pad_reset(); second_input_.wii_reset();
+    second_input_.pad_reset(); second_input_.wii_reset(); second_input_.gun_reset();
     const bool focused=second_input_.focused();
     second_input_.focus(false); second_input_.focus(focused);   // whatever the second player held (a mouse button, a key) is let go; a menu's or a pause's focus stays as it is
 }

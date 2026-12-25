@@ -137,6 +137,8 @@ target_include_directories(uc_instance_lock_only PUBLIC ${CMAKE_SOURCE_DIR}/laun
 uc_linux_test(test_instance_lock_posix uc_instance_lock_only)
 target_include_directories(test_instance_lock_posix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_SOURCE_DIR}/launcher)   # check.h
 
+uc_linux_test(test_light_gun uc_light_gun_input uc_light_gun_config uc_options test_support)
+target_include_directories(test_light_gun PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 if(APPLE AND TARGET translator)   # the platform that has the translator; ctest runs these
   # Random programs translated by the normal emitter and by the Vita one with its options (tools/vitacheck_gen), run on the same registers and memory.
   # Another seed makes other programs: cmake -DUC_VITACHECK_SEED=2.

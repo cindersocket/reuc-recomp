@@ -139,7 +139,7 @@ void NativeInput::bindings(const Bindings& bindings) {
     try { install_bindings(); } catch(...) { keyboard_=std::move(previous); throw; }
 }
 void NativeInput::install_bindings() {
-    const auto merged=merge_bindings(keyboard_,pad_.bindings,wii_.bindings);
+    const auto merged=merge_bindings(keyboard_,pad_.bindings,wii_.bindings,gun_bindings());
     auto game=merged,service=merged;
     for(size_t i=0;i<merged.size();++i) {
         if(i==size_t(Action::menu) || i==size_t(Action::speed_up)) { game[i].clear(); service[i].clear(); continue; }   // host keys (game/host_keys.h, the speed key in uc_main): neither the game nor the service table sees them
@@ -171,6 +171,8 @@ void NativeInput::update_camera() {
     }
     const auto nunchuk=camera_axes(wii_stick_[0],-wii_stick_[1],0);   // the Wii Remote's own stick: its dead zone was applied by the reader
     x+=nunchuk[0]; y+=nunchuk[1];
+    const auto gun=camera_axes(gun_stick_[0],-gun_stick_[1],0);
+    x+=gun[0]; y+=gun[1];
     camera_={int8_t(std::clamp(x,-127,127)),int8_t(std::clamp(y,-127,127))};
 }
 void NativeInput::wiimote_settings(const WiimoteSettings& settings) {
@@ -224,6 +226,32 @@ void NativeInput::wii_reset() {
     std::lock_guard lock(mutex_);
     wii_stick_={}; have_wii_pointer_=false; update_camera();
     try { actions_.release_wii(); services_.release_wii(); } catch(const std::overflow_error&) { cancel_host(); throw; }
+}
+void NativeInput::host_gun_aim(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale) {
+    if(!width || !height || !std::isfinite(px) || !std::isfinite(py) || !std::isfinite(gesture_scale) || gesture_scale<=0)return;
+    std::lock_guard lock(mutex_);
+    gun_aims_=absolute_point(px,py,width,height,timestamp_ns,gesture_scale,false,false);
+}
+void NativeInput::host_gun_stick(float x,float y) {
+    if(!std::isfinite(x) || !std::isfinite(y) || std::abs(x)>1 || std::abs(y)>1)throw std::invalid_argument("invalid light gun stick");
+    std::lock_guard lock(mutex_); gun_stick_={x,y}; update_camera();
+}
+void NativeInput::gun_fire_lock(bool on) { std::lock_guard lock(mutex_); fire_locked_=on; if(on)fire_blocked_=true; }
+void NativeInput::gun_reset() {
+    std::lock_guard lock(mutex_);
+    gun_stick_={}; fire_locked_=false; have_absolute_=false; update_camera();
+    try { actions_.release_gun(); services_.release_gun(); } catch(const std::overflow_error&) { cancel_host(); throw; }
+}
+void NativeInput::apply_fire_lock(ActionFrame& frame) {
+    constexpr uint64_t fire=uint64_t(1)<<unsigned(Action::fire);
+    if(!fire_blocked_) { fire_shown_=(frame.held&fire)!=0; return; }
+    // Everything of the trigger is taken out of the frame; if the game still takes it for held, it gets one release.
+    frame.count=size_t(std::remove_if(frame.events.begin(),frame.events.begin()+frame.count,[](const ActionEvent& e){return e.action==Action::fire;})-frame.events.begin());
+    if(!fire_locked_ && !(frame.held&fire))fire_blocked_=false;
+    frame.held&=~fire; frame.pressed&=~fire; frame.released&=~fire;
+    if(!fire_shown_)return;
+    fire_shown_=false; frame.released|=fire;
+    if(frame.count<frame.events.size())frame.events[frame.count++]={Action::fire,false};
 }
 void NativeInput::host_pad_stick(unsigned pad,PadSide side,float x,float y) {
     if(pad>=kPadSlots || !std::isfinite(x) || !std::isfinite(y) || std::abs(x)>1 || std::abs(y)>1)throw std::invalid_argument("invalid gamepad stick");
@@ -307,7 +335,7 @@ void NativeInput::host_camera(std::array<int8_t,2> camera) {
     std::lock_guard lock(mutex_); camera_=camera;
 }
 void NativeInput::cancel_host() {
-    ++generation_; camera_={}; sticks_={}; wii_stick_={}; gyro_ns_=0; have_absolute_=have_wii_pointer_=target_on_=false;
+    ++generation_; camera_={}; sticks_={}; wii_stick_={}; gun_stick_={}; fire_locked_=false; gyro_ns_=0; have_absolute_=have_wii_pointer_=target_on_=false;
     actions_.focus(false); services_.focus(false);
     state_.valid=false; state_.released|=state_.held; state_.held=state_.pressed=0;
 }
@@ -334,7 +362,8 @@ ActionFrame NativeInput::consume_actions() {
         result.held&=~recenter; result.pressed&=~recenter; result.released&=~recenter;
         result.count=size_t(std::remove_if(result.events.begin(),result.events.begin()+result.count,[](const ActionEvent& e){return e.action==Action::recenter;})-result.events.begin());
     }
-    apply_reload_zone(result);   // before the demo and the network see the frame: they carry the reload, not the shot
+    apply_reload_zone(result);
+    apply_fire_lock(result);   // before the demo and the network see the frame: they carry the reload, not the shot
     if(demo_out_) {
         const uint64_t head[5]={result.held,result.pressed,result.released,result.generation,result.count};
         demo_put(Tag::actions,head,sizeof head);
@@ -374,12 +403,13 @@ bool NativeInput::aim(float x,float y) {
     if(!std::isfinite(x) || !std::isfinite(y) || std::abs(x)>1 || std::abs(y)>1) return false;
     std::lock_guard lock(mutex_);
     if(!state_.valid) return false;
-    target_on_=false;
+    target_on_=gun_aims_=false;
     state_.x=x; state_.y=y; note_aim(); return true;
 }
 bool NativeInput::aim_absolute(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale,bool swipe,bool follow,float aim_scale) {
     if(!width || !height || !std::isfinite(px) || !std::isfinite(py) || !std::isfinite(gesture_scale) || gesture_scale<=0 || !std::isfinite(aim_scale) || aim_scale<=0)return false;
     std::lock_guard lock(mutex_);
+    gun_aims_=false;
     return absolute_point(px,py,width,height,timestamp_ns,gesture_scale,swipe,follow,aim_scale);
 }
 bool NativeInput::aim_place(float px,float py,uint32_t width,uint32_t height) {
@@ -418,7 +448,7 @@ void NativeInput::apply_reload_zone(ActionFrame& frame) {
     const float edge=1-2*zone_size_;   // the window runs -1..1; the pointer is at .8 / .6 of its range at the window's edge
     const float ax=std::abs(state_.x)/kAimEdgeX,ay=std::abs(state_.y)/kAimEdgeY;
     const bool inside=zone_==ReloadZone::corner ? ax>=edge && ay>=edge : zone_==ReloadZone::edge && (ax>=edge || ay>=edge);
-    const bool begin=!fire_hidden_ && inside && context_==InputContext::gameplay && (frame.pressed&fire);
+    const bool begin=!fire_hidden_ && !gun_aims_ && inside && context_==InputContext::gameplay && (frame.pressed&fire);
     if(reload_pulse_ && !begin) {   // the reload of the previous frame ends (a new one in this frame simply stays held)
         reload_pulse_=false;
         if(!(frame.held&reload)) {   // unless the player really holds a reload button: that stays held

@@ -18,8 +18,9 @@ std::mutex pending_mutex;
 std::optional<Bindings> pending;
 std::optional<std::pair<Bindings,PromptDevice>> pending_pad;
 std::atomic<bool> has_pending{false};
+std::array<std::atomic<int>,2> gun_hints{-1,-1};   // GunReloadHint per player, -1: no light gun
 // The table the prompts are read from and the device they are drawn for.
-const Bindings& shown() { return device.gamepad || device.wiimote ? pad_assignments : assignments; }   // pad_assignments holds the table of the other device: the gamepad's or the Wii Remote's
+const Bindings& shown() { return device.gamepad || device.wiimote || device.lightgun ? pad_assignments : assignments; }   // pad_assignments holds the table of the other device: the gamepad's or the Wii Remote's
 bool initialized=false;
 bool trace_owners=false;
 std::set<std::string> owners_seen,decisions_seen;
@@ -46,9 +47,10 @@ void prompt_hooks_set_bindings(const Bindings& bindings) {
     std::lock_guard lock(pending_mutex);pending=bindings;has_pending=true;
 }
 void prompt_hooks_set_gamepad(const Bindings& pad,const PromptDevice& next) {
-    if(auto error=next.wiimote ? validate_wii_bindings(pad) : validate_pad_bindings(pad))throw std::invalid_argument(*error);
+    if(auto error=next.lightgun ? validate_gun_bindings(pad) : next.wiimote ? validate_wii_bindings(pad) : validate_pad_bindings(pad))throw std::invalid_argument(*error);
     std::lock_guard lock(pending_mutex);pending_pad=std::make_pair(pad,next);has_pending=true;
 }
+void prompt_hooks_set_gun_hint(unsigned player,std::optional<uint8_t> hint) { gun_hints.at(player).store(hint ? *hint : -1,std::memory_order_relaxed); }
 struct PromptSnapshot { PromptRegistry registry; Bindings assignments,pad_assignments; PromptDevice device; };
 std::shared_ptr<const PromptSnapshot> prompt_checkpoint() {
     return std::make_shared<PromptSnapshot>(PromptSnapshot{registry,assignments,pad_assignments,device});
@@ -111,6 +113,20 @@ PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),excepti
                     std::string actions;for(Action action:found)actions+=std::to_string(int(action))+",";
                     if(decisions_seen.insert(*layout+":"+pane+":"+std::to_string(unsigned(context))+":"+actions).second)
                         std::fprintf(stderr,"[prompt-decision] layout %s pane %s context %u actions %s\n",layout->c_str(),pane.c_str(),unsigned(context),actions.empty() ? "-" : actions.c_str());
+                }
+            } catch(const gx::Error&) {}
+        }
+        if(gun_hints[0].load(std::memory_order_relaxed)>=0 || gun_hints[1].load(std::memory_order_relaxed)>=0) {   // the "reload" beside the sight of an empty weapon
+            try {
+                if(const auto layout=registry.layout_name(memory(c),c.r[28]); layout && layout->starts_with("RLD")) {
+                    const auto bytes=memory(c).read(c.r[28],0xEC).subspan(0xB8,16);
+                    const std::string pane(reinterpret_cast<const char*>(bytes.data()),size_t(std::find(bytes.begin(),bytes.end(),std::byte{})-bytes.begin()));
+                    const int hint=pane=="hot_1P" ? gun_hints[0].load(std::memory_order_relaxed) : pane=="hot_2P" ? gun_hints[1].load(std::memory_order_relaxed) : -1;
+                    if(hint>=0) {
+                        description_=PromptDescription{Action::reload,{},{}};description_->device.lightgun=true;description_->gun_hint=uint8_t(hint);
+                        checkpoint_=gx_prompt_checkpoint();
+                    }
+                    return;
                 }
             } catch(const gx::Error&) {}
         }

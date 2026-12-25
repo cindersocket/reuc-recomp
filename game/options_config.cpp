@@ -188,6 +188,10 @@ Options options_from_config(const ConfigDocument& document) {
             else if(position=="edges")options.hud_position=HudPosition::edges;
             else invalid("unknown hud_position");
         }
+        if(graphics.contains("display")) {
+            if(!graphics["display"].is_string() || graphics["display"].get_ref<const std::string&>().size()>256)invalid("display must be a short string");
+            options.display=graphics["display"].get<std::string>();
+        }
         if(graphics.contains("window_mode")) {
             if(!graphics["window_mode"].is_string())invalid("window_mode must be a string");
             const auto mode=graphics["window_mode"].get<std::string>();
@@ -199,6 +203,7 @@ Options options_from_config(const ConfigDocument& document) {
     }
     options.gamepad=gamepad_from_config(document);
     options.wiimote=wiimote_from_config(document);
+    options.light_gun=light_gun_from_config(document);
     options.player2=coop_from_config(document);
     // A section written by the first DLSS 5 build (an "enabled" switch and a "stage") has other keys and values than the table: it is dropped (defaults) and rewritten on the next save.
     const bool legacy_dlss5=root.contains("dlss5") && root["dlss5"].is_object() && (root["dlss5"].contains("enabled") || root["dlss5"].contains("stage"));
@@ -282,6 +287,7 @@ void store_options(ConfigDocument& document,const Options& options) {
     graphics["prompt_style"]=options.prompt_style==PromptStyle::monochrome ? "monochrome" : "sculpted";
     graphics["ultrawide"]=options.ultrawide;
     graphics["hud_position"]=options.hud_position==HudPosition::automatic ? "auto" : options.hud_position==HudPosition::center ? "center" : "edges";
+    if(options.display.empty()) graphics.erase("display"); else graphics["display"]=options.display;
     graphics["window_mode"]=options.window_mode==WindowMode::windowed ? "windowed" : options.window_mode==WindowMode::borderless ? "borderless" : "exclusive";
     graphics["upscaler"]=std::string(upscaler_name(options.upscaler));
     graphics["upscale_mode"]=std::string(upscale_mode_name(options.upscale_mode));
@@ -316,6 +322,7 @@ void store_options(ConfigDocument& document,const Options& options) {
     }
     store_gamepad(replacement,options.gamepad);
     store_wiimote(replacement,options.wiimote);
+    store_light_gun(replacement,options.light_gun);
     store_coop(replacement,options.player2);
     options_from_config(replacement);
     document.properties=std::move(replacement.properties);

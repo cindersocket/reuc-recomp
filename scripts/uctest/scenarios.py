@@ -320,6 +320,47 @@ def wiimote(g, args):
     return result
 
 
+def lightgun(g, args):
+    """The light gun from its USB reports on: aiming, firing until empty, the game's own "reload" prompt, a dry trigger, and the reload by magazine release and palm strike."""
+    reach_gameplay(g, args.chapter)
+    g.set_speed(1)
+    result, x, y = {"captures": []}, .42, .5
+    shot = lambda: result["captures"].append(g.capture())
+    magazine = lambda: g.frame["player"]["magazine"]
+    with g.step("aim"):
+        g.host_aim(0, 0)   # from the menus' legacy pad to host input
+        g.gun(x, y); g.advance(10)
+        g.gun(x + .02, y); g.advance(10)
+        first = list(g.frame["aim"])
+        g.gun(x, y + .03); g.advance(10)
+        if g.frame["aim"] == first:
+            g.fail(f"the pointer stays at {first} when the gun moves", "gun aim")
+        shot()
+    with g.step("fire_until_empty"):
+        steps.wait_gameplay(g, stable_ticks=1)
+        for _ in range(60):
+            if magazine() == 0:
+                break
+            g.gun_press("trigger", x, y); g.advance(10)
+        if magazine():
+            g.fail(f"the trigger does not empty the weapon: {magazine()} left", "gun fire")
+        for _ in range(3):   # the flashing prompt at three moments
+            g.advance(9); shot()
+    with g.step("dry_trigger"):
+        g.gun_press("trigger", x, y); g.advance(40)
+        if magazine():
+            g.fail("the trigger alone reloaded an empty weapon", "dry trigger")
+    with g.step("magazine_out"):
+        g.gun_press("release", x, y); g.advance(8); shot(); g.advance(20); shot()
+        if magazine():
+            g.fail("the release alone reloaded", "release")
+    with g.step("palm_strike"):
+        g.gun_press("strike", x, y); g.advance(8); shot()
+        g.wait(lambda f: f["player"]["magazine"] > 0, seconds=10, awaited="a full magazine after the strike")
+        g.advance(20); shot()
+    return result
+
+
 def coop(g, args):
     """Local two-player play through the host-event path: a second player's input ("player": 1) makes the game see a second pad, its Wii Remote pointer moves the second pointer and not
     the first, its B button fires the second player's weapon and not the first's. The first player keeps playing with its own input."""
@@ -1768,6 +1809,7 @@ SCENARIOS["coop_menu"] = coop_menu
 SCENARIOS["ui_menu"] = ui_menu
 SCENARIOS["camera_stick"] = camera_stick
 SCENARIOS["gamepad"] = gamepad
+SCENARIOS["lightgun"] = lightgun
 SCENARIOS["gamepad_prompts"] = gamepad_prompts
 SCENARIOS["coop"] = coop
 SCENARIOS["game_over"] = game_over

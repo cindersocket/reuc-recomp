@@ -417,6 +417,18 @@ class Game:
         """A host mouse button (SDL numbering: left/interact 1, middle 2, right/fire 3) held for `frames`."""
         return self._input({"cmd": "input", "hold_frames": frames, "mouse": {"button": button, "down": True}}, wait, player)
 
+    # light gun (raw USB reports of a simulated RS3 gun: the reader, the magazine logic and the bindings all take part) ------
+    GUN = {"trigger": 1, "release": 2, "front": 4, "strike": 8, "stick": 16, "rear": 32}
+
+    def gun(self, x=0.5, y=0.5, *buttons, hat=0, player=0):
+        """One report: the gun points at x/y (0..1 of the whole monitor, y down) with these buttons held and its stick at `hat` (0 rest, 1 up, clockwise to 8)."""
+        xi, yi, held = round(x * 1023), round(y * 1023), sum(self.GUN[b] for b in buttons)
+        report = bytes([3, xi & 255, xi >> 8, yi & 255, yi >> 8, held, 0, hat])
+        return self.request({"cmd": "gun", "player": player, "report": report.hex()})
+
+    def gun_press(self, button, x=0.5, y=0.5, ticks=4, player=0):
+        self.gun(x, y, button, player=player); self.advance(ticks); self.gun(x, y, player=player); self.advance(2)
+
     # Wii Remote (host events: buttons, the IR pointer, the nunchuk stick, swings) -------------------------------------------
     def wii_button(self, code, frames=2, wait=True, player=0):
         """A Wii Remote button (WiiButton: left 0, right 1, down 2, up 3, plus 4, two 5, one 6, B 7, A 8, minus 9, home 10, nunchuk Z 11, C 12) held for `frames`."""

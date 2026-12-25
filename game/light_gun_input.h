@@ -1,0 +1,57 @@
+#pragma once
+#include "light_gun_rack.h"
+#include "light_gun_transport.h"
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
+namespace uc {
+class NativeInput;
+// Where the gun's picture is: the gun aims at the whole monitor (its sensors sit at the monitor's corners), the game may fill only a window of it. All in SDL's points.
+struct GunScreen { float display_x=0,display_y=0,display_w=1,display_h=1,window_x=0,window_y=0,window_w=1,window_h=1; uint32_t pixels_w=1,pixels_h=1; };
+std::array<float,2> gun_window_pixel(const GunScreen&,float x,float y);   // x/y 0..1 of the monitor -> a pixel of the window, held inside it
+// The light guns: a thread reads them, another sends their commands (each takes a tenth of a second), and update() hands what arrived to the players' NativeInput from the main loop.
+class LightGunInput {
+public:
+    using Opener=std::function<std::unique_ptr<GunTransport>()>;
+    explicit LightGunInput(Opener opener=open_gun_transport);
+    ~LightGunInput();   // puts a gun that was a mouse before back (GunRack::closing)
+    LightGunInput(const LightGunInput&)=delete;
+    LightGunInput& operator=(const LightGunInput&)=delete;
+    struct Player { NativeInput* input=nullptr; bool gameplay=false; };   // null: this gun plays for nobody (yet)
+    // Once per loop. active=false (a menu of the port, a pause, another window in front): the guns let go of everything. `joining`: called when the front button is pressed on the
+    // second player's gun while it plays for nobody; returns the input it feeds from then on, or null.
+    void update(std::array<Player,kGunPlayers> players,bool active,const GunScreen&,const GunSettings&,const std::function<Player()>& joining={});
+    void ammo(bool drive,const std::array<GunAmmo,kGunPlayers>&);   // before update(): what the guns' slide and lights show; drive=false leaves both to the gun
+    void inject(unsigned player,const GunReport&,uint64_t now_ns);   // the test harness's gun: the same path as a real one's reports
+    GunStatus status() const;
+    bool playing(unsigned player) const { return fed_[player]!=nullptr; }   // its gun feeds the game now (main thread)
+    bool magazine_out(unsigned player) const { return state_[player].magazine_out(); }   // released and not struck home yet (main thread)
+    uint64_t activity(unsigned player) const { return activity_[player]; }   // counts button presses handed on (main thread)
+private:
+    struct Timed { unsigned player; GunReport report; uint64_t ns; };
+    void read();
+    void send(unsigned player);
+    void order(uint64_t now_ns);                    // with mutex_ held: what the guns need now goes to the senders
+    void deliver(unsigned player,const Player&,const GunScreen&,uint64_t now_ns);
+    Opener opener_;
+    mutable std::mutex mutex_;
+    GunRack rack_;                                  // under mutex_
+    std::deque<Timed> reports_;                     // under mutex_
+    std::array<std::deque<GunCommand>,kGunPlayers> commands_;   // under mutex_: a queue and a sender per gun, so that one gun's pause never delays the other's kick
+    std::condition_variable wake_;
+    GunOrders orders_;                              // under mutex_: what the guns are told
+    GunTransport* transport_=nullptr;               // under mutex_: null until the reader has it
+    std::atomic<bool> stop_{false};
+    bool settings_known_=false;                     // under mutex_: no gun is told anything before the first update()
+    std::array<GunState,kGunPlayers> state_;
+    std::array<NativeInput*,kGunPlayers> fed_{};
+    std::array<bool,kGunPlayers> present_{};
+    std::array<uint64_t,kGunPlayers> activity_{};
+    std::vector<GunOutput> out_;
+    std::thread reader_;
+    std::array<std::thread,kGunPlayers> senders_;
+};
+}

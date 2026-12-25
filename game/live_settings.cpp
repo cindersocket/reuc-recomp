@@ -23,9 +23,11 @@ void LiveSettings::apply(const Options& next) {
         if(auto problem=validate_coop(next.player2)) { error_=*problem; return; }
     }
     const bool player2=next.player2!=was.player2;
+    if(auto problem=validate_light_gun(next.light_gun)) { error_=*problem; return; }
+    const bool window=next.window_mode!=was.window_mode || next.display!=was.display, light_gun=next.light_gun!=was.light_gun;
     const bool pointer=next.pointer!=was.pointer || next.pointer_smoothing!=was.pointer_smoothing, zone=next.reload_zone!=was.reload_zone || next.reload_zone_size!=was.reload_zone_size;
     const bool rumble=next.rumble!=was.rumble, auto_qte=next.auto_qte!=was.auto_qte, fov=next.fov!=was.fov;
-    if(!auto_qte && !fov && !scale && !upscaling && !limit && !bloom && !style && !effects && !dlss5 && !crosshair && !hdr && !sensitivity && !gamepad && !hud && !reticle && !pointer && !zone && !wiimote && !player2 && !rumble) return;
+    if(!window && !light_gun && !auto_qte && !fov && !scale && !upscaling && !limit && !bloom && !style && !effects && !dlss5 && !crosshair && !hdr && !sensitivity && !gamepad && !hud && !reticle && !pointer && !zone && !wiimote && !player2 && !rumble) return;
     options_=next;
     if(effects) targets_.effects(next.effects);
     if(dlss5) targets_.dlss5(next.dlss5);
@@ -46,6 +48,8 @@ void LiveSettings::apply(const Options& next) {
     if(wiimote) targets_.wiimote(next.wiimote);
     if(fov && targets_.fov) targets_.fov(next.fov);
     if(auto_qte && targets_.auto_qte) targets_.auto_qte(next.auto_qte);
+    if(light_gun && targets_.light_gun) targets_.light_gun(next.light_gun);
+    if(window && targets_.window) targets_.window(next.window_mode,next.display);
     if(player2 && targets_.player2) targets_.player2(next.player2);   // a host without local two-player play sets no target
     save();
 }

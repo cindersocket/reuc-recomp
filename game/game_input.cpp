@@ -5,6 +5,7 @@
 #include "gx_vertices.h"
 #include "guest_call.h"
 #include "dispatch.h"
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -70,6 +71,9 @@ std::optional<uc::ActionEvent> take(uc::Action action) {
     }
     return result;
 }
+std::array<std::atomic<bool>,2> manual_reload{};   // set by the host loop
+std::array<std::atomic<uint64_t>,2> shown_ammo{};   // for the host loop (the light gun's slide and lights, the reload hint): known, reloading, weapon, capacity, left from the top
+uint64_t pack(const uc::GunAmmo& a) { return uint64_t(a.known)<<63|uint64_t(a.reloading)<<62|uint64_t(a.weapon&0xFFFF)<<40|uint64_t(std::min(a.capacity,0xFFFFFu))<<20|std::min(a.left,0xFFFFFu); }
 bool ready(const ppc::Ctx& c,uint32_t expected_actor) {
     if(!current_requests() || actor!=expected_actor || current_context!=uc::InputContext::gameplay)return false;
     const auto state=uc::input_probe_snapshot(c,false);
@@ -101,6 +105,11 @@ std::shared_ptr<const GameInputSnapshot> game_input_checkpoint() {
     return std::make_shared<GameInputSnapshot>(GameInputSnapshot{active_pad,other_pad,player,auto_qte_state});
 }
 void game_input_restore(const GameInputSnapshot& saved) { active_pad=saved.active; other_pad=saved.other; player=saved.player; auto_qte_state=saved.auto_qte; }
+void game_input_set_manual_reload(unsigned index,bool on) { if(index<manual_reload.size())manual_reload[index]=on; }
+GunAmmo game_input_ammo(unsigned index) {
+    const uint64_t v=index<shown_ammo.size() ? shown_ammo[index].load(std::memory_order_relaxed) : 0;
+    return {bool(v>>63),bool(v>>62&1),uint32_t(v>>40&0xFFFF),uint32_t(v&0xFFFFF),uint32_t(v>>20&0xFFFFF)};
+}
 void game_input_set_auto_qte(bool on) { auto_qte_on=on; }
 bool game_input_auto_qte() { return auto_qte_on; }
 void game_input_note_qte_prompt(std::span<const Action> actions) {
@@ -260,6 +269,14 @@ void hle_GameActionMask(ppc::Ctx& c) {
         }
         return;
     }
+    // An empty weapon reloads by itself at the next pull of the trigger (8006C584). A player with a light gun reloads by hand: the trigger only clicks. The two questions of the weapon
+    // update about the trigger are "was it pulled" (8006C46C) and, between two shots, "is it let go" (8006C614); r21 is the weapon object, r18 the pads' pressed bits.
+    if(index==0 && (c.lr==0x8006C46C || c.lr==0x8006C614) && manual_reload[player].load(std::memory_order_relaxed) && actor && c.r[21]==actor+0x48 && int32_t(ppc::rd32(c,actor+0x48+0x48C))<=0) {
+        if(c.lr==0x8006C614) { c.r[3]=0xFFFFFFFFu; return; }
+        const auto fire=(ppc::rd8(c,c.r[3]+0x54)&1) ? 0 : ppc::rd32(c,c.r[3]+4);
+        if(c.r[18]&fire)invoke(c,0x8006CA1C,{ppc::rd32(c,c.r[21]+0x480),2,ppc::rd32(c,c.r[21]+0x494),0});   // the game's own dry click
+        c.r[3]=0; return;
+    }
     if(input && input->using_host_input() && c.r[3]==0x8044A808+player*0x68 && c.lr==0x801AB590) { c.r[3]=0; return; }
     c.r[3]=(ppc::rd8(c,c.r[3]+0x54+index)&1) ? 0 : ppc::rd32(c,c.r[3]+4+index*4);
 }
@@ -277,6 +294,12 @@ void hle_GameWeaponUpdate(ppc::Ctx& c) {
     }
     original_update(c,0x8006C26C,128,0x4B0);
     if(!player_weapon || actor!=expected_actor)return;
+    if(manual_reload[player].load(std::memory_order_relaxed)) {
+        const auto type=ppc::rd32(c,object+0x480),left=uint32_t(std::max(0,int32_t(ppc::rd32(c,object+0x48C)))); const bool loading=ppc::rd32(c,object+0x490)==2;
+        const auto before=uc::game_input_ammo(player);
+        const bool same=before.known && before.weapon==(type&0xFFFF) && left<=before.left;   // the capacity is asked for only when the weapon or its load is another
+        shown_ammo[player].store(pack({true,loading,type,left,same ? before.capacity : invoke(c,0x801D431C,{type}).word}),std::memory_order_relaxed);
+    } else shown_ammo[player].store(0,std::memory_order_relaxed);
     if(!take(uc::Action::reload))return;
     if(trace_actions && gate_records<32) {
         ++gate_records;std::fprintf(stderr,"[native-reload-gate] allow %u state %u timer %.6f context %u\n",allow,ppc::rd32(c,object+0x490),ppc::rdf32(c,actor+0x4F8+0xEC),unsigned(current_context));

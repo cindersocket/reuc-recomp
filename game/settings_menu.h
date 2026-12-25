@@ -3,6 +3,8 @@
 #include "feature_report.h"
 #include "backend_ui.h"
 #include "binding_editor.h"
+#include "display_choice.h"
+#include "light_gun_rack.h"
 #include "gamepad_panel.h"
 #include "wiimote_panel.h"
 #include "ui_fonts.h"
@@ -45,6 +47,10 @@ public:
     enum class SecondCommand { disconnect,first,second,not_now };
     void set_second_player(const SecondPlayer& state) { std::lock_guard lock(second_mutex_); second_state_=state; }
     void set_second_command(std::function<void(SecondCommand)> command) { second_command_=std::move(command); }
+    // What only the host's thread may ask (SDL, the guns' reader): a fresh snapshot every loop. `confirm`: seconds left to keep a new monitor or window mode before it goes back (0: no question).
+    struct HostView { std::vector<DisplayInfo> displays; uint32_t monitor_width=0,monitor_height=0; int confirm=0; bool guns_supported=false; GunStatus guns; bool operator==(const HostView&) const=default; };
+    void set_host_view(const HostView& view) { std::lock_guard lock(second_mutex_); if(!(view==host_state_)) host_state_=view; }
+    void set_window_answer(std::function<void(bool keep)> answer) { window_answer_=std::move(answer); }   // from commit()
     void upscaler_failed(UpscalerKind kind) { failed_.insert(kind); }   // could not start in this process: greyed out, changed in the launcher
     void frame_generation_failed(UpscalerKind kind) { failed_generation_.insert(kind); }
     // This run's DLSS 5 state, asked while the tab is drawn: running now, and why the renderer keeps it off (empty: nothing wrong). The feature report only says what the GPU could do.
@@ -62,6 +68,8 @@ private:
     void effects_tab(float unit);
     void dlss5_tab(float unit);
     void new_device_modal(float unit);
+    void window_modal(float unit);     // "Keep this picture?" after a change of the monitor or the window mode
+    void light_gun_section(float unit);
     // A tab's content as a page of its own below the title and the tab bar, which stay where they are: the page scrolls as a whole (a scrollbar when it does not fit). Room is
     // left under it for the error line.
     template<class Content> void page(const char* id,Content&& content);   // defined in settings_menu.cpp, used only there
@@ -91,6 +99,9 @@ private:
     SecondPlayer second_view_;                  // what this frame draws (the renderer's thread)
     std::optional<SecondCommand> second_pick_;  // picked by build(), run by commit()
     std::function<void(SecondCommand)> second_command_;
+    HostView host_state_,host_view_;            // like second_state_ and second_view_
+    std::optional<bool> window_pick_;
+    std::function<void(bool)> window_answer_;
     float heading_size_=32;   // the menu's title font size, as of the last frame
     std::function<PadStatus()> pad_status_;
     ui::Fonts fonts_;

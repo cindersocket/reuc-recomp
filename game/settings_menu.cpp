@@ -78,6 +78,7 @@ void SettingsMenu::commit() {
     if(pending_) { const auto next=*pending_; pending_.reset(); live_.apply(next); }
     if(!editor_.capturing() && editor_.bindings()!=live_.bindings()) live_.apply(editor_.bindings());
     if(!p2_editor_.capturing() && p2_editor_.bindings()!=live_.options().player2.bindings) { auto next=live_.options(); next.player2.bindings=p2_editor_.bindings(); live_.apply(next); }   // the second player's table is part of the options
+    if(window_pick_) { const bool keep=*window_pick_; window_pick_.reset(); if(window_answer_) window_answer_(keep); }
     if(second_pick_) { const auto pick=*second_pick_; second_pick_.reset(); if(second_command_) second_command_(pick); }   // the answer to the new-device window, or the disconnect button
 }
 template<class Content> void SettingsMenu::page(const char* id,Content&& content) {
@@ -94,10 +95,10 @@ void SettingsMenu::new_device_modal(float unit) {
     ImGui::SetNextWindowPos({io.DisplaySize.x/2,io.DisplaySize.y/2},ImGuiCond_Always,{.5f,.5f});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{20*unit,20*unit});
     if(ImGui::BeginPopupModal("###coop-new-device",nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoTitleBar)) {
-        const char* kinds[]={"","coop_gamepad","coop_wiimote","coop_pointer"};
+        const char* kinds[]={"","coop_gamepad","coop_wiimote","coop_pointer","coop_light_gun"};
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+520*unit);
         ImGui::PushFont(fonts_.serif,heading_size_); ImGui::TextWrapped("%s",tr("coop_new_device")); ImGui::PopFont();
-        ImGui::TextWrapped("%s",second_view_.asking>=1 && second_view_.asking<=3 ? tr(kinds[second_view_.asking]) : "");
+        ImGui::TextWrapped("%s",second_view_.asking>=1 && second_view_.asking<=4 ? tr(kinds[second_view_.asking]) : "");
         ImGui::Separator();
         ImGui::TextWrapped("%s",tr("coop_new_device_ask"));
         if(second_view_.replaces) ImGui::TextDisabled("%s",tr("coop_replaces"));
@@ -112,8 +113,66 @@ void SettingsMenu::new_device_modal(float unit) {
     }
     ImGui::PopStyleVar();
 }
+void SettingsMenu::window_modal(float unit) {
+    if(!host_view_.confirm) return;
+    const auto& io=ImGui::GetIO();
+    if(!ImGui::IsPopupOpen("###keep-window")) ImGui::OpenPopup("###keep-window");
+    ImGui::SetNextWindowPos({io.DisplaySize.x/2,io.DisplaySize.y/2},ImGuiCond_Always,{.5f,.5f});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{20*unit,20*unit});
+    if(ImGui::BeginPopupModal("###keep-window",nullptr,ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PushFont(fonts_.serif,heading_size_); ImGui::TextUnformatted(tr("window_keep")); ImGui::PopFont();
+        ImGui::Text("%s %d",tr("window_keep_left"),host_view_.confirm);
+        ImGui::Dummy({0,6*unit});
+        if(ImGui::Button(tr("window_keep_yes"))) window_pick_=true;
+        ImGui::SameLine();
+        if(ImGui::Button(tr("window_keep_no")) || ImGui::IsKeyPressed(ImGuiKey_Escape,false)) window_pick_=false;
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}
+// The light guns: what is plugged in and what is wrong with it, then how they reload.
+void SettingsMenu::light_gun_section(float unit) {
+    if(!host_view_.guns_supported) return;
+    auto options=current(); auto& gun=options.light_gun; const auto& guns=host_view_.guns;
+    ImGui::Dummy({0,14*unit});
+    ImGui::PushFont(fonts_.serif,heading_size_); ImGui::TextWrapped("%s",tr("gun_title")); ImGui::PopFont();
+    ImGui::PushTextWrapPos(0);
+    const auto problem=[&](const char* key) { ImGui::PushStyleColor(ImGuiCol_Text,{1,.52f,.52f,1}); ImGui::TextWrapped("%s",tr(key)); ImGui::PopStyleColor(); };
+    for(unsigned n=0;n<kGunPlayers;++n) {
+        const auto& link=guns.players[n];
+        const char* state=!link.present ? "gun_none" : link.problem!=GunProblem::none || link.mode==GunMode::mouse ? "gun_not_ready" : "gun_ready";
+        ImGui::TextWrapped("%s: %s",tr(n ? "gun_player_2" : "gun_player_1"),tr(state));
+        if(link.present && link.problem==GunProblem::switch_failed) problem("gun_switch_failed");
+        if(link.present && link.problem==GunProblem::no_access) problem("gun_no_access");
+    }
+    if(guns.bad_number) problem("gun_bad_number");
+    if(guns.same_number) problem("gun_same_number");
+    if(guns.players[1].present && second_view_.available && !second_view_.joined) ImGui::TextDisabled("%s",tr("gun_join_note"));
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy({0,6*unit});
+    ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.75f);
+    const auto combo=[&](const char* id,const char* title,std::initializer_list<const char*> names,int now) {
+        int picked=now;
+        ImGui::TextUnformatted(tr(title));
+        if(ImGui::BeginCombo(id,tr(names.begin()[now]))) { int i=0; for(const char* name:names) { if(ImGui::Selectable(tr(name),i==now)) picked=i; ++i; } ImGui::EndCombo(); }
+        ImGui::Dummy({0,6*unit});
+        return picked;
+    };
+    gun.reload=GunReload(combo("##gun_reload","gun_reload",{"gun_reload_magazine","gun_reload_button"},int(gun.reload)));
+    gun.offscreen[0]=GunOffscreen(combo("##gun_off_1","gun_offscreen_1",{"off","gun_offscreen_shoot","gun_offscreen_aim"},int(gun.offscreen[0])));
+    gun.offscreen[1]=GunOffscreen(combo("##gun_off_2","gun_offscreen_2",{"off","gun_offscreen_shoot","gun_offscreen_aim"},int(gun.offscreen[1])));
+    if(gun.offscreen[0]==GunOffscreen::shoot || gun.offscreen[1]==GunOffscreen::shoot) {
+        gun.bottom_only=combo("##gun_edge","gun_edge",{"gun_edge_any","gun_edge_bottom"},gun.bottom_only)==1;
+        ImGui::TextUnformatted(tr("reload_zone_size"));
+        int size=int(gun.edge_size);
+        if(launcher::slider_int("##gun_edge_size",size,int(kGunEdgeMin),int(kGunEdgeMax),"%d%%")) gun.edge_size=uint32_t(std::clamp(size,int(kGunEdgeMin),int(kGunEdgeMax)));
+    }
+    ImGui::PopItemWidth();
+    if(gun!=current().light_gun) pending_=options;
+}
 void SettingsMenu::build() {
-    { std::lock_guard lock(second_mutex_); second_view_=second_state_; }   // one snapshot for the whole frame
+    { std::lock_guard lock(second_mutex_); second_view_=second_state_; host_view_=host_state_; }
+    if(host_view_.monitor_width && host_view_.monitor_height) { monitor_width_=host_view_.monitor_width; monitor_height_=host_view_.monitor_height; }   // one snapshot for the whole frame
     const auto& io=ImGui::GetIO();
     const float font_scale=std::max(.75f,io.DisplaySize.y/1080.f);
     const float unit=font_scale*.75f;
@@ -160,7 +219,8 @@ void SettingsMenu::build() {
         ImGui::PopStyleColor();
         if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",error->c_str());
     }
-    new_device_modal(unit);
+    window_modal(unit);
+    if(!host_view_.confirm) new_device_modal(unit);
     ImGui::End();
     ImGui::PopFont();
 }
@@ -171,6 +231,26 @@ void SettingsMenu::main_tab(float unit) {
     ImGui::Dummy({0,8*unit});
     ImGui::BeginChild("graphics",{0,0});
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.75f);
+    if(shown("display") && !host_view_.displays.empty()) {
+        const auto& displays=host_view_.displays;
+        const auto name=[&](size_t i) { return (displays[i].name.empty() ? std::string(tr("display")) : displays[i].name)+" · "+std::to_string(displays[i].w)+" × "+std::to_string(displays[i].h)+(displays[i].primary ? std::string(" · ")+tr("display_main") : std::string()); };
+        const int now=choose_display(displays,options.display);
+        ImGui::TextUnformatted(tr("display"));
+        if(ImGui::BeginCombo("##display",name(size_t(now)).c_str())) {
+            for(size_t i=0;i<displays.size();++i) { ImGui::PushID(int(i)); if(ImGui::Selectable(name(i).c_str(),int(i)==now)) options.display=display_key(displays[i]); ImGui::PopID(); }
+            ImGui::EndCombo();
+        }
+        ImGui::Dummy({0,6*unit});
+    }
+    if(shown("window_mode") && !host_view_.displays.empty()) {
+        const char* modes[]={"windowed","borderless","exclusive"};
+        ImGui::TextUnformatted(tr("window"));
+        if(ImGui::BeginCombo("##window",tr(modes[size_t(options.window_mode)]))) {
+            for(int i=0;i<3;++i) if(ImGui::Selectable(tr(modes[i]),i==int(options.window_mode))) options.window_mode=WindowMode(i);
+            ImGui::EndCombo();
+        }
+        ImGui::Dummy({0,6*unit});
+    }
     if(shown("render_scale")) {
     ImGui::TextUnformatted(tr("scale"));
     const auto scale_label=[&](double scale) {
@@ -450,6 +530,7 @@ void SettingsMenu::controllers_tab(float unit) {
     wii_panel_.heading=fonts_.serif; wii_panel_.heading_size=heading_size_; wii_panel_.control_width=.75f;
     options=current();   // the gamepad tab above may have queued a change: this one builds on it
     if(wiimote_tab(wii_panel_,options.wiimote,wii_editor_,wii_status_ ? wii_status_() : WiimoteStatus{},unit,[this](std::string_view key) { return tr(key); })) pending_=options;
+    if(shown("light_guns")) light_gun_section(unit);
     const auto& second=second_view_;
     if(!second.available) return;   // local two-player play is off here (the Steam Deck, network play, a test run)
     // The second player: who it is, the command that sends the device back, the gamepad window of its own (its own table, sticks and gyro); the Wii Remote has no table of its own.
@@ -460,8 +541,8 @@ void SettingsMenu::controllers_tab(float unit) {
     ImGui::PushFont(fonts_.serif,heading_size_); ImGui::TextWrapped("%s",tr("coop_title")); ImGui::PopFont();
     ImGui::PushTextWrapPos(0);
     if(second.joined) {
-        const char* kinds[]={"","coop_gamepad","coop_wiimote","coop_pointer"};
-        ImGui::TextWrapped("%s: %s",tr("coop_device"),second.device>=1 && second.device<=3 ? tr(kinds[second.device]) : "");
+        const char* kinds[]={"","coop_gamepad","coop_wiimote","coop_pointer","coop_light_gun"};
+        ImGui::TextWrapped("%s: %s",tr("coop_device"),second.device>=1 && second.device<=4 ? tr(kinds[second.device]) : "");
         if(ImGui::Button(tr("coop_disconnect"))) second_pick_=SecondCommand::disconnect;
     } else ImGui::TextWrapped("%s",tr("coop_waiting"));
     if(!second.problem.empty()) { ImGui::PushStyleColor(ImGuiCol_Text,{1,.52f,.52f,1}); ImGui::TextWrapped("%s",second.problem.c_str()); ImGui::PopStyleColor(); }

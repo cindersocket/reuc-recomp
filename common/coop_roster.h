@@ -4,7 +4,7 @@
 #include <set>
 #include <tuple>
 namespace uc {
-enum class DeviceKind:uint8_t { keyboard,pointer,gamepad,wiimote };   // pointer: a mouse or a light gun
+enum class DeviceKind:uint8_t { keyboard,pointer,gamepad,wiimote,light_gun };   // pointer: a mouse, or a light gun that acts as one; light_gun: an RS3 gun the port reads itself, id = its player number
 struct DeviceId {
     DeviceKind kind; uint64_t id;   // id: SDL_JoystickID, evdev or HID identifier, SDL_MouseID / Raw Input handle
     bool operator==(const DeviceId&) const=default;

@@ -39,4 +39,17 @@ void configure_window_mode(SDL_Window* window,WindowMode mode,int width,int heig
 #endif
     }
 }
+void change_window_mode(SDL_Window* window,WindowMode mode,uint32_t display,int width,int height) {
+    if(!window || width<=0 || height<=0) throw std::invalid_argument("invalid window/output extent");
+    const bool moves=display && SDL_GetDisplayForWindow(window)!=display;
+    const bool full=(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)!=0;
+    if(full && (moves || mode==WindowMode::windowed)) { if(!SDL_SetWindowFullscreen(window,false)) throw std::runtime_error(SDL_GetError()); SDL_SyncWindow(window); }
+    if(mode==WindowMode::windowed && !SDL_SetWindowSize(window,width,height)) throw std::runtime_error(SDL_GetError());
+    if(moves || mode==WindowMode::windowed) {
+        const int middle=display ? int(SDL_WINDOWPOS_CENTERED_DISPLAY(display)) : int(SDL_WINDOWPOS_CENTERED);
+        if(!SDL_SetWindowPosition(window,middle,middle)) std::fprintf(stderr,"[window] the window cannot be placed: %s\n",SDL_GetError());   // Wayland: the compositor decides
+        SDL_SyncWindow(window);
+    }
+    if(mode!=WindowMode::windowed) configure_window_mode(window,mode,width,height);
+}
 }

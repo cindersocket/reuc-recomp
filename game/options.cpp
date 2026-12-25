@@ -165,9 +165,10 @@ std::variant<Options, std::string> parse_options(std::span<const std::string_vie
                 if (multiplier) options.frame_generation_multiplier = multiplier;
             }
         }
-        else if (arg == "--game" || arg == "--width" || arg == "--height" || arg == "--seconds" || arg=="--test-control" || arg=="--test-server" || arg=="--speed" || arg=="--capture-dir" || arg=="--save-root" || arg=="--config" || arg=="--render-scale" || arg=="--window-mode" || arg=="--hud-position" || arg=="--pointer" || arg=="--game-hz" || arg=="--fps-limit" || arg=="--det-out" || arg=="--det-frames" || arg=="--demo-record" || arg=="--demo-play" || arg=="--stop-retrace") {
+        else if (arg == "--game" || arg == "--display" || arg == "--width" || arg == "--height" || arg == "--seconds" || arg=="--test-control" || arg=="--test-server" || arg=="--speed" || arg=="--capture-dir" || arg=="--save-root" || arg=="--config" || arg=="--render-scale" || arg=="--window-mode" || arg=="--hud-position" || arg=="--pointer" || arg=="--game-hz" || arg=="--fps-limit" || arg=="--det-out" || arg=="--det-frames" || arg=="--demo-record" || arg=="--demo-play" || arg=="--stop-retrace") {
             if (++i >= arguments.size() || arguments[i].empty()) return "missing value for " + std::string(arg);
             auto value = arguments[i];
+            if(arg=="--display") { options.display=std::string(value); continue; }   // a monitor as config.json names it, or its name alone
             if(arg=="--window-mode") {
                 if(value=="windowed") options.window_mode=WindowMode::windowed;
                 else if(value=="borderless") options.window_mode=WindowMode::borderless;

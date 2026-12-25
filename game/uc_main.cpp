@@ -28,6 +28,10 @@
 #include "gamepad_input.h"
 #include "wiimote_input.h"
 #include "coop_session.h"
+#include "light_gun_input.h"
+#include "light_gun_test.h"
+#include "gun_prompts.h"
+#include "display_choice.h"
 #ifdef _WIN32
 #include "raw_input_backend.h"
 #else
@@ -257,6 +261,8 @@ struct NativeInputSink : uc::TestInputSink {
     unsigned player=0;   // the player the test server is applying an input for (select_player)
     NativeInputSink(uc::NativeInput& i, uc::NativeInput* s, SDL_Window* w, uc::GuestBase g,const uc::NetGame* n) : input(i), second(s), window(w), guest(g),network(n) {}
     void select_player(unsigned p) override { player=p; }
+    uc::TestGuns* guns=nullptr;
+    bool gun(unsigned p,const std::string& report) override { if(guns) guns->report(p,report); return guns!=nullptr; }
     std::string peek(uint32_t address, uint32_t size) override {
         // MEM1 24 MB at 0x80000000, MEM2 64 MB at 0x90000000 (guest_mem layout).
         const uint64_t end = uint64_t(address) + size;
@@ -667,7 +673,9 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE,"0",SDL_HINT_OVERRIDE);
         SDL_SetHintWithPriority(SDL_HINT_MOUSE_RELATIVE_SPEED_SCALE,"1",SDL_HINT_OVERRIDE);
         video.emplace();
-        const auto display=SDL_GetPrimaryDisplay();
+        const auto displays=uc::connected_displays();
+        const int chosen=controlled ? -1 : uc::choose_display(displays,options.display);   // a harness run stays on the main monitor
+        const auto display=chosen<0 ? SDL_GetPrimaryDisplay() : SDL_DisplayID(displays[size_t(chosen)].id);
         const auto* mode=display ? SDL_GetDesktopDisplayMode(display) : nullptr;
         if(!mode || mode->w<=0 || mode->h<=0) throw std::runtime_error("monitor display mode unavailable: "+std::string(SDL_GetError()));
         const double aspect=options.width && options.height ? double(options.width)/options.height : double(mode->w)/mode->h; render_aspect=aspect;   // an explicit window size sets the picture's shape, otherwise the monitor does
@@ -692,6 +700,10 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         const SDL_WindowFlags graphics_window=options.renderer_backend==uc::RendererBackend::vulkan ? SDL_WINDOW_VULKAN : 0;
         window.reset(SDL_CreateWindow("Resident Evil: The Umbrella Chronicles", window_width, window_height, graphics_window | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN));
         if (!window) throw std::runtime_error(SDL_GetError());
+        if(!controlled && chosen>=0 && !displays[size_t(chosen)].primary) {   // the chosen monitor; the main one is where windows open anyway
+            const int middle=int(SDL_WINDOWPOS_CENTERED_DISPLAY(display));
+            if(!SDL_SetWindowPosition(window.get(),middle,middle)) std::fprintf(stderr,"[window] the window cannot be placed: %s\n",SDL_GetError());
+        }
 #ifndef _WIN32
         uc::set_window_icon(window.get());   // Windows has the icon in the exe (app.rc)
 #endif
@@ -736,6 +748,11 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     }
     uc::CoopSession coop({input,input2,gamepad ? &*gamepad : nullptr,{wiimote ? &*wiimote : nullptr,wiimote2 ? &*wiimote2 : nullptr},pointer_backend.get()},coop_enabled);
     coop.sensitivity(options.mouse_sensitivity);
+    std::optional<uc::LightGunInput> light_guns;   // the RS3 light guns, for a player's window only
+    uc::TestGuns test_guns;                        // in a harness run: simulated ones, never the guns of whoever sits at this computer
+    if(!options.headless && !deck_view && !deterministic && options.demo_play.empty()) {
+        if(controlled) light_guns.emplace([&test_guns] { return test_guns.open(); }); else light_guns.emplace();
+    }
     if(options.netplay) {
         network->install(sched,saves);
     }
@@ -756,9 +773,16 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     unsigned pad_changes=0;
     bool wii_last_used=false,shown_wii_last=false;   // the last device used was the Wii Remote (control type "auto" shows its prompts, in its look)
     unsigned wii_changes=0,wii_activity=0,wii_activity2=0;
+    bool gun_last_used=false,shown_gun_last=false;   // the same for the light gun
+    std::array<uint64_t,uc::kGunPlayers> gun_activity{};
     const auto refresh_prompt_device=[&] {   // the gamepad's (or the Wii Remote's) prompts: its table and the look of the connected pad or the chosen model
         const auto status=gamepad ? gamepad->status() : uc::PadStatus{};
         const auto& pad=options.gamepad;
+        if(gun_last_used && pad.type==uc::ControlType::automatic) {
+            uc::PromptDevice gun; gun.lightgun=true;
+            uc::prompt_hooks_set_gamepad(uc::gun_bindings(),gun);
+            return;
+        }
         if(wii_last_used && pad.type==uc::ControlType::automatic && options.wiimote.enabled && ((wiimote && wiimote->status().connected) || (wiimote2 && wiimote2->status().connected))) {
             uc::prompt_hooks_set_gamepad(options.wiimote.bindings,uc::PromptDevice{false,uc::PadFamily::generic,false,true});
             return;
@@ -770,7 +794,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     std::optional<uc::TestPipes> test_pipes;
     std::optional<NativeInputSink> test_sink;
     std::optional<uc::TestServer> test_server;
-    if (server_mode) { test_pipes.emplace(options.test_server); test_sink.emplace(input, second_available ? &input2 : nullptr, window.get(), boot.mem,network.get()); test_server.emplace(*test_pipes, *test_sink); }
+    if (server_mode) { test_pipes.emplace(options.test_server); test_sink.emplace(input, second_available ? &input2 : nullptr, window.get(), boot.mem,network.get()); if(light_guns) test_sink->guns=&test_guns; test_server.emplace(*test_pipes, *test_sink); }
     bool test_released = false, draws_wanted = false; uint32_t draws_pass = 0; std::vector<uc::TestDrawStat> draw_stats; std::string draw_projection;
     double last_render_ms = 0;
     std::optional<uc::AudioOutput> audio;
@@ -1089,16 +1113,23 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     set_key_lists(input_config.input);
     uint64_t menu_click_presents=0;
     std::deque<SDL_Event> menu_click_events;   // harness menu clicks: press and release, one per main-loop iteration
+    // The monitor the window is on, and the monitor and window mode a change in the menu goes back to unless the player keeps it.
+    uint32_t monitor_width=0,monitor_height=0;
+    bool restart_forced=false;   // the picture's shape or the exclusive mode changed: only a new renderer takes that
+    struct WindowChange { uc::WindowMode mode; std::string display; std::chrono::steady_clock::time_point until; };
+    std::optional<WindowChange> window_change; bool window_reverting=false;
+    std::vector<uc::DisplayInfo> displays_now; bool displays_stale=true;
     bool restart_pending=false;   // apply upscaling changes at the next frame boundary; replace the device only when required
     std::optional<uc::LiveSettings> live_settings;
     std::optional<uc::SettingsMenu> settings_menu;
     std::optional<uc::DeckMenu> deck_menu;   // the Steam Deck's own menu (View button): replaces the desktop menu on Linux and pauses the game while open
     std::shared_ptr<std::promise<std::string>> features_promise; std::shared_future<std::string> features_query; std::optional<uc::FeatureReport> features;
     if (!options.headless) {
-        const auto* desktop=SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-        const uint32_t monitor_width=desktop ? uint32_t(desktop->w) : options.width, monitor_height=desktop ? uint32_t(desktop->h) : options.height;
+        const auto window_display=controlled ? SDL_GetPrimaryDisplay() : SDL_GetDisplayForWindow(window.get());
+        const auto* desktop=SDL_GetDesktopDisplayMode(window_display ? window_display : SDL_GetPrimaryDisplay());
+        monitor_width=desktop ? uint32_t(desktop->w) : options.width; monitor_height=desktop ? uint32_t(desktop->h) : options.height;
         uc::SettingsTargets targets;
-        targets.render_scale=[&renderer,&options,monitor_width,monitor_height](double scale) {
+        targets.render_scale=[&renderer,&options,&monitor_width,&monitor_height](double scale) {
             options.render_scale=scale ? scale : uc::monitor_render_scale(monitor_width,monitor_height);   // a renderer restart starts from it
             renderer.set_render_scale(options.render_scale);
         };
@@ -1131,6 +1162,36 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         targets.wiimote=[&](const uc::WiimoteSettings& settings) { options.wiimote=settings; input.wiimote_settings(settings); input2.wiimote_settings(settings); refresh_prompt_device(); };
         targets.fov=[&](uint32_t percent) { options.fov=percent; if(!options.netplay && !fov_fixed) uc::set_view_fov(percent); };   // a network game keeps the host's value agreed at the start
         targets.auto_qte=[&](bool on) { options.auto_qte=on; if(!options.netplay) uc::game_input_set_auto_qte(on); };   // a network game keeps the host's value agreed at the start
+        targets.light_gun=[&](const uc::GunSettings& settings) { options.light_gun=settings; };   // the main loop hands it to the guns
+        if(!controlled) targets.window=[&](uc::WindowMode mode,const std::string& key) {
+            const WindowChange before{options.window_mode,options.display,std::chrono::steady_clock::now()+std::chrono::seconds(10)};
+            displays_now=uc::connected_displays();
+            const int at=uc::choose_display(displays_now,key);
+            options.window_mode=mode; options.display=key;
+            if(at<0) return;
+            const auto& to=displays_now[size_t(at)];
+            const auto* desktop=SDL_GetDesktopDisplayMode(to.id);
+            const uint32_t width=desktop ? uint32_t(desktop->w) : uint32_t(to.w),height=desktop ? uint32_t(desktop->h) : uint32_t(to.h);
+            try {
+                int window_width=int(width),window_height=int(height);
+                const double aspect=double(width)/height;
+                if(mode==uc::WindowMode::windowed) {
+                    SDL_Rect usable{0,0,to.w,to.h}; SDL_GetDisplayUsableBounds(to.id,&usable);
+                    const auto extent=uc::windowed_extent(options.render_scale,aspect,uint32_t(std::max(0,usable.w)),uint32_t(std::max(0,usable.h)));
+                    window_width=int(extent.width); window_height=int(extent.height);
+                }
+                uc::change_window_mode(window.get(),mode,to.id,window_width,window_height);
+                if(std::abs(aspect-render_aspect)>.01 || (mode==uc::WindowMode::exclusive)!=(before.mode==uc::WindowMode::exclusive)) { render_aspect=aspect; restart_forced=restart_pending=true; }
+                if((width!=monitor_width || height!=monitor_height) && live_settings->options().render_scale==0) {   // the scale follows the monitor
+                    options.render_scale=uc::monitor_render_scale(width,height);
+                    if(!restart_forced) renderer.set_render_scale(options.render_scale);
+                }
+                monitor_width=width; monitor_height=height;
+                std::fprintf(stderr,"[window] %s on \"%s\" %ux%u\n",mode==uc::WindowMode::windowed ? "windowed" : mode==uc::WindowMode::borderless ? "borderless" : "exclusive",to.name.c_str(),width,height);
+            } catch(const std::exception& error) { std::fprintf(stderr,"[window] the change failed: %s\n",error.what()); }   // the question below still brings the old picture back
+            if(!window_reverting && !window_change) window_change=before;                       // several changes in a row go back to the last picture that was kept
+            else if(window_change) window_change->until=before.until;
+        };
         targets.player2=[&](const uc::CoopSettings& settings) { options.player2=settings; input2.bindings(settings.bindings); input2.pad_settings(settings.gamepad); };
         live_settings.emplace(config_path,input_config,std::move(targets));
         if (controlled && options.renderer_backend==uc::RendererBackend::vulkan) { features=uc::FeatureReport{true,true,true,true,4,{},{},{},{},true,{},16}; features->dlss5=true; }   // Vulkan test runs exercise every integrated choice whatever this PC has
@@ -1160,6 +1221,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             if(wiimote2) { const auto other=wiimote2->status(); status.connected|=other.connected; status.has_nunchuk|=other.has_nunchuk; if(status.error.empty()) status.error=other.error; }
             return status;
         });
+        settings_menu->set_window_answer([&](bool keep) { if(!window_change) return; if(keep) window_change.reset(); else window_change->until={}; });   // no: the main loop takes it back at once
         settings_menu->set_second_command([&](uc::SettingsMenu::SecondCommand command) {   // local two-player play, from the menu's commit(): the answer to the new-device window and the disconnect button
             switch(command) {
             case uc::SettingsMenu::SecondCommand::disconnect: coop.release_second(); break;
@@ -1349,7 +1411,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     uc::RumbleRouter rumble_router;
     unsigned rumble_pad_starts=0,rumble_wii_starts=0; uint64_t rumble_game_starts=0,rumble_logged_ms=0;   // the diagnostics line of the vibration
     bool pad_back_held=false;   // View/Back held: with Start it opens and closes the settings menu from a gamepad (no keyboard on a Steam Deck)
-    const auto pad_allowed=[&] { return !host_keys.menu_open && !host_keys.paused && !steam_overlay_open && (SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS)!=0; };   // what the pads may hand to the game
+    const auto pad_allowed=[&] { return !host_keys.menu_open && !host_keys.paused && !steam_overlay_open && (controlled || (SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS)!=0); };   // what the pads may hand to the game
     const auto sync_overlay=[&] {
         if (controlled || steam_overlay.open()==steam_overlay_open) return;
         steam_overlay_open=!steam_overlay_open;   // Steam's menus opened or closed: nothing reaches the game while they are up, and what was held is let go
@@ -1381,7 +1443,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             }
             if(settings_menu) {   // the menu's view of local two-player play, and the question about a new device
                 const auto status=coop.status(); const auto ask=coop.pending();
-                const auto code=[](uc::DeviceKind kind) { return kind==uc::DeviceKind::gamepad ? 1 : kind==uc::DeviceKind::wiimote ? 2 : kind==uc::DeviceKind::pointer ? 3 : 0; };
+                const auto code=[](uc::DeviceKind kind) { return kind==uc::DeviceKind::gamepad ? 1 : kind==uc::DeviceKind::wiimote ? 2 : kind==uc::DeviceKind::pointer ? 3 : kind==uc::DeviceKind::light_gun ? 4 : 0; };
                 if(!controlled) {
                     const SDL_Scancode menu_key=menu_keys.empty() ? uc::kFallbackMenuKey : menu_keys.front();
                     if(ask.asking && !coop_was_asking && !host_keys.menu_open) { host_key_pressed(menu_key); coop_menu_opened=true; }   // a new device was pressed in a game menu: the menu opens with the question
@@ -1390,6 +1452,23 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 }
                 coop_was_asking=ask.asking; coop_menu_was_open=host_keys.menu_open;
                 settings_menu->set_second_player({second_available,status.joined,status.joined ? code(status.kind) : 0,ask.asking ? code(ask.kind) : 0,ask.replaces,status.problem,coop_menu_opened});   // question_only: the question opened the menu, so only its window shows
+            }
+            if(settings_menu && !controlled) {
+                if(displays_stale) { displays_stale=false; displays_now=uc::connected_displays(); }
+                const auto now=std::chrono::steady_clock::now();
+                if(window_change && now>=window_change->until) {   // nobody kept it: back
+                    const auto back=*window_change; window_change.reset(); window_reverting=true;
+                    auto next=live_settings->options(); next.window_mode=back.mode; next.display=back.display; live_settings->apply(next);
+                    window_reverting=false;
+                }
+                uc::SettingsMenu::HostView view;
+                view.displays=displays_now; view.monitor_width=monitor_width; view.monitor_height=monitor_height;
+                if(window_change) view.confirm=std::max(1,int(std::chrono::ceil<std::chrono::seconds>(window_change->until-now).count()));
+#ifdef __APPLE__   // the only system with a reader for them yet (light_gun_none.cpp)
+                view.guns_supported=light_guns.has_value();
+#endif
+                if(light_guns) view.guns=light_guns->status();
+                settings_menu->set_host_view(view);
             }
             SDL_Event event;
             const auto events_start=frame_log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -1408,6 +1487,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 ++frame_events;
                 if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) close = true;
                 if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && event.window.windowID == SDL_GetWindowID(window.get())) { renderer.resize(uint32_t(std::max(0, event.window.data1)), uint32_t(std::max(0, event.window.data2))); view_for_output(event.window.data1,event.window.data2); }
+                if (event.type >= SDL_EVENT_DISPLAY_FIRST && event.type <= SDL_EVENT_DISPLAY_LAST) displays_stale=true;   // a monitor came, went or changed
                 if (event.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED) renderer.hdr_state_changed();   // Windows HDR toggled or the window moved to another display
                 if(event.type==SDL_EVENT_KEY_DOWN) coop.note_keyboard();   // a keyboard player aims with a mouse: see CoopSession
 #ifdef _WIN32
@@ -1445,7 +1525,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     }
                 }
                 if(gamepad) {gamepad->gyro_roll(options.gamepad.gyro.roll); gamepad->event(event,&input,&input2);}   // keeps its own state; it hands the game nothing while a menu is open (see update below); the second player's pad feeds input2
-                if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value))>16000)) {pad_last_used=true;wii_last_used=false;}
+                if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value))>16000)) {pad_last_used=true;wii_last_used=gun_last_used=false;}
                 else if(pad_last_used && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION)) {
                     static int shown=0;   // diagnostics: who switched the prompts from the pad to the mouse and keyboard (a few lines per run)
                     if(shown++<12) {
@@ -1458,7 +1538,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     pad_last_used=false;
                 }
                 if(false) {}
-                else if(event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL) {pad_last_used=false;wii_last_used=false;}
+                else if(event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL) {pad_last_used=false;wii_last_used=gun_last_used=false;}
                 if(uc::kDevicePolicy.pad_prompts_only) pad_last_used=true;   // Steam Deck: a touch is a mouse to SDL, but the prompts stay the Deck's buttons, never a mouse or a keyboard
                 // Hold the speed key (` by default): game clock x8 (the harness's `speed` command), back to x1 on release or focus loss
                 if(!network && event.type==SDL_EVENT_WINDOW_FOCUS_LOST) uc::set_clock_speed(1);
@@ -1494,9 +1574,29 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 host_input.update(input,SDL_GetTicksNS());
                 if(gamepad) gamepad->update(input,pad_allowed(),&input2);
                 coop.update_remotes(pad_allowed(),options.wiimote);
+                if(light_guns) {
+                    const auto play=[](uc::NativeInput& of) { return uc::LightGunInput::Player{&of,of.current_context()==uc::InputContext::gameplay}; };
+                    uc::GunScreen screen;
+                    int x=0,y=0,w=0,h=0; SDL_Rect bounds{};
+                    const auto on=SDL_GetDisplayForWindow(window.get());
+                    if(on && SDL_GetDisplayBounds(on,&bounds) && SDL_GetWindowPosition(window.get(),&x,&y) && SDL_GetWindowSize(window.get(),&w,&h))
+                        screen={float(bounds.x),float(bounds.y),float(bounds.w),float(bounds.h),float(x),float(y),float(w),float(h),uint32_t(std::max(1,width)),uint32_t(std::max(1,height))};
+                    if(coop.second_is_gun() && !light_guns->status().players[1].present) coop.gun_left();
+                    light_guns->ammo(!network,{uc::game_input_ammo(0),uc::game_input_ammo(1)});
+                    light_guns->update({play(input),coop.second_is_gun() ? play(input2) : uc::LightGunInput::Player{}},pad_allowed(),screen,options.light_gun,
+                        [&] { return coop.gun_joins() ? play(input2) : uc::LightGunInput::Player{}; });
+                    if(light_guns->activity(0)!=gun_activity[0]) { gun_activity[0]=light_guns->activity(0); coop.gun_used(); gun_last_used=true; pad_last_used=wii_last_used=false; }
+                    // A gun player reloads by hand; the shared game of a network session keeps the original rule.
+                    if(!network) { uc::game_input_set_manual_reload(0,gun_last_used); uc::game_input_set_manual_reload(1,coop.second_is_gun()); }
+                    for(unsigned n=0;n<uc::kGunPlayers;++n) {   // the picture below the game's "reload"
+                        const bool gun=!network && (n ? coop.second_is_gun() : gun_last_used);
+                        uc::prompt_hooks_set_gun_hint(n,gun ? std::optional(uint8_t(uc::gun_reload_hint(options.light_gun,n,light_guns->magazine_out(n)))) : std::nullopt);
+                    }
+                    if(gun_last_used!=shown_gun_last) { shown_gun_last=gun_last_used; refresh_prompt_device(); }
+                }
                 if(wiimote) {
-                    if(wiimote->activity()!=wii_activity) {wii_activity=wiimote->activity();if(!coop.second_is_remote(0)) {wii_last_used=true;pad_last_used=false;}}   // the prompts follow the first player's remote
-                    if(wiimote2 && wiimote2->activity()!=wii_activity2) {wii_activity2=wiimote2->activity();if(!coop.second_is_remote(1)) {wii_last_used=true;pad_last_used=false;}}
+                    if(wiimote->activity()!=wii_activity) {wii_activity=wiimote->activity();if(!coop.second_is_remote(0)) {wii_last_used=true;pad_last_used=gun_last_used=false;}}   // the prompts follow the first player's remote
+                    if(wiimote2 && wiimote2->activity()!=wii_activity2) {wii_activity2=wiimote2->activity();if(!coop.second_is_remote(1)) {wii_last_used=true;pad_last_used=gun_last_used=false;}}
                     const unsigned wii_changed=wiimote->changes()+(wiimote2 ? wiimote2->changes() : 0);
                     if(wii_changed!=wii_changes || wii_last_used!=shown_wii_last) {wii_changes=wii_changed;shown_wii_last=wii_last_used;refresh_prompt_device();}   // a remote came or went, or the other device was used
                 }
@@ -1531,7 +1631,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             if (restart_pending && at_frame_boundary && !debug_capture_serial && !debug_capture_requested && !audit_capture_serial && !scene_capture_serial && !scene_dump_serial) {
                 restart_pending=false;
                 const auto began=std::chrono::steady_clock::now();
-                if (!renderer.set_upscaling(options.upscaler,options.upscale_mode,options.sharpening,options.sharpness,options.frame_generation,options.frame_generation_multiplier)) {
+                if (std::exchange(restart_forced,false) || !renderer.set_upscaling(options.upscaler,options.upscale_mode,options.sharpening,options.sharpness,options.frame_generation,options.frame_generation_multiplier)) {
                     restart_renderer();
                     apply_host_keys();   // the new renderer gets the menu back
                 } else std::fprintf(stderr,"Upscaling updated in %.1f ms: %s, RCAS %s\n",

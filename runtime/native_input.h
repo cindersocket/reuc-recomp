@@ -59,6 +59,12 @@ public:
     void host_wii_stick(float x,float y) override;
     void host_wii_motion(float dx,float dy,uint64_t timestamp_ns) override;
     void wii_reset() override;
+    // The light gun (common/light_gun.h): its place in the window in pixels, its stick, its buttons through host_button. While `gun_fire_lock` is on (the magazine is out) the game
+    // sees no shot; a trigger held through the lock's end stays unseen until it is pulled again.
+    void host_gun_aim(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale);
+    void host_gun_stick(float x,float y);   // -1..1, y down positive: the analog camera, like the nunchuk's stick
+    void gun_fire_lock(bool);
+    void gun_reset();                       // the stick at rest, every held button of the gun released, the lock off
     ActionFrame consume_actions();
     ActionFrame consume_service_actions();
     bool move_raw(float dx,float dy,uint32_t width,uint32_t height);
@@ -130,6 +136,9 @@ private:
     GamepadSettings pad_;
     WiimoteSettings wii_;
     std::array<float,2> wii_stick_{};   // the nunchuk stick, -1..1, y down positive
+    std::array<float,2> gun_stick_{};
+    bool gun_aims_=false,fire_locked_=false,fire_blocked_=false,fire_shown_=false;   // gun_aims_: the pointer was last moved by a gun, whose own off-screen rules replace the reload zone; fire_shown_: the game takes the trigger for held
+    void apply_fire_lock(ActionFrame&);   // Requires mutex_.
     bool have_wii_pointer_=false;
     std::array<std::array<std::array<float,2>,2>,kPadSlots> sticks_{};   // [pad][side][x,y]
     uint64_t step_ns_=0,gyro_ns_=0;

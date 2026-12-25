@@ -106,6 +106,13 @@ std::variant<TestRequest, TestParseError> parse_test_request(std::string_view li
         } else if (name == "menu_click") {   // a left click on the in-game menu (window pixels): moves the pointer there, presses and releases
             only(root, {"id", "cmd", "x", "y"}); r.kind = TestRequestKind::menu_click;
             r.mx = float(number(root, "x", 0, 16384, false)); r.my = float(number(root, "y", 0, 16384, false));
+        } else if (name == "gun") {        // a report as the RS3 gun of this player sends it over USB (hex, the report id first); the first one plugs the gun in
+            only(root, {"id", "cmd", "player", "report"}); r.kind = TestRequestKind::gun;
+            if (root.contains("player")) r.input.player = uint8_t(number(root, "player", 0, 1, true));
+            auto it = root.find("report");
+            if (it == root.end() || it->second.type != Value::Type::string || it->second.text.empty() || it->second.text.size() > 32 || it->second.text.size() % 2
+                || it->second.text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) throw std::runtime_error("report must be up to 16 bytes in hex");
+            for (size_t i = 0; i < it->second.text.size(); i += 2) r.text += char(std::stoul(it->second.text.substr(i, 2), nullptr, 16));
         } else if (name == "options") {    // graphics settings to apply live, as the in-game menu does (config.json "graphics" keys)
             only(root, {"id", "cmd", "graphics", "gamepad", "settings"}); r.kind = TestRequestKind::options;
             for (auto [key, target] : {std::pair<const char*, std::string*>{"graphics", &r.text}, {"gamepad", &r.gamepad}, {"settings", &r.settings}}) {

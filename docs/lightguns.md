@@ -9,6 +9,36 @@ Switch it in the launcher (**Controls** page, **Pointing device**) or in the in-
 
 In light gun mode the cursor is hidden and stays inside the game window, the mouse sensitivity slider does nothing, and **Aim smoothing** steadies a pointer that jitters (infrared guns do). Start with 0% and raise it only if the crosshair shakes.
 
+## Retro Shooter RS3 Reaper on the Mac
+
+On macOS the game talks to these guns directly. Plug in one or two, start the game and play: it finds them, reads their player numbers and switches them to controller mode. A gun that was a mouse before becomes one again when you quit.
+
+- **Players.** The switches on the gun decide who it is: SW1 off = player 1, SW1 on = player 2 (SW2 off for both). Player 2 joins with the front button of the gun in a menu of the game. Guns set to player 3 or 4 are not used.
+- **Permission.** The first time, macOS asks for **Input Monitoring**. Allow it (System Settings, Privacy & Security) and start the game again.
+- **Calibrate** the guns for your screen before you play.
+
+| Control | In the game |
+|---|---|
+| Trigger | Fire, confirm |
+| Magazine release, then a palm strike | Reload |
+| Little stick | Look around; press it for the next weapon |
+| Rear button on the side | Pick up; hold it and sweep the gun for the knife, hold it and pull the trigger for a grenade |
+| Front button on the side | Pause; player 2 joins with it |
+| Palm strike or a fast sweep | When the game asks you to shake |
+
+**Reload** is in the in-game menu (**Tab**), **Controllers**, **Light guns**:
+
+- **Drop the magazine, then slap it back in** (default), or **Just slap the magazine**.
+- Off the screen, for each player: **Shoot off the screen**, or **Point below the screen** (the gun does this one itself). Off by default. The magazine works as well.
+
+An empty weapon does not reload by itself. The trigger clicks, the game's "reload" flashes beside the sight, and the hand below it shows the next move.
+
+**Slide and lights.** The five lights show how full the magazine is and the slide kicks with each shot. On empty the slide locks back until you have reloaded. To keep its magnet cool, the game never locks a gun's slide for more than 10 seconds in any 30. After that it closes, lights up and stays closed, even though the weapon is still empty. If the game crashes, a gun may stay under computer control: starting and quitting the game normally puts it right.
+
+**Looking around with two players.** Both sticks turn the view. Pushed the same way they are no faster, pushed against each other they cancel out. The game's own options let you give the camera to one player.
+
+The monitor and full screen are in the same menu. The gun aims at the whole monitor, so a window works too.
+
 ## Reload by shooting at the edge of the screen
 
 A light gun has no "off-screen reload". The game offers a replacement, in the same settings: **Reload by shooting at the screen edge** with **Corner** (a shot in a corner reloads) or **Edge** (a shot near any edge reloads), and the **Zone size** (1-20% of the window, 5% by default). The shot is not fired: the game sees a reload. It works in the mouse mode too and only while playing. It is off by default, because an enemy standing in the corner would not get your shot.
@@ -21,16 +51,16 @@ If your gun sends its own "off-screen" button (Sinden and GUN4IR can send a righ
 |---|---|---|
 | Sinden Lightgun | Light gun | Use windowed or borderless mode: the border the Sinden program draws over the screen must stay visible. Calibrate in the Sinden program. |
 | GUN4IR | Light gun | Mouse mode of the gun. |
-| Retro Shooter Reaper | Light gun | Keep the gun in mouse and keyboard mode (the default); calibrate with the maker's program. |
+| Retro Shooter Reaper (Windows, Linux) | Light gun | On the Mac see above. Keep the gun in mouse and keyboard mode (the default); calibrate with the maker's program. |
 | Mayflash Dolphin Bar, mode 1 or 2 | Light gun | The Wii Remote's pointer moves the cursor. |
 | Mayflash Dolphin Bar, mode 3 | (gamepad) | Looks like a gamepad: no pointer. |
 | Mayflash Dolphin Bar, mode 4 | Wii Remote | See the Wii Remote part below. |
 
 Gun buttons arrive as mouse buttons (the trigger is usually the left button, which the game binds to **Interact**; the right button fires by default). Rebind them on the **Controls** page: put **Fire** on the trigger and **Reload**, **Knife** and **Grenade** on the other buttons.
 
-Two guns at the same time are not supported: the game has one local player.
+For two guns see [Two players on one computer](local-coop.md#two-mice-and-light-guns).
 
-This mode was written from the makers' documentation and could not be tried with real guns. Please report what works and what does not.
+This mode (not the direct support for the RS3 Reaper on the Mac) was written from the makers' documentation and could not be tried with real guns. Please report what works and what does not.
 
 ## Wii Remote
 
@@ -78,4 +108,5 @@ The launcher and the in-game menu write these for you; they are listed for those
 | `pointer_smoothing` | 0-90 (percent), 0 by default |
 | `reload_zone` | `"off"` (default), `"corner"` or `"edge"` |
 | `reload_zone_size` | 1-20 (percent of the window), 5 by default |
+| `lightgun` | object, the RS3 Reaper on the Mac: `reload` (`"magazine"` or `"button"`), `offscreen` (one per player: `"off"`, `"shoot"` or `"aim"`), `edge` (`"any"` or `"bottom"`), `edge_size` (1-20) |
 | `wiimote` | object: `enabled`, `smoothing`, `swing_threshold`, `stick_dead_zone` and `bindings` |

@@ -8,6 +8,7 @@ void prompt_hooks_set_bindings(const Bindings&);   // any thread (in-game menu);
 // Any thread: the table of the gamepad (or, for a PromptDevice with wiimote set, of the Wii Remote) and which device the prompts show (keyboard and mouse until this is called);
 // effective from the next hook on.
 void prompt_hooks_set_gamepad(const Bindings& pad,const PromptDevice&);
+void prompt_hooks_set_gun_hint(unsigned player,std::optional<uint8_t> hint);   // any thread: the GunReloadHint below the game's "reload" for a player with a light gun
 struct PromptSnapshot;
 std::shared_ptr<const PromptSnapshot> prompt_checkpoint();
 void prompt_restore(const PromptSnapshot&);
