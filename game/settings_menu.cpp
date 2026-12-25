@@ -159,7 +159,10 @@ void SettingsMenu::light_gun_section(float unit) {
         return picked;
     };
     { bool recoil=gun.recoil; if(compact_checkbox("##gun_recoil",tr("gun_recoil"),recoil,unit)) gun.recoil=recoil; ImGui::Dummy({0,6*unit}); }
-    gun.reload=GunReload(combo("##gun_reload","gun_reload",{"gun_reload_magazine","gun_reload_button"},int(gun.reload)));
+    for(unsigned n=0;n<kGunPlayers;++n) {
+        ImGui::TextDisabled("%s",tr(n ? "gun_player_2" : "gun_player_1"));
+        gun.reload[n]=GunReload(combo(n ? "##gun_reload_2" : "##gun_reload_1","gun_reload",{"gun_reload_magazine","gun_reload_button"},int(gun.reload[n])));
+    }
     gun.offscreen[0]=GunOffscreen(combo("##gun_off_1","gun_offscreen_1",{"off","gun_offscreen_shoot","gun_offscreen_aim"},int(gun.offscreen[0])));
     gun.offscreen[1]=GunOffscreen(combo("##gun_off_2","gun_offscreen_2",{"off","gun_offscreen_shoot","gun_offscreen_aim"},int(gun.offscreen[1])));
     if(gun.offscreen[0]==GunOffscreen::shoot || gun.offscreen[1]==GunOffscreen::shoot) {

@@ -9,6 +9,6 @@ constexpr GunReloadHint gun_reload_hint(const GunSettings& s,unsigned player,boo
     case GunOffscreen::aim: return GunReloadHint::aim_off;
     case GunOffscreen::off: break;
     }
-    return s.reload==GunReload::magazine && !magazine_out ? GunReloadHint::release : GunReloadHint::strike;
+    return s.reload[player]==GunReload::magazine && !magazine_out ? GunReloadHint::release : GunReloadHint::strike;
 }
 }

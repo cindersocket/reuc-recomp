@@ -30,7 +30,7 @@ enum class GunReload:uint8_t { magazine,button };              // magazine: rele
 // Reload off the screen: not at all, by a shot there (the game sees to it), or by aiming there (a mode of the gun itself, commands ZA and ZB: the gun then sends the reload on its own).
 enum class GunOffscreen:uint8_t { off,shoot,aim };
 struct GunSettings {
-    GunReload reload=GunReload::magazine;
+    std::array<GunReload,kGunPlayers> reload{};
     std::array<GunOffscreen,kGunPlayers> offscreen{};
     bool bottom_only=false;           // only the lower edge counts as off the screen; false: every edge
     uint32_t edge_size=5;             // percent of the screen's width and height that belongs to the edge (the gun's position stops at the edge, it never leaves the screen)
@@ -47,7 +47,8 @@ struct GunOutput {
     float x=0,y=0;
     bool operator==(const GunOutput&) const=default;
 };
-struct GunPlay { bool gameplay=false; GunOffscreen offscreen=GunOffscreen::off; };   // gameplay: the magazine and the off-screen reload exist only while the game is played
+struct GunPlay { bool gameplay=false; GunOffscreen offscreen=GunOffscreen::off; GunReload reload=GunReload::magazine; };   // gameplay: the magazine and the off-screen reload exist only while the game is played
+constexpr GunPlay gun_play(const GunSettings& s,unsigned player,bool gameplay) { return {gameplay,s.offscreen[player],s.reload[player]}; }
 class GunState {
 public:
     void feed(const GunReport&,uint64_t now_ns,const GunPlay&,const GunSettings&,std::vector<GunOutput>& out);

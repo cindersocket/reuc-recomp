@@ -29,7 +29,7 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 
 **Reload** is in the in-game menu (**Tab**), **Controllers**, **Light guns**:
 
-- **Drop the magazine, then slap it back in** (default), or **Just slap the magazine**.
+- For each player: **Drop the magazine, then slap it back in** (default), or **Just slap the magazine**.
 - Off the screen, for each player: **Shoot off the screen**, or **Point below the screen** (the gun does this one itself). Off by default. The magazine works as well.
 
 An empty weapon does not reload by itself. The trigger clicks, the game's "reload" flashes beside the sight, and the hand below it shows the next move.

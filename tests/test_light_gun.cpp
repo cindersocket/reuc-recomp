@@ -18,8 +18,8 @@ std::vector<uint8_t> controller(unsigned x,unsigned y,unsigned buttons,unsigned 
 void magazine(unsigned seed) {
     std::mt19937 r(seed);
     GunState gun; GunSettings s; std::vector<GunOutput> out;
-    s.reload=GunReload(r()%2); s.bottom_only=r()%2; s.edge_size=1+r()%20; s.recoil=r()%2;
-    GunPlay play{true,GunOffscreen(r()%3)};
+    s.bottom_only=r()%2; s.edge_size=1+r()%20; s.recoil=r()%2;
+    GunPlay play{true,GunOffscreen(r()%3),GunReload(r()%2)};
     unsigned raw=0; bool out_of_gun=false; uint64_t now=ms,last_blow=0; std::set<unsigned> held; int reloads=0;
     for(int step=0;step<3000;++step) {
         now+=(r()%8 ? 1+r()%60 : 700+r()%900)*ms;
@@ -32,13 +32,13 @@ void magazine(unsigned seed) {
         const unsigned pressed=raw&~before;
         const bool off=(x==0 && y==0) || gun_off_screen(std::min(1.f,x/1023.f),std::min(1.f,y/1023.f),s);
         bool blow=pressed&8; if(blow && last_blow && now-last_blow<600*ms) blow=false; if(blow) last_blow=now;
-        if(!in_play || s.reload!=GunReload::magazine) out_of_gun=false;
+        if(!in_play || play.reload!=GunReload::magazine) out_of_gun=false;
         int expected=0; bool shot=pressed&1;
         if(in_play) {
             if(play.offscreen==GunOffscreen::aim && off && (blow || (pressed&2))) { expected=1; out_of_gun=false; }
             else {
-                if((pressed&2) && s.reload==GunReload::magazine) out_of_gun=true;
-                if(blow && (out_of_gun || s.reload==GunReload::button)) { expected=1; out_of_gun=false; }
+                if((pressed&2) && play.reload==GunReload::magazine) out_of_gun=true;
+                if(blow && (out_of_gun || play.reload==GunReload::button)) { expected=1; out_of_gun=false; }
             }
             if(shot && off && play.offscreen==GunOffscreen::shoot) { ++expected; out_of_gun=false; shot=false; }
         }
@@ -235,7 +235,7 @@ void screens() {
 void config() {
     std::mt19937 r(13);
     for(int i=0;i<2000;++i) {
-        GunSettings s; s.recoil=r()%2; s.reload=GunReload(r()%2); s.offscreen={GunOffscreen(r()%3),GunOffscreen(r()%3)}; s.bottom_only=r()%2; s.edge_size=kGunEdgeMin+r()%(kGunEdgeMax-kGunEdgeMin+1);
+        GunSettings s; s.recoil=r()%2; s.reload={GunReload(r()%2),GunReload(r()%2)}; s.offscreen={GunOffscreen(r()%3),GunOffscreen(r()%3)}; s.bottom_only=r()%2; s.edge_size=kGunEdgeMin+r()%(kGunEdgeMax-kGunEdgeMin+1);
         ConfigDocument d; CHECK(light_gun_from_config(d)==GunSettings{}); store_light_gun(d,s); CHECK(light_gun_from_config(d)==s);
         auto& object=d.properties["lightgun"]; const char* keys[]={"reload","offscreen","edge","edge_size","recoil","new"}; object[keys[r()%6]]=nlohmann::ordered_json::parse(i%2 ? "\"?\"" : "99");
         bool refused=false; try { light_gun_from_config(d); } catch(const std::invalid_argument&) { refused=true; } CHECK(refused);

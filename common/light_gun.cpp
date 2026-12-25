@@ -52,8 +52,8 @@ void GunState::feed(const GunReport& r,uint64_t now,const GunPlay& play,const Gu
     const bool own=play.gameplay && play.offscreen==GunOffscreen::aim && off_ && (blow || (pressed&bit(GunButton::mag_release)));
     if(own) reload(out);
     else if(play.gameplay) {
-        if((pressed&bit(GunButton::mag_release)) && s.reload==GunReload::magazine) { magazine_out_=true; hold_until_=now+kReleaseHold; held_=true; }
-        if(blow && (magazine_out_ || s.reload==GunReload::button)) { reload(out); hold_until_=now+kStrikeHold; held_=true; }   // with the magazine in, a blow is only a blow (the counter)
+        if((pressed&bit(GunButton::mag_release)) && play.reload==GunReload::magazine) { magazine_out_=true; hold_until_=now+kReleaseHold; held_=true; }
+        if(blow && (magazine_out_ || play.reload==GunReload::button)) { reload(out); hold_until_=now+kStrikeHold; held_=true; }   // with the magazine in, a blow is only a blow (the counter)
     }
     if(r.aimed) {
         x_=r.x; y_=r.y;
@@ -69,7 +69,7 @@ void GunState::feed(const GunReport& r,uint64_t now,const GunPlay& play,const Gu
     if(r.stick!=stick_) { stick_=r.stick; out.push_back({GunOutput::Kind::stick,{},false,float(stick_[0]),float(stick_[1])}); }
 }
 void GunState::tick(uint64_t now,const GunPlay& play,const GunSettings& s,std::vector<GunOutput>& out) {
-    if(!play.gameplay || s.reload!=GunReload::magazine) magazine_out_=false;
+    if(!play.gameplay || play.reload!=GunReload::magazine) magazine_out_=false;
     if(!play.gameplay) hold_until_=0;
     if(held_ && now>=hold_until_) {
         held_=false; out.push_back({GunOutput::Kind::lift});

@@ -13,7 +13,7 @@ template<size_t N> size_t choice(const Json& value,const char* const (&names)[N]
 }
 }
 std::optional<std::string> validate_light_gun(const GunSettings& s) {
-    if(s.reload>GunReload::button) return "invalid reload";
+    for(const auto r:s.reload) if(r>GunReload::button) return "invalid reload";
     for(const auto o:s.offscreen) if(o>GunOffscreen::aim) return "invalid offscreen";
     if(s.edge_size<kGunEdgeMin || s.edge_size>kGunEdgeMax) return "edge_size must be 1..20";
     return {};
@@ -25,7 +25,10 @@ GunSettings light_gun_from_config(const ConfigDocument& document) {
     if(!at->is_object()) invalid("must be an object");
     for(auto i=at->begin();i!=at->end();++i) {
         const Json& value=i.value();
-        if(i.key()=="reload") s.reload=GunReload(choice(value,kReloads,"reload"));
+        if(i.key()=="reload") {   // one word: for both players
+            if(value.is_array() && value.size()!=s.reload.size()) invalid("reload must list both players");
+            for(size_t n=0;n<s.reload.size();++n) s.reload[n]=GunReload(choice(value.is_array() ? value[n] : value,kReloads,"reload"));
+        }
         else if(i.key()=="edge") s.bottom_only=choice(value,kEdges,"edge")==1;
         else if(i.key()=="edge_size") {
             if(!value.is_number_unsigned() || value.get<uint64_t>()<kGunEdgeMin || value.get<uint64_t>()>kGunEdgeMax) invalid("edge_size must be 1..20");
@@ -43,7 +46,9 @@ GunSettings light_gun_from_config(const ConfigDocument& document) {
 void store_light_gun(ConfigDocument& document,const GunSettings& s) {
     if(auto error=validate_light_gun(s)) invalid(*error);
     Json offscreen=Json::array();
+    Json reload=Json::array();
+    for(const auto r:s.reload) reload.push_back(kReloads[size_t(r)]);
     for(const auto o:s.offscreen) offscreen.push_back(kOffscreen[size_t(o)]);
-    document.properties["lightgun"]={{"reload",kReloads[size_t(s.reload)]},{"offscreen",offscreen},{"edge",kEdges[s.bottom_only]},{"edge_size",s.edge_size},{"recoil",s.recoil}};
+    document.properties["lightgun"]={{"reload",reload},{"offscreen",offscreen},{"edge",kEdges[s.bottom_only]},{"edge_size",s.edge_size},{"recoil",s.recoil}};
 }
 }

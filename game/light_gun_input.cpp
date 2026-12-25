@@ -126,7 +126,7 @@ void LightGunInput::update(std::array<Player,kGunPlayers> players,bool active,co
         if(!players[n].input) {
             if(n==1 && joining && (item.report.buttons&(1u<<unsigned(GunButton::front)))) players[n]=joining();
             if(!players[n].input) continue;
-            state_[n].feed(item.report,item.ns,{players[n].gameplay,settings.offscreen[n]},settings,out_); out_.clear();   // the press that joined does nothing else
+            state_[n].feed(item.report,item.ns,gun_play(settings,n,players[n].gameplay),settings,out_); out_.clear();   // the press that joined does nothing else
             fed_[n]=players[n].input; continue;
         }
         if(!fed_[n]) {   // starts to play: a button held since before is no press
@@ -137,9 +137,9 @@ void LightGunInput::update(std::array<Player,kGunPlayers> players,bool active,co
             if(item.report.buttons) ++activity_[n];
             deliver(n,players[n],screen,item.ns); continue;
         }
-        state_[n].feed(item.report,item.ns,{players[n].gameplay,settings.offscreen[n]},settings,out_);
+        state_[n].feed(item.report,item.ns,gun_play(settings,n,players[n].gameplay),settings,out_);
         deliver(n,players[n],screen,item.ns);
     }
-    for(unsigned n=0;n<kGunPlayers;++n) if(fed_[n]) { state_[n].tick(now,{players[n].gameplay,settings.offscreen[n]},settings,out_); deliver(n,players[n],screen,now); }
+    for(unsigned n=0;n<kGunPlayers;++n) if(fed_[n]) { state_[n].tick(now,gun_play(settings,n,players[n].gameplay),settings,out_); deliver(n,players[n],screen,now); }
 }
 }
