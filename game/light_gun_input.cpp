@@ -9,6 +9,13 @@ std::array<float,2> gun_window_pixel(const GunScreen& s,float x,float y) {
     const float px=(s.display_x+x*s.display_w-s.window_x)/std::max(1.f,s.window_w),py=(s.display_y+y*s.display_h-s.window_y)/std::max(1.f,s.window_h);
     return {std::clamp(px,0.f,1.f)*s.pixels_w,std::clamp(py,0.f,1.f)*s.pixels_h};
 }
+bool gun_targets_fit(const GunScreen& s) {
+    for(const auto& t:kGunTargets) {
+        const float x=s.display_x+t[0]*s.display_w-s.window_x,y=s.display_y+t[1]*s.display_h-s.window_y;
+        if(x<s.window_w*.03f || x>s.window_w*.97f || y<s.window_h*.03f || y>s.window_h*.97f) return false;
+    }
+    return true;
+}
 LightGunInput::LightGunInput(Opener opener) : opener_(std::move(opener)) {
     reader_=std::thread([this] { read(); });
     for(unsigned n=0;n<kGunPlayers;++n) senders_[n]=std::thread([this,n] { send(n); });

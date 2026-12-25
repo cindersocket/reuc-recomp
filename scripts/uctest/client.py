@@ -480,7 +480,9 @@ class Game:
 
     def menu_click(self, x, y):
         """A left click on the in-game menu at window pixel (x, y) (the menu must be open; the harness window is 1280x720)."""
-        start = (self.frame or {}).get("presents", 0)
+        start = self.frame["presents"]
+        self.wait(lambda f: f["presents"] >= start + 8, seconds=15, awaited="the menu drawn")   # one just opened has nothing to click yet
+        start = self.frame["presents"]
         self.request({"cmd": "menu_click", "x": x, "y": y})
         # The game delivers the pointer move, a settle move, the press and the release one per presented frame: wait for them (game frames are no measure at speed 8).
         self.wait(lambda f: f.get("presents", 0) >= start + 8, seconds=15, awaited="menu click delivered")

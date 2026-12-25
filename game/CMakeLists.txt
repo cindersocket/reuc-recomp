@@ -72,6 +72,9 @@ else()
     target_sources(uc_light_gun_input PRIVATE light_gun_linux.cpp)
   endif()
 endif()
+add_library(uc_gun_session STATIC gun_session.cpp)   # the light guns in a player's game: whom they play for, the resting mouse, the calibration
+target_include_directories(uc_gun_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(uc_gun_session PUBLIC uc_light_gun_input uc_coop_session uc_host_input)
 target_link_libraries(uc_coop_session PUBLIC uc_coop_roster uc_pointer_feed uc_gamepad_input uc_wiimote_input)
 add_library(uc_game_mods STATIC game_mods.cpp)   # the port's side of the mod platform (modding/)
 target_include_directories(uc_game_mods PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -157,7 +160,7 @@ if(DEFINED UC_GENERATED_INCLUDE_DIR AND EXISTS ${UC_GENERATED_INCLUDE_DIR}/game_
     add_executable(uc ${uc_sources})
   endif()
   target_link_libraries(uc PRIVATE mimalloc-static uc_public_release uc_path_io uc_ui_mode)
-  target_link_libraries(uc PRIVATE uc_game uc_common uc_cpu_topology uc_platform uc_options_config uc_intro uc_vulkan uc_input_probe uc_host_input uc_gamepad_input uc_wiimote_input uc_light_gun_input uc_coop_session $<IF:$<BOOL:${WIN32}>,uc_raw_input_backend,$<$<NOT:$<BOOL:${APPLE}>>:uc_evdev_backend>> uc_test_server uc_crash_bundle
+  target_link_libraries(uc PRIVATE uc_game uc_common uc_cpu_topology uc_platform uc_options_config uc_intro uc_vulkan uc_input_probe uc_host_input uc_gamepad_input uc_wiimote_input uc_gun_session uc_coop_session $<IF:$<BOOL:${WIN32}>,uc_raw_input_backend,$<$<NOT:$<BOOL:${APPLE}>>:uc_evdev_backend>> uc_test_server uc_crash_bundle
     uc_live_settings uc_settings_registry uc_ui_style uc_launcher_locale uc_binding_editor uc_gamepad_panel uc_game_mods uc_mod_menu uc_deck_pages uc_netplay_game)
   include(${CMAKE_SOURCE_DIR}/cmake/stb_image.cmake)   # the header the compile screen's picture is decoded with (the launcher's folder fetches it too)
   if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")

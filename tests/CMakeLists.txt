@@ -596,6 +596,13 @@ target_link_libraries(test_light_gun PRIVATE uc_light_gun_input uc_light_gun_con
 target_include_directories(test_light_gun PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME test_light_gun COMMAND test_light_gun)
 uc_test_sdl(test_light_gun)
+add_executable(test_gun_session test_gun_session.cpp)   # random play with two simulated guns against a small model; the seeds run side by side
+target_link_libraries(test_gun_session PRIVATE uc_gun_session test_support)
+target_include_directories(test_gun_session PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+uc_test_sdl(test_gun_session)
+foreach(seed 1 2 3)
+  add_test(NAME test_gun_session_${seed} COMMAND test_gun_session ${seed})
+endforeach()
 add_executable(test_coop_session test_coop_session.cpp)
 target_link_libraries(test_coop_session PRIVATE uc_coop_session test_support)
 target_include_directories(test_coop_session PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

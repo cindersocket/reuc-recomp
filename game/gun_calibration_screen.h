@@ -10,8 +10,6 @@ public:
     struct State { LightGunInput::Calibration calibration; GunScreen screen; };
     void show(const State& state) { std::lock_guard lock(mutex_); state_=state; }   // main loop
     void build();   // the renderer's thread, inside an ImGui frame with the menu's fonts
-    // The targets sit at fixed places of the monitor: can the game's window show all of them?
-    static bool has_room(const GunScreen&);
 private:
     const char* tr(std::string_view key) const;
     std::string language_;

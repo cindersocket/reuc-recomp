@@ -14,6 +14,7 @@ class NativeInput;
 // Where the gun's picture is: the gun aims at the whole monitor (its sensors sit at the monitor's corners), the game may fill only a window of it. All in SDL's points.
 struct GunScreen { float display_x=0,display_y=0,display_w=1,display_h=1,window_x=0,window_y=0,window_w=1,window_h=1; uint32_t pixels_w=1,pixels_h=1; };
 std::array<float,2> gun_window_pixel(const GunScreen&,float x,float y);   // x/y 0..1 of the monitor -> a pixel of the window, held inside it
+bool gun_targets_fit(const GunScreen&);   // the calibration's targets sit at fixed places of the monitor: does the window show all of them?
 // The light guns: a thread reads them, another sends their commands (each takes a tenth of a second), and update() hands what arrived to the players' NativeInput from the main loop.
 class LightGunInput {
 public:

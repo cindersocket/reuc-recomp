@@ -540,7 +540,10 @@ def lightgun_buttons(g, args):
     for step, button, other in (("rear_button_fires", "rear", "trigger"), ("trigger_fires", "trigger", "rear")):
         with g.step(step):
             assign(button)
-            if shots(other) or shots(button) != 1:
+            fired, end = 0, time.monotonic() + 8
+            while not fired and time.monotonic() < end:   # the mission's own scenes take no shots for a moment
+                fired = shots(button)
+            if fired != 1 or shots(other):
                 g.fail(f"the {button} button was assigned to the shot, the magazine is at {magazine()}", "assigned button")
     return result
 

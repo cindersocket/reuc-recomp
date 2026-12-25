@@ -1,6 +1,6 @@
 #pragma once
 #include "light_gun.h"
-#include "light_gun_transport.h"
+#include "light_gun_input.h"
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -8,6 +8,10 @@
 #include <string>
 #include <thread>
 namespace uc {
+inline std::string gun_calibration_json(const LightGunInput::Calibration& c) {
+    return "{\"stage\":"+std::to_string(unsigned(c.view.stage))+",\"player\":"+std::to_string(c.view.player)+",\"target\":"+std::to_string(c.view.target)
+        +",\"results\":["+std::to_string(unsigned(c.view.results[0]))+","+std::to_string(unsigned(c.view.results[1]))+"],\"offered\":"+(c.offered ? "true" : "false")+"}";
+}
 // The test harness's light guns: what `gun` commands bring goes through the reader, the mode switch and the parser like a real gun's reports.
 class TestGuns {
 public:

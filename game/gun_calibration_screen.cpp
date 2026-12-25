@@ -25,13 +25,6 @@ float centred(ImDrawList& d,ImFont* font,float size,float x,float y,float width,
 }
 }
 const char* GunCalibrationScreen::tr(std::string_view key) const { return launcher::text(language_,key).data(); }
-bool GunCalibrationScreen::has_room(const GunScreen& s) {
-    for(const auto& t:kGunTargets) {
-        const float x=s.display_x+t[0]*s.display_w-s.window_x,y=s.display_y+t[1]*s.display_h-s.window_y;
-        if(x<s.window_w*.03f || x>s.window_w*.97f || y<s.window_h*.03f || y>s.window_h*.97f) return false;
-    }
-    return true;
-}
 void GunCalibrationScreen::build() {
     State s; { std::lock_guard lock(mutex_); s=state_; }
     const auto& io=ImGui::GetIO(); auto& d=*ImGui::GetBackgroundDrawList();

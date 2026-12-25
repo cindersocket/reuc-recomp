@@ -29,7 +29,7 @@
 #include "gamepad_input.h"
 #include "wiimote_input.h"
 #include "coop_session.h"
-#include "light_gun_input.h"
+#include "gun_session.h"
 #include "light_gun_test.h"
 #include "control_choice.h"
 #include "display_choice.h"
@@ -338,6 +338,16 @@ static void precise_sleep_until(std::chrono::steady_clock::time_point due) {
     while(std::chrono::steady_clock::now()<due) YieldProcessor();
 }
 #endif
+// Where the light guns' picture is: the window (its size in pixels given) on its monitor.
+static uc::GunScreen gun_screen_now(SDL_Window* window,int width,int height) {
+    uc::GunScreen screen;
+    int x=0,y=0,w=0,h=0; SDL_Rect bounds{};
+    const auto on=SDL_GetDisplayForWindow(window);
+    if(on && SDL_GetDisplayBounds(on,&bounds) && SDL_GetWindowPosition(window,&x,&y) && SDL_GetWindowSize(window,&w,&h))
+        screen={float(bounds.x),float(bounds.y),float(bounds.w),float(bounds.h),float(x),float(y),float(w),float(h),uint32_t(std::max(1,width)),uint32_t(std::max(1,height))};
+    if(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN) { screen.window_x=screen.display_x; screen.window_y=screen.display_y; screen.window_w=screen.display_w; screen.window_h=screen.display_h; }   // Wayland never tells where a window is
+    return screen;
+}
 static int real_main(int argc, char** argv,uc::Options& startup_options) {
 #ifdef _WIN32
     timeBeginPeriod(1);   // 1 ms timers: sleeps and the modal drag/resize loop's WM_TIMER tick (otherwise 15.6 ms granularity)
@@ -751,11 +761,9 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     }
     uc::CoopSession coop({input,input2,gamepad ? &*gamepad : nullptr,{wiimote ? &*wiimote : nullptr,wiimote2 ? &*wiimote2 : nullptr},pointer_backend.get()},second_available);   // in a harness run only its simulated light gun can join: no other device is read there
     coop.sensitivity(options.mouse_sensitivity);
-    std::optional<uc::LightGunInput> light_guns;   // the RS3 light guns, for a player's window only
-    uc::TestGuns test_guns;                        // in a harness run: simulated ones, never the guns of whoever sits at this computer
-    if(!options.headless && !deck_view && !deterministic && options.demo_play.empty()) {
-        if(controlled) light_guns.emplace([&test_guns] { return test_guns.open(); }); else light_guns.emplace();
-    }
+    uc::TestGuns test_guns;   // in a harness run: simulated ones, never the guns of whoever sits at this computer. Before the session, whose threads read them to the end
+    const bool guns_enabled=!options.headless && !deck_view && !deterministic && options.demo_play.empty();   // for a player's window only
+    uc::GunSession guns({input,input2,coop,host_input},guns_enabled,controlled ? uc::LightGunInput::Opener([&test_guns] { return test_guns.open(); }) : uc::LightGunInput::Opener(uc::open_gun_transport));   // the RS3 light guns
     if(options.netplay) {
         network->install(sched,saves);
     }
@@ -779,9 +787,6 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     bool shown_wii_last=false;
     unsigned wii_changes=0,wii_activity=0,wii_activity2=0;
     bool shown_gun_last=false;
-    bool gun_plays=false;   // the first player's light gun is there and works: the mouse is ignored in the game, and the prompts are the gun's unless a gamepad or a Wii Remote is used
-    std::array<uint64_t,uc::kGunPlayers> gun_activity{};
-    bool gun_sent_away=false;   // "Disconnect the second player" took the second gun out: it stays out until its front button or until it is plugged in again
     std::array<bool,2> page_guns{};uint64_t control_page_due=0;   // the game's controller page: who holds a gun there, when it is told next
     {
         std::array<std::string,size_t(uc::Action::count)> names;
@@ -813,7 +818,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     std::optional<uc::TestPipes> test_pipes;
     std::optional<NativeInputSink> test_sink;
     std::optional<uc::TestServer> test_server;
-    if (server_mode) { test_pipes.emplace(options.test_server); test_sink.emplace(input, second_available ? &input2 : nullptr, window.get(), boot.mem,network.get()); if(light_guns) test_sink->guns=&test_guns; test_server.emplace(*test_pipes, *test_sink); }
+    if (server_mode) { test_pipes.emplace(options.test_server); test_sink.emplace(input, second_available ? &input2 : nullptr, window.get(), boot.mem,network.get()); if(guns.enabled()) test_sink->guns=&test_guns; test_server.emplace(*test_pipes, *test_sink); }
     bool test_released = false, draws_wanted = false; uint32_t draws_pass = 0; std::vector<uc::TestDrawStat> draw_stats; std::string draw_projection;
     double last_render_ms = 0;
     std::optional<uc::AudioOutput> audio;
@@ -1238,7 +1243,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             [&mod_menu](const std::string& id) { return mod_menu.dll_hash(id); }},[&mod_menu] { mod_menu.registry_changed(); });   // the Deck menu's Mods page: the launcher's rows over the live mods
         settings_menu->set_pad_status([&] { return gamepad ? gamepad->status() : uc::PadStatus{}; });
         if(gamepad) gamepad->capture_sink([&](uc::PhysicalInput pad_input,bool down) { if(deck_menu) deck_menu->pad_capture(pad_input,down); else settings_menu->pad_capture(pad_input,down); });   // the menu's gamepad window waits for a pad press
-        if(light_guns) light_guns->capture_sink([&](uc::PhysicalInput gun_input,bool down) { settings_menu->gun_capture(gun_input,down); });
+        guns.capture_sink([&](uc::PhysicalInput gun_input,bool down) { settings_menu->gun_capture(gun_input,down); });
         settings_menu->set_wii_status([&] {   // the first player's remote may be either reader's: connected when one is
             uc::WiimoteStatus status=wiimote ? wiimote->status() : uc::WiimoteStatus{};
             if(wiimote2) { const auto other=wiimote2->status(); status.connected|=other.connected; status.has_nunchuk|=other.has_nunchuk; if(status.error.empty()) status.error=other.error; }
@@ -1247,7 +1252,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         settings_menu->set_window_answer([&](bool keep) { if(!window_change) return; if(keep) window_change.reset(); else window_change->until={}; });   // no: the main loop takes it back at once
         settings_menu->set_second_command([&](uc::SettingsMenu::SecondCommand command) {   // local two-player play, from the menu's commit(): the answer to the new-device window and the disconnect button
             switch(command) {
-            case uc::SettingsMenu::SecondCommand::disconnect: gun_sent_away=coop.second_is_gun(); coop.release_second(); break;
+            case uc::SettingsMenu::SecondCommand::disconnect: guns.second_disconnected(); coop.release_second(); break;
             case uc::SettingsMenu::SecondCommand::first: coop.answer_first(); break;
             case uc::SettingsMenu::SecondCommand::second: coop.answer_second(); break;
             case uc::SettingsMenu::SecondCommand::not_now: coop.cancel_pending(); break;
@@ -1264,30 +1269,28 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     }
     // The light guns' calibration (common/gun_calibration.h): the game stands still and gets no input meanwhile.
     uc::GunCalibrationScreen calibration_screen(menu_language);
-    bool calibrating=false,calibration_shown=false,calibration_from_menu=false;
-    uc::GunScreen gun_view;   // where the guns' monitor and the window are, as of the last loop
     // Menu / pause state → renderer, mouse, game input, audio. Called after every host key and after a renderer restart.
     const auto apply_host_keys=[&] {
         if (options.headless) return;
         static bool menu_was_open=false;
         if (deck_menu && host_keys.menu_open && !menu_was_open) deck_menu->opened();
         menu_was_open=host_keys.menu_open;
-        renderer.set_menu(calibrating || (calibration_shown && !host_keys.menu_open) ? std::function<void()>([&] { calibration_screen.build(); }) : !host_keys.menu_open ? std::function<void()>() : deck_menu ? std::function<void()>([&] { deck_menu->build(); }) : std::function<void()>([&] { settings_menu->build(); }),
+        renderer.set_menu(guns.calibrating() || (guns.overlay() && !host_keys.menu_open) ? std::function<void()>([&] { calibration_screen.build(); }) : !host_keys.menu_open ? std::function<void()>() : deck_menu ? std::function<void()>([&] { deck_menu->build(); }) : std::function<void()>([&] { settings_menu->build(); }),
                           [&] { if (deck_menu) deck_menu->setup(); else settings_menu->setup(); });
         if (!host_keys.menu_open && settings_menu) settings_menu->menu_closed();   // a binding capture waiting for a pad press must not outlive the menu
         if (!host_keys.menu_open && deck_menu) deck_menu->menu_closed();
-        const bool halted=host_keys.paused || (calibrating && !network) || (deck_menu && host_keys.menu_open && !network);   // the Deck menu pauses the game (network play cannot pause)
+        const bool halted=host_keys.paused || (guns.calibrating() && !network) || (deck_menu && host_keys.menu_open && !network);   // the Deck menu pauses the game (network play cannot pause)
         uc::game_pacing_set_paused(halted);
         static bool audio_paused=false;   // only a real change: resuming drops the queued audio (a click when the menu merely opens)
         if (audio && audio_paused!=halted) { audio->pause(halted); audio_paused=halted; }
-        const bool playing=!host_keys.menu_open && !host_keys.paused && !calibrating && !steam_overlay_open;
+        const bool playing=!host_keys.menu_open && !host_keys.paused && !guns.calibrating() && !steam_overlay_open;
         capture_pointer(!host_keys.menu_open);   // the menu needs the cursor
         const bool game_focus=playing && (controlled || (SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS)!=0);
         input.focus(game_focus);   // nothing reaches the game under the menu or while paused
         input2.focus(game_focus);
     };
     const auto host_key_pressed=[&](SDL_Scancode key) {   // true when the key belongs to the port (never to the game)
-        if(calibrating) { if(key==SDL_SCANCODE_ESCAPE) light_guns->cancel_calibration(); return true; }
+        if(guns.calibrating()) { if(key==SDL_SCANCODE_ESCAPE) guns.cancel_calibration(); return true; }
         if(network && key==SDL_SCANCODE_P)return true; // Escape sends the original synchronized pause action.
         const auto result=uc::host_key(host_keys,key,settings_menu && settings_menu->capturing(),menu_keys);
         if (result==uc::HostKeyResult::none) return false;
@@ -1297,21 +1300,9 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         }
         return true;
     };
-    const auto start_calibration=[&](bool from_menu) {
-        if(!light_guns || calibrating) return;
-        calibration_from_menu=from_menu;
-        light_guns->calibrate(uc::GunCalibrationScreen::has_room(gun_view));
-        std::fprintf(stderr,"[lightgun] calibration started from %s\n",from_menu ? "the menu" : "the title screen");
-    };
-    if(settings_menu) settings_menu->set_calibrate_guns([&] { start_calibration(true); });
+    if(settings_menu) settings_menu->set_calibrate_guns([&] { guns.start_calibration(true); });
     if (deck_menu) deck_menu->set_close([&] { if (host_keys.menu_open) { host_keys.menu_open=false; apply_host_keys(); } });
     if (deck_menu) deck_menu->set_quit([&] { close=true; });   // the Quit game page: leaves the main loop like closing the window
-    const auto calibration_json=[&] {   // for the harness
-        if(!light_guns) return std::string("null");
-        const auto c=light_guns->calibration();
-        return "{\"stage\":"+std::to_string(unsigned(c.view.stage))+",\"player\":"+std::to_string(c.view.player)+",\"target\":"+std::to_string(c.view.target)
-            +",\"results\":["+std::to_string(unsigned(c.view.results[0]))+","+std::to_string(unsigned(c.view.results[1]))+"],\"offered\":"+(c.offered ? "true" : "false")+"}";
-    };
     // One loop iteration without event polling: harness commands, input services, rendering. Also run from the event watch,
     // so the harness (and the bot) keep working while Windows runs its modal drag/resize loop.
     auto service_frame = [&] {
@@ -1332,7 +1323,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 +",\"upscaler\":\""+std::string(uc::upscaler_name(renderer.active_upscaler()))+"\",\"frame_generation\":"+(renderer.frame_generation_active() ? "true" : "false")
                 +",\"aim\":["+std::to_string(input.latest_aim()[0])+","+std::to_string(input.latest_aim()[1])+"]"   // the game's pointer (x right, y down): the window's edge is at .8 across and .6 down
                 +",\"aim2\":["+std::to_string(input2.latest_aim()[0])+","+std::to_string(input2.latest_aim()[1])+"]"   // the second player's pointer
-                +",\"calibration\":"+calibration_json()
+                +",\"calibration\":"+(guns.enabled() ? uc::gun_calibration_json(guns.calibration()) : "null")
                 +",\"game_seconds\":"+std::to_string(uc::game_pacing_stats().timestep_ns/1e9)
                 +",\"simulation_seconds\":"+std::to_string((network ? network->simulation_ns() : uc::game_pacing_stats().timestep_ns)/1e9)
                 +",\"network_waiting\":"+(network_wait_screen ? "true" : "false")
@@ -1341,7 +1332,12 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             const auto pumped=test_server->pump(state.frame,frame_json);
             debug_capture_requested|=pumped.capture; draws_wanted|=pumped.draws;
             if (!menu_click_events.empty() && host_keys.menu_open && renderer.presentation_count()!=menu_click_presents) {   // one event per presented frame: the menu needs the hover of a frame before the press
-                menu_click_presents=renderer.presentation_count(); renderer.menu_event(menu_click_events.front()); menu_click_events.pop_front();
+                menu_click_presents=renderer.presentation_count();
+                SDL_Event event=menu_click_events.front(); menu_click_events.pop_front();
+                if(event.type!=SDL_EVENT_MOUSE_MOTION) {   // where, together with every press and release: ImGui moves the pointer of a window with the focus to where the computer's own mouse is
+                    SDL_Event at{}; at.type=SDL_EVENT_MOUSE_MOTION; at.motion.windowID=event.button.windowID; at.motion.x=event.button.x; at.motion.y=event.button.y; renderer.menu_event(at);
+                }
+                renderer.menu_event(event);
             }
             for (const auto code : pumped.host_keys) host_key_pressed(SDL_Scancode(code));
             if (host_keys.menu_open) for (const auto& [x,y] : pumped.menu_clicks) {   // harness clicks on the menu: the pointer moves now, the press and the release follow on the next iterations (ImGui needs the hover first)
@@ -1453,7 +1449,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     uc::RumbleRouter rumble_router;
     unsigned rumble_pad_starts=0,rumble_wii_starts=0; uint64_t rumble_game_starts=0,rumble_logged_ms=0;   // the diagnostics line of the vibration
     bool pad_back_held=false;   // View/Back held: with Start it opens and closes the settings menu from a gamepad (no keyboard on a Steam Deck)
-    const auto pad_allowed=[&] { return !host_keys.menu_open && !host_keys.paused && !calibrating && !steam_overlay_open && (controlled || (SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS)!=0); };   // what the pads may hand to the game
+    const auto pad_allowed=[&] { return !host_keys.menu_open && !host_keys.paused && !guns.calibrating() && !steam_overlay_open && (controlled || (SDL_GetWindowFlags(window.get())&SDL_WINDOW_INPUT_FOCUS)!=0); };   // what the pads may hand to the game
     const auto sync_overlay=[&] {
         if (controlled || steam_overlay.open()==steam_overlay_open) return;
         steam_overlay_open=!steam_overlay_open;   // Steam's menus opened or closed: nothing reaches the game while they are up, and what was held is let go
@@ -1506,8 +1502,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 uc::SettingsMenu::HostView view;
                 view.displays=displays_now; view.monitor_width=monitor_width; view.monitor_height=monitor_height;
                 if(window_change) view.confirm=std::max(1,int(std::chrono::ceil<std::chrono::seconds>(window_change->until-now).count()));
-                view.guns_supported=light_guns && light_guns->supported();
-                if(light_guns) view.guns=light_guns->status();
+                view.guns_supported=guns.supported(); view.guns=guns.status();
                 if(!gun_screen && !options.window_mode_fixed && (view.guns.players[0].present || view.guns.players[1].present)) {
                     gun_screen=true;
                     if(options.window_mode==uc::WindowMode::windowed && !window_change) {
@@ -1519,8 +1514,8 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 }
                 view.gun_screen=gun_screen;
                 settings_menu->set_host_view(view);
-            } else if(settings_menu && light_guns) {   // a test's guns have their section in the menu too
-                uc::SettingsMenu::HostView view; view.guns=light_guns->status(); view.guns_supported=view.guns.players[0].present || view.guns.players[1].present;
+            } else if(settings_menu && guns.enabled()) {   // a test's guns have their section in the menu too
+                uc::SettingsMenu::HostView view; view.guns=guns.status(); view.guns_supported=view.guns.players[0].present || view.guns.players[1].present;
                 settings_menu->set_host_view(view);
             }
             SDL_Event event;
@@ -1579,7 +1574,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 }
                 if(gamepad) {gamepad->gyro_roll(options.gamepad.gyro.roll); gamepad->event(event,&input,&input2);}   // keeps its own state; it hands the game nothing while a menu is open (see update below); the second player's pad feeds input2
                 if(event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN || (event.type==SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(event.gaxis.value))>16000)) last_device=LastDevice::pad;
-                else if(gun_plays) { if(event.type==SDL_EVENT_KEY_DOWN) last_device=LastDevice::gun; }
+                else if(guns.first_plays()) { if(event.type==SDL_EVENT_KEY_DOWN) last_device=LastDevice::gun; }
                 else if(last_device==LastDevice::pad && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION)) {
                     static int shown=0;   // diagnostics: who switched the prompts from the pad to the mouse and keyboard (a few lines per run)
                     if(shown++<12) {
@@ -1590,14 +1585,14 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                                      event.type==SDL_EVENT_MOUSE_MOTION ? (" motion "+std::to_string(event.motion.xrel)+","+std::to_string(event.motion.yrel)).c_str() : "");
                     }
                 }
-                if(!gun_plays && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL)) last_device=LastDevice::keyboard_mouse;
+                if(!guns.first_plays() && (event.type==SDL_EVENT_KEY_DOWN || event.type==SDL_EVENT_MOUSE_BUTTON_DOWN || event.type==SDL_EVENT_MOUSE_MOTION || event.type==SDL_EVENT_MOUSE_WHEEL)) last_device=LastDevice::keyboard_mouse;
                 // Hold the speed key (` by default): game clock x8 (the harness's `speed` command), back to x1 on release or focus loss
                 if(!network && event.type==SDL_EVENT_WINDOW_FOCUS_LOST) uc::set_clock_speed(1);
                 if((event.type==SDL_EVENT_KEY_UP || event.type==SDL_EVENT_KEY_DOWN) && std::find(speed_keys.begin(),speed_keys.end(),event.key.scancode)!=speed_keys.end() && !settings_menu->capturing()) {
                     if(!network && !event.key.repeat) uc::set_clock_speed(event.type==SDL_EVENT_KEY_DOWN && !host_keys.menu_open ? 8 : 1);
                     continue;
                 }
-                if(calibrating) { if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat) host_key_pressed(event.key.scancode); continue; }   // the gun is a mouse then: its clicks are nobody's
+                if(guns.calibrating()) { if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat) host_key_pressed(event.key.scancode); continue; }   // the gun is a mouse then: its clicks are nobody's
                 if(event.type==SDL_EVENT_KEY_DOWN && !event.key.repeat && host_key_pressed(event.key.scancode)) continue;
                 if(event.type==SDL_EVENT_KEY_UP && (uc::is_menu_key(event.key.scancode,menu_keys) || event.key.scancode==SDL_SCANCODE_P) && !settings_menu->capturing()) continue;   // the releases of host keys
                 if(deck_menu && host_keys.menu_open && deck_menu->event(event)) continue;   // the pad, the sticks and the keys of the Deck menu; a touch reaches it as the mouse below
@@ -1626,48 +1621,17 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 host_input.update(input,SDL_GetTicksNS());
                 if(gamepad) gamepad->update(input,pad_allowed(),&input2);
                 coop.update_remotes(pad_allowed(),options.wiimote);
-                if(light_guns) {
-                    const auto play=[](uc::NativeInput& of) { return uc::LightGunInput::Player{&of,of.current_context()==uc::InputContext::gameplay}; };
-                    uc::GunScreen screen;
-                    int x=0,y=0,w=0,h=0; SDL_Rect bounds{};
-                    const auto on=SDL_GetDisplayForWindow(window.get());
-                    if(on && SDL_GetDisplayBounds(on,&bounds) && SDL_GetWindowPosition(window.get(),&x,&y) && SDL_GetWindowSize(window.get(),&w,&h))
-                        screen={float(bounds.x),float(bounds.y),float(bounds.w),float(bounds.h),float(x),float(y),float(w),float(h),uint32_t(std::max(1,width)),uint32_t(std::max(1,height))};
-                    if(SDL_GetWindowFlags(window.get())&SDL_WINDOW_FULLSCREEN) { screen.window_x=screen.display_x; screen.window_y=screen.display_y; screen.window_w=screen.display_w; screen.window_h=screen.display_h; }   // Wayland never tells where a window is
-                    gun_view=screen;
-                    if(controlled) { gun_view.display_x=gun_view.window_x; gun_view.display_y=gun_view.window_y; gun_view.display_w=gun_view.window_w; gun_view.display_h=gun_view.window_h; }   // a test's window is never the whole monitor
-                    const auto guns=light_guns->status();
-                    if(guns.players[0].plays()!=gun_plays) {   // from the moment it is found to the moment it is unplugged
-                        gun_plays=!gun_plays; host_input.ignore_mouse(gun_plays,input);
-                        std::fprintf(stderr,"[lightgun] the first player's gun %s\n",gun_plays ? "is there: it aims, the mouse is ignored" : "is gone: the mouse aims");
-                        if(gun_plays) { coop.gun_used(); last_device=LastDevice::gun; }
-                        else if(last_device==LastDevice::gun) last_device=LastDevice::keyboard_mouse;
-                    }
-                    if(coop.second_is_gun() && !guns.players[1].present) coop.gun_left();
-                    // As with the original's second controller: while it is connected the game has a second pointer in its menus, either player can choose there, and who picks a character plays.
-                    if(!guns.players[1].present) gun_sent_away=false;
-                    if(guns.players[1].plays() && !gun_sent_away && !coop.status().joined && !coop.pending().asking && coop.gun_joins())
-                        std::fprintf(stderr,"[lightgun] the second player's gun is there: the game has a second pointer\n");
-                    if(coop.second_is_gun()) gun_sent_away=false;
-                    light_guns->ammo(!network,{uc::game_input_ammo(0,true),uc::game_input_ammo(1,true)});
-                    light_guns->offer_calibration(!network && uc::game_input_title());
-                    light_guns->update({play(input),coop.second_is_gun() ? play(input2) : uc::LightGunInput::Player{}},pad_allowed(),screen,options.light_gun,
-                        [&] { return coop.gun_joins() ? play(input2) : uc::LightGunInput::Player{}; });
-                    if(light_guns->take_hold()) start_calibration(false);
-                    const auto calibration=light_guns->calibration();
-                    calibration_screen.show({calibration,gun_view});
-                    const bool running=calibration.view.stage!=uc::GunCalibrationStage::idle,shown=running || calibration.offered;
-                    if(running!=calibrating || shown!=calibration_shown) {
-                        if(running!=calibrating && calibration_from_menu) host_keys.menu_open=!running;   // back to the menu it came from
-                        if(!running && calibrating) { calibration_from_menu=false; std::fprintf(stderr,"[lightgun] calibration ended: gun 1 %u, gun 2 %u\n",unsigned(calibration.view.results[0]),unsigned(calibration.view.results[1])); }
-                        calibrating=running; calibration_shown=shown; apply_host_keys();
-                    }
-                    if(light_guns->activity(0)!=gun_activity[0]) { gun_activity[0]=light_guns->activity(0); coop.gun_used(); last_device=LastDevice::gun; }
-                    // A gun player reloads by hand; the shared game of a network session keeps the original rule.
-                    if(!network) { uc::game_input_set_manual_reload(0,last_device==LastDevice::gun); uc::game_input_set_manual_reload(1,coop.second_is_gun()); }
-                    for(unsigned n=0;n<uc::kGunPlayers;++n) {   // the picture below the game's "reload"
-                        const bool gun=!network && (n ? coop.second_is_gun() : last_device==LastDevice::gun);
-                        uc::prompt_hooks_set_gun_hint(n,gun ? std::optional(uint8_t(uc::gun_reload_hint(options.light_gun,n,light_guns->magazine_out(n)))) : std::nullopt);
+                if(guns.enabled()) {
+                    const auto changed=guns.update({gun_screen_now(window.get(),width,height),controlled,pad_allowed(),network!=nullptr,uc::game_input_title(),{uc::game_input_ammo(0,true),uc::game_input_ammo(1,true)}},options.light_gun);
+                    if(changed.used) last_device=LastDevice::gun;
+                    else if(changed.left && last_device==LastDevice::gun) last_device=LastDevice::keyboard_mouse;
+                    calibration_screen.show({guns.calibration(),guns.view()});
+                    if(changed.menu) host_keys.menu_open=*changed.menu;
+                    if(changed.calibration) apply_host_keys();
+                    for(unsigned n=0;n<uc::kGunPlayers;++n) {   // a gun player reloads by hand and sees how, below the game's "reload"; the shared game of a network session keeps the original rule
+                        const bool gun=!network && guns.holds(n,last_device==LastDevice::gun);
+                        if(!network) uc::game_input_set_manual_reload(n,gun);
+                        uc::prompt_hooks_set_gun_hint(n,gun ? std::optional(uint8_t(uc::gun_reload_hint(options.light_gun,n,guns.magazine_out(n)))) : std::nullopt);
                     }
                     if(prompts_gun()!=shown_gun_last) { shown_gun_last=prompts_gun(); refresh_prompt_device(); }
                 }
@@ -1692,7 +1656,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         live_settings->apply(next);
                         std::fprintf(stderr,"[controls] player %u chose %u on the game's page (%s)\n",player+1,choice,gun ? "light gun" : "other");
                     }
-                    page_guns={last_device==LastDevice::gun,coop.status().joined ? coop.second_is_gun() : light_guns && light_guns->status().players[1].plays()};
+                    page_guns={guns.chooses(0,last_device==LastDevice::gun),guns.chooses(1,false)};
                     const auto now=live_settings->options();
                     for(unsigned n=0;n<2;++n) {
                         uc::ControlPage page;
