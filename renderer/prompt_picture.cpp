@@ -253,6 +253,7 @@ void load_prompt_font(std::vector<char>& font_bytes) {
         if(!ImGui::GetIO().Fonts->AddFontFromMemoryTTF(font_bytes.data(),int(font_bytes.size()),20,&font_config))throw std::runtime_error("native prompt font initialization failed");
 }
 void draw_prompt_picture(const gx::PromptDraw& prompt,RenderExtent extent,const std::array<uint32_t,4>& source,PromptStyle style) {
+    if(prompt.description.hidden)return;
     if(!source[2] || !source[3])throw std::invalid_argument("invalid native prompt display source");
     picture(*ImGui::GetBackgroundDrawList(),prompt,extent,source,style);
 }

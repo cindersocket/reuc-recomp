@@ -415,6 +415,10 @@ void SettingsMenu::main_tab(float unit) {
     if(launcher::slider_int("##fov",fov,int(kFovMin),int(kFovMax),"%d%%")) options.fov=uint32_t(std::clamp(fov,int(kFovMin),int(kFovMax)));
     if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",tr("fov_hint"));
     }
+    if(shown("skip_tutorials")) {
+    ImGui::Dummy({0,10*unit});
+    compact_checkbox("##skip_tutorials",tr("skip_tutorials"),options.skip_tutorials,unit);
+    }
     if(shown("auto_qte")) {
     ImGui::Dummy({0,10*unit});
     compact_checkbox("##auto_qte",tr("auto_qte"),options.auto_qte,unit);

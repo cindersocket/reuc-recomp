@@ -14,6 +14,8 @@ void game_input_set_manual_reload(unsigned player,bool on);
 bool game_input_title();                    // any thread: the title screen that waits for a button shows
 GunAmmo game_input_ammo(unsigned player,bool in_hand=false);   // any thread: a light gun player's weapon as of its last update; in_hand: not known once the updates have stopped (a pause, a menu) (known only while game_input_set_manual_reload is on)
 // Auto QTE: the game completes every QTE by itself (button prompts and shakes). In network play every PC must run it with the same value (the host's), set before the first step.
+bool game_input_tutorial();        // a tutorial page is open
+void game_input_close_tutorial();  // presses through the open one, to its last page
 void game_input_set_auto_qte(bool);
 bool game_input_auto_qte();
 void game_input_note_qte_prompt(std::span<const Action>);   // the prompt hook: the QTE actions of a prompt drawn now

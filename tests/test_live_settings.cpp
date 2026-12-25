@@ -36,6 +36,8 @@ int main() {
     targets.fov=[&](uint32_t percent){ calls.push_back("fov"); last_fov=percent; };
     bool last_auto_qte=false;
     targets.auto_qte=[&](bool on){ calls.push_back("auto_qte"); last_auto_qte=on; };
+    bool last_tutorials=false;
+    targets.skip_tutorials=[&](bool on){ calls.push_back("skip_tutorials"); last_tutorials=on; };
     targets.player2=[&](const uc::CoopSettings&){ calls.push_back("player2"); };
     uc::LiveSettings live(path,uc::load_config(path),targets);
     const auto saved=[&]{ return uc::options_from_config(uc::load_config(path)); };
@@ -84,6 +86,11 @@ int main() {
         calls.clear(); live.apply(next); CHECK(calls.empty());
         next.fov=100; live.apply(next); CHECK(last_fov==100 && saved().fov==100);
         calls.clear();
+    }
+    {   // so does the choice to see no more tutorials
+        calls.clear(); auto next=live.options(); next.skip_tutorials=!next.skip_tutorials; live.apply(next);
+        CHECK((calls==std::vector<std::string>{"skip_tutorials"}) && last_tutorials==next.skip_tutorials && saved().skip_tutorials==next.skip_tutorials && !live.error());
+        next.skip_tutorials=!next.skip_tutorials; live.apply(next); calls.clear();
     }
     {   // Auto QTE reaches only its target, once, and is saved
         calls.clear(); auto next=live.options(); next.auto_qte=true; live.apply(next);

@@ -56,6 +56,8 @@ uint64_t bit(uc::Action action) { return uint64_t(1)<<unsigned(action); }
 // (a bit per Action); `beat` counts those samples. This state is part of the checkpoint; the switch is a setting.
 struct AutoQteState { uint32_t seen=0,shown=0,beat=0; };
 std::atomic<bool> auto_qte_on{false};
+std::atomic<bool> tutorial_shown{false},tutorial_closing{false};
+unsigned tutorial_beat=0;
 AutoQteState auto_qte_state;
 uint32_t prompt_bit(uc::Action action) { return uint32_t(1)<<unsigned(action); }
 gx::Memory memory(const ppc::Ctx& c) { return {{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}}; }
@@ -120,6 +122,8 @@ std::shared_ptr<const GameInputSnapshot> game_input_checkpoint() {
 }
 void game_input_restore(const GameInputSnapshot& saved) { active_pad=saved.active; other_pad=saved.other; player=saved.player; auto_qte_state=saved.auto_qte; }
 void game_input_set_manual_reload(unsigned index,bool on) { if(index<manual_reload.size())manual_reload[index]=on; }
+bool game_input_tutorial() { return tutorial_shown.load(std::memory_order_relaxed); }
+void game_input_close_tutorial() { tutorial_closing=true; }
 bool game_input_title() { return title_shown.load(std::memory_order_relaxed); }
 GunAmmo game_input_ammo(unsigned index,bool in_hand) {
     if(in_hand && index<ammo_at.size() && host_ms()-ammo_at[index].load(std::memory_order_relaxed)>500)return {};
@@ -140,7 +144,7 @@ InputContext game_input_context(const InputProbeSnapshot& state,unsigned index) 
         if(int32_t(state.ui_states[slot])>=0)return InputContext::menu;
     if(int32_t(state.ui_states[11])>0)return InputContext::menu;
     if(state.game_mode_valid && (state.pause_state==2 || state.game_mode==3))return InputContext::menu; // Original801FBAAC pause state and scene substate gate.
-    if(state.tutorial_loaded && state.tutorial_state!=0x00100000)return InputContext::menu; // Original8024F558 busy getter.
+    if(tutorial_page(state))return InputContext::menu;
     const auto& player=state.players[index];
     if(!player.valid || player.player_790!=index || player.state_794!=1)return InputContext::menu;
     // Timed-action mode set by800677A0/8006786C and consumed by800DB2D4.
@@ -197,7 +201,8 @@ static InputSample game_input_sample_unfiltered(const ppc::Ctx& c,const InputSam
     const bool auto_qte=auto_qte_on;
     if(auto_qte && player==0) { auto_qte_state.shown=auto_qte_state.seen; auto_qte_state.seen=0; ++auto_qte_state.beat; }
     if(player==0) {
-        title_shown.store(state.ui_valid && state.ui_states[0]==2,std::memory_order_relaxed);
+        title_shown.store(state.ui_valid && int32_t(state.ui_states[0])>=0,std::memory_order_relaxed);   // the slot counts the front end's screens: 2 at first, 4, 6, 8... after each round of the demo film
+        const bool page=tutorial_page(state); tutorial_shown.store(page,std::memory_order_relaxed); if(!page) tutorial_closing=false;
         test_state_publish(state,uint8_t(context));
         test_state_apply_god(const_cast<ppc::Ctx&>(c),state);
     }
@@ -260,6 +265,10 @@ static InputSample game_input_sample_unfiltered(const ppc::Ctx& c,const InputSam
 InputSample game_input_sample(const ppc::Ctx& c,const InputSample& raw) {
     PadScope selected(input_hle_channel());
     auto sample=game_input_sample_unfiltered(c,raw);
+    if(player==0 && tutorial_closing) {   // the player skips the tutorials: the open one is leafed through to its end
+        const unsigned beat=tutorial_beat++%16; const bool down=beat<8;   // as long as a finger would: the game counts a press by its own updates, not by these samples
+        sample.held=(sample.held&~kButtonA)|(down ? kButtonA : 0); sample.pressed=(sample.pressed&~kButtonA)|(beat==0 ? kButtonA : 0); sample.released=(sample.released&~kButtonA)|(beat==8 ? kButtonA : 0);
+    }
     uc::mods::InputView view{sample.x,sample.y,sample.held,sample.pressed,sample.released};
     uc::mods::filter_input(view);
     sample.x=view.x; sample.y=view.y; sample.held=view.held; sample.pressed=view.pressed; sample.released=view.released;

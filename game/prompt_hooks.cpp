@@ -91,7 +91,7 @@ uint32_t rejected_prompts=0;
 InputContext prompt_context(const ppc::Ctx& c) {
     const auto state=input_probe_snapshot(c,false);
     const auto context=game_input_context(state);
-    return context==InputContext::menu && state.tutorial_loaded && state.tutorial_state!=0x00100000 ? InputContext::gameplay : context;
+    return context==InputContext::menu && tutorial_page(state) ? InputContext::gameplay : context;
 }
 gx::Memory memory(const ppc::Ctx& c) {
     return {{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
@@ -176,7 +176,7 @@ PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),excepti
         if(code<0x391 || code>0x3A9 || (c.lr!=0x803BA238 && c.lr!=0x803BC138))return;
         const auto state=input_probe_snapshot(c,false);
         // Tutorial pages pause gameplay but describe gameplay controls.
-        const bool menu=game_input_context(state)==InputContext::menu && !(state.tutorial_loaded && state.tutorial_state!=0x00100000);
+        const bool menu=game_input_context(state)==InputContext::menu && !tutorial_page(state);
         const auto actions=glyph_actions(code,menu);
         if(trace_owners && glyphs_seen.size()<64 && glyphs_seen.insert(code|uint32_t(menu)<<16).second)
             std::fprintf(stderr,"[prompt-glyph] U+%04X menu %u covered %u caller %08X\n",code,menu,!actions.empty(),c.lr);
@@ -239,6 +239,10 @@ PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),excepti
         const auto qte_actions=registry.actions(memory(c),c.r[28],InputContext::qte);
         if(qte_actions.empty())return;
         game_input_note_qte_prompt(qte_actions);   // auto QTE answers what is drawn; the guest draws on every step, replays included
+        if(tutorial_page(input_probe_snapshot(c,false))) {   // the page lies over the scene and its prompts, the port's picture would lie over the page's words: neither is drawn
+            description_=PromptDescription{qte_actions[0],{},device};description_->hidden=true;checkpoint_=gx_prompt_checkpoint();
+            return;
+        }
         const auto found=registry.actions(memory(c),c.r[28],prompt_context(c));
         if(found.size()==1)description_=primary_prompt(shown(),{found[0]},device);   // the first assigned input only, never "X or Y"
         else if(found.size()==2)description_=chord_prompt(shown(),found[0],found[1],device);

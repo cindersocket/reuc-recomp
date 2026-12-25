@@ -39,6 +39,7 @@ struct InputProbeSnapshot {
     bool bindings_valid=false;
     bool operator==(const InputProbeSnapshot&) const=default;
 };
+inline bool tutorial_page(const InputProbeSnapshot& s) { return s.tutorial_loaded && s.tutorial_state!=0x00100000; }   // a tutorial page is open: the original's busy getter 8024F558
 struct InputProbeStats { uint64_t samples=0,changes=0,records=0; };
 // actors: also the enemies and the camera, which only the tests and the probe's log read; finding them goes through every actor.
 InputProbeSnapshot input_probe_snapshot(const ppc::Ctx&,bool actors=true);

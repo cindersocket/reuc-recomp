@@ -1,4 +1,5 @@
 """Scenarios: each takes (Game, argparse.Namespace) and returns a result dict; failures raise StepFailed."""
+import json
 import time
 from . import steps
 from .menus import TARGETS, screen_of
@@ -456,6 +457,76 @@ def lightgun_two(g, args):
     return result
 
 
+def _skip_the_tutorials(g, args, ask):
+    """To the first tutorial page, `ask` there to skip them all, and the open page closes, the choice is saved and no page comes back."""
+    with g.step("skip_movies"):
+        steps.skip_movies(g)
+    for target in route(args.chapter):
+        with g.step(target):
+            steps.select(g, target)
+    up = steps._tutorial_up
+    with g.step("first_page"):
+        for n in range(200):
+            if up(g.frame):
+                break
+            g.press("A" if n % 2 else "B", 4, wait=False); g.advance(10)
+        else:
+            g.fail("no tutorial page", "a tutorial page")
+        g.set_speed(1); g.advance(90)
+    result = {"captures": []}
+    with g.step("ask"):
+        ask(lambda: result["captures"].append(g.capture()))
+        g.wait(lambda f: not up(f), seconds=5, awaited="the open page closed")
+        if json.loads(g.config_path.read_text()).get("skip_tutorials") is not True:
+            g.fail("the choice was not saved", "skip_tutorials in config.json")
+    with g.step("no_more"):
+        g.set_speed(4); end = g.frame["retraces"] + 1200
+        while g.frame["retraces"] < end:
+            if up(g.frame):
+                g.fail("another tutorial page opened", "no tutorial")
+            g.advance(4)
+    return result
+
+
+def tutorial_skip(g, args):
+    """The offer on a tutorial page to skip them all, clicked with the mouse."""
+    def click(shot):
+        g.host_aim(0, 0); g.advance(10); shot()
+        g.host_aim(.75, .84); g.advance(10); shot(); g.mouse_button(1, frames=6)
+    return _skip_the_tutorials(g, args, click)
+
+
+def lightgun_tutorial_skip(g, args):
+    """The same with a light gun: a short press of the front button changes nothing, a held one skips."""
+    def hold(shot):
+        g.host_aim(0, 0); g.gun(.5, .5); g.advance(20); g.gun_press("front", ticks=10); g.advance(20)
+        if not steps._tutorial_up(g.frame):
+            g.fail("a short press closed the page", "the page")
+        g.gun(.5, .5, "front"); time.sleep(.5); shot(); time.sleep(.8); g.gun(.5, .5)
+    return _skip_the_tutorials(g, args, hold)
+
+
+def lightgun_knife(g, args):
+    """Rear button and trigger throw a grenade; rear button and a sweep swing the knife once, at an arm's pace, for a slow aim never."""
+    reach_gameplay(g, args.chapter)
+    g.set_speed(1); g.host_aim(0, 0); g.gun(.5, .5); g.advance(10)
+    done = lambda name: sum(a["name"] == name and a["accepted"] for a in g.actions())
+    with g.step("grenade"):
+        g.gun(.5, .5, "rear"); g.advance(8); g.actions(); g.gun(.5, .5, "rear", "trigger"); g.advance(8); g.gun(.5, .5, "rear"); g.advance(20); g.gun(.5, .5)
+        if done("Grenade") != 1:
+            g.fail("rear button and trigger did not throw a grenade", "grenade")
+    with g.step("knife"):
+        for span, seconds, wanted in ((.4, .15, 1), (.4, .3, 1), (.4, .45, 1), (.4, 1.5, 0)):
+            g.gun(.3, .5); g.advance(90); g.gun(.3, .5, "rear"); g.advance(10); g.actions()
+            start = time.monotonic()
+            while (part := (time.monotonic() - start) / seconds) < 1:
+                g.gun(.3 + span * part, .5, "rear"); time.sleep(.004)
+            g.gun(.3 + span, .5, "rear"); g.advance(10)
+            if (swings := done("Knife")) != wanted:
+                g.fail(f"{swings} swings for a sweep over {span} of the monitor in {seconds} s, not {wanted}", "knife")
+    return {"capture": g.capture()}
+
+
 def lightgun_calibration(g, args):
     """The light guns' calibration with simulated guns: offered on the title screen (hold the front button), gun 1 shoots its four targets, gun 2 is skipped, and nothing of it reaches the
     game; then from the in-game menu, cancelled with Esc. Captures: the offer, the hold, a turn, the targets, the check at the end, the menu's button."""
@@ -473,6 +544,10 @@ def lightgun_calibration(g, args):
         until(lambda c: c["stage"] == wanted and (player is None or c["player"] == player), what)
     with g.step("skip_movies"):
         steps.skip_movies(g)
+    with g.step("round_of_the_demo"):                 # the title screen that comes back after the demo film offers it as well
+        first = g.frame["ui"][0]; g.set_speed(8)
+        g.wait(lambda f: f["ui"][0] not in (-1, first), seconds=60, awaited="the title screen after the demo film")
+        g.set_speed(1)
     with g.step("offer"):
         g.host_aim(0, 0); g.gun(.45, .45); g.gun(.55, .55, player=1)
         until(lambda c: c["offered"], "offer on the title screen")
@@ -2017,6 +2092,9 @@ def coop_menu(g, args):
     return result
 
 
+SCENARIOS["tutorial_skip"] = tutorial_skip
+SCENARIOS["lightgun_tutorial_skip"] = lightgun_tutorial_skip
+SCENARIOS["lightgun_knife"] = lightgun_knife
 SCENARIOS["coop_menu"] = coop_menu
 SCENARIOS["ui_menu"] = ui_menu
 SCENARIOS["camera_stick"] = camera_stick

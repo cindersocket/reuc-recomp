@@ -48,7 +48,7 @@ int main() {
         CHECK(shown("rumble",deck_launcher) && shown("rumble",desktop_menu) && shown("rumble",desktop_launcher));   // everywhere a pad can be used
         for(const char* id:{"render_scale","fps_limit","key_bindings","pad_panel"}) CHECK(shown(id,desktop_menu) || shown(id,desktop_launcher));
         CHECK(shown("skip_intro",desktop_launcher) && !shown("skip_intro",desktop_menu) && !shown("skip_intro",deck_menu));   // the launcher's own page
-        for(const char* id:{"fov","auto_qte"}) CHECK(shown(id,desktop_launcher) && shown(id,desktop_menu) && shown(id,deck_launcher) && !shown(id,deck_menu));
+        for(const char* id:{"fov","auto_qte","skip_tutorials"}) CHECK(shown(id,desktop_launcher) && shown(id,desktop_menu) && shown(id,deck_launcher) && !shown(id,deck_menu));
         {   // FOV sits right above Auto QTE on the launcher's Game page
             const auto game=items_for(desktop_launcher,Page::game); size_t fov_at=99,qte_at=99;
             for(size_t i=0;i<game.size();++i) { if(std::string(game[i]->id)=="fov")fov_at=i; if(std::string(game[i]->id)=="auto_qte")qte_at=i; }

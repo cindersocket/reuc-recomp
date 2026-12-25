@@ -31,6 +31,8 @@
 #include "coop_session.h"
 #include "gun_session.h"
 #include "light_gun_test.h"
+#include "tutorial_skip.h"
+#include "tutorial_skip_screen.h"
 #include "control_choice.h"
 #include "display_choice.h"
 #ifdef _WIN32
@@ -1196,6 +1198,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             const int at=uc::choose_display(displays_now,key);
             options.window_mode=mode; options.display=key;
             if(at<0) return;
+        targets.skip_tutorials=[&](bool on) { options.skip_tutorials=on; if(!options.netplay) uc::test_state_set_skip_tutorials(on); };   // both PCs of a network game keep what they started with
             const auto& to=displays_now[size_t(at)];
             const auto* desktop=SDL_GetDesktopDisplayMode(to.id);
             const uint32_t width=desktop ? uint32_t(desktop->w) : uint32_t(to.w),height=desktop ? uint32_t(desktop->h) : uint32_t(to.h);
@@ -1275,9 +1278,10 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         static bool menu_was_open=false;
         if (deck_menu && host_keys.menu_open && !menu_was_open) deck_menu->opened();
         menu_was_open=host_keys.menu_open;
-        renderer.set_menu(guns.calibrating() || (guns.overlay() && !host_keys.menu_open) ? std::function<void()>([&] { calibration_screen.build(); }) : !host_keys.menu_open ? std::function<void()>() : deck_menu ? std::function<void()>([&] { deck_menu->build(); }) : std::function<void()>([&] { settings_menu->build(); }),
+        renderer.set_menu(guns.calibrating() || (guns.overlay() && !host_keys.menu_open) ? std::function<void()>([&] { calibration_screen.build(); }) : tutorial_skip.offered() && !host_keys.menu_open ? std::function<void()>([&] { tutorial_screen.build(); }) : !host_keys.menu_open ? std::function<void()>() : deck_menu ? std::function<void()>([&] { deck_menu->build(); }) : std::function<void()>([&] { settings_menu->build(); }),
                           [&] { if (deck_menu) deck_menu->setup(); else settings_menu->setup(); });
         if (!host_keys.menu_open && settings_menu) settings_menu->menu_closed();   // a binding capture waiting for a pad press must not outlive the menu
+    uc::TutorialSkip tutorial_skip; uc::TutorialSkipScreen tutorial_screen(menu_language);   // the offer on a tutorial page to see no more of them
         if (!host_keys.menu_open && deck_menu) deck_menu->menu_closed();
         const bool halted=host_keys.paused || (guns.calibrating() && !network) || (deck_menu && host_keys.menu_open && !network);   // the Deck menu pauses the game (network play cannot pause)
         uc::game_pacing_set_paused(halted);
@@ -1644,6 +1648,29 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         if(gun) uc::choose_gun_reload(next.light_gun,player,choice);
                         else if(player) {
                             if(uc::shoot_and_action_swapped(next.player2.gamepad.bindings,uc::default_pad_bindings())!=(choice==1)) uc::swap_shoot_and_action(next.player2.gamepad.bindings);
+                if(live_settings && !network && !deterministic && options.demo_play.empty()) {
+                    const bool offer=uc::game_input_tutorial() && !options.skip_tutorials && pad_allowed(),before=tutorial_skip.offered();
+                    uc::TutorialSkip::Input in;
+                    for(auto* of:{&input,&input2}) {
+                        const auto at=of->latest_aim();
+                        in.key|=of->held({uc::PhysicalKind::key,uc::TutorialSkipScreen::kKey});
+                        in.hold|=of->held(uc::TutorialSkipScreen::kGunHold) || of->held(uc::TutorialSkipScreen::kPadHold);
+                        const bool on=(of==&input || coop.status().joined) && before && tutorial_screen.hit((at[0]/uc::kAimEdgeX+1)/2,(at[1]/uc::kAimEdgeY+1)/2),press=of->holding(uc::Action::confirm);
+                        if(on || !in.on_target) in.press=press || (in.press && !on);   // the player whose pointer is on the offer decides
+                        in.on_target|=on;
+                    }
+                    if(tutorial_skip.update(offer,in,SDL_GetTicksNS())) {
+                        auto next=live_settings->options(); next.skip_tutorials=true; live_settings->apply(next);
+                        uc::game_input_close_tutorial();
+                        std::fprintf(stderr,"[tutorial] skipped from now on, on the player's request\n");
+                    }
+                    if(tutorial_skip.offered()) {
+                        uc::PromptDevice device; device.lightgun=prompts_gun();
+                        if(!device.lightgun && prompts_pad) { device.gamepad=true; device.family=gamepad ? gamepad->status().family : uc::PadFamily::generic; }
+                        tutorial_screen.show({device,tutorial_skip.progress(),tutorial_skip.over()});
+                    }
+                    if(tutorial_skip.offered()!=before) apply_host_keys();
+                }
                         } else {
                             next.reload_zone=choice==2 ? uc::ReloadZone::edge : uc::ReloadZone::off;
                             if(prompts_pad) {

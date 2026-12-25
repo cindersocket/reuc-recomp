@@ -13,7 +13,7 @@ def run_once(name, args):
     skipped = SCENARIO_PREPARE.get(name, lambda: None)()
     if skipped:
         return {"scenario": name, "ok": True, "seconds": 0, "result": {"skipped": skipped}}, "(skipped)"
-    g = Game(**({"exe": args.exe} if args.exe else {}), speed=args.speed, god=args.god, skip_tutorials=args.skip_tutorials or name in ("fight", "lightgun_rs3", "lightgun_two"), saves=resolve_saves(args.saves_from), game_args=args.game_arg,
+    g = Game(**({"exe": args.exe} if args.exe else {}), speed=args.speed, god=args.god, skip_tutorials=args.skip_tutorials or name in ("fight", "lightgun_rs3", "lightgun_two", "lightgun_knife"), saves=resolve_saves(args.saves_from), game_args=args.game_arg,
              mods=SCENARIO_MODS.get(name, False), mod_settings=SCENARIO_MOD_SETTINGS.get(name))
     start = time.monotonic()
     report = {"scenario": name, "ok": False, "speed": args.speed, "god": args.god}

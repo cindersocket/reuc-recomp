@@ -138,6 +138,7 @@ uc_linux_test(test_instance_lock_posix uc_instance_lock_only)
 target_include_directories(test_instance_lock_posix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_SOURCE_DIR}/launcher)   # check.h
 
 uc_linux_test(test_gun_session uc_gun_session test_support)
+uc_linux_test(test_tutorial_skip test_support)
 target_include_directories(test_gun_session PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h
 uc_linux_test(test_light_gun uc_light_gun_input uc_light_gun_config uc_options test_support)
 target_include_directories(test_light_gun PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h

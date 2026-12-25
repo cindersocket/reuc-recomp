@@ -148,7 +148,7 @@ if(DEFINED UC_GENERATED_INCLUDE_DIR AND EXISTS ${UC_GENERATED_INCLUDE_DIR}/game_
     add_test(NAME test_step_probe_selfcheck COMMAND step_probe --selfcheck)
   endif()
   include(${CMAKE_SOURCE_DIR}/cmake/mimalloc.cmake)
-  set(uc_sources allocator.cpp uc_main.cpp audio_output.cpp compile_screen.cpp det_trace.cpp frame_log.cpp settings_menu.cpp gun_calibration_screen.cpp deck_menu.cpp steam_overlay.cpp $<IF:$<BOOL:${WIN32}>,system_report_win.cpp,$<IF:$<BOOL:${APPLE}>,system_report_macos.cpp,system_report_posix.cpp>> $<$<NOT:$<BOOL:${WIN32}>>:huge_text_posix.cpp>)
+  set(uc_sources allocator.cpp uc_main.cpp audio_output.cpp compile_screen.cpp det_trace.cpp frame_log.cpp settings_menu.cpp gun_calibration_screen.cpp tutorial_skip_screen.cpp deck_menu.cpp steam_overlay.cpp $<IF:$<BOOL:${WIN32}>,system_report_win.cpp,$<IF:$<BOOL:${APPLE}>,system_report_macos.cpp,system_report_posix.cpp>> $<$<NOT:$<BOOL:${WIN32}>>:huge_text_posix.cpp>)
   if(ANDROID)   # the app's libmain.so: SDLActivity calls its SDL_main (android_app_main.cpp); uc_cli runs the same game from adb shell
     add_library(uc SHARED ${uc_sources} android_app_main.cpp)
     set_target_properties(uc PROPERTIES OUTPUT_NAME main)
