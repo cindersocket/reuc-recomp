@@ -6,10 +6,10 @@ namespace uc {
 // Which guns are plugged in, whose they are, and which commands they still need. No I/O and no clock of its own: the reader (game/light_gun_input.h) tells it what happened and sends
 // what tick() asks for. The commands are the maker's two-letter ones: ZJ controller mode, ZM mouse mode, ZA / ZB the gun's own off-screen reload on / off, ZS / ZX the computer / the gun
 // itself drives slide, rumble and lights; under ZS: Z1..Z5 one kick of the slide and that many lights, Z0 the slide locked back, Z6 the slide released with all five lights.
-enum class GunProblem:uint8_t { none,switch_failed,no_access };   // switch_failed: it stays a mouse; no_access: the system does not let the game read it
+enum class GunProblem:uint8_t { none,switch_failed,no_access,no_commands };   // switch_failed: it stays a mouse; no_access: the system does not let the game read it; no_commands: its serial port cannot be used
 struct GunLink {
-    bool present=false; GunMode mode=GunMode::unknown; GunProblem problem=GunProblem::none;
-    bool plays() const { return present && problem==GunProblem::none; }   // also while it is still being switched; a gun with a problem is at best a mouse, and then the mouse has to work
+    bool present=false; GunMode mode=GunMode::unknown; GunProblem problem=GunProblem::none; uint64_t id=0;
+    bool plays() const { return present && (problem==GunProblem::none || (problem==GunProblem::no_commands && mode==GunMode::controller)); }   // also while it is still being switched; a gun with a problem is at best a mouse, and then the mouse has to work
     bool operator==(const GunLink&) const=default;
 };
 struct GunStatus {
@@ -37,6 +37,7 @@ constexpr uint64_t kGunListen=250000000ull;       // how long a new gun is liste
 constexpr uint64_t kGunSettle=300000000ull;       // reports of the old mode may still arrive this long after the command
 constexpr uint64_t kGunRetry=2000000000ull;
 constexpr unsigned kGunTries=3;
+constexpr uint64_t kGunPortLate=8000000000ull;    // a gun's serial port may appear this long after the gun (five seconds were seen)
 class GunRack {
 public:
     void arrive(uint64_t id,uint16_t vendor,uint16_t product,bool readable,uint64_t now_ns);   // readable=false: found, but the system refuses it
@@ -44,6 +45,10 @@ public:
     // The player the report belongs to when the game is to have it; nullopt for a gun that plays for nobody, or that is still a mouse (the system has it then).
     std::optional<unsigned> report(uint64_t id,const GunReport&,uint64_t now_ns);
     std::vector<GunCommand> tick(uint64_t now_ns,const GunOrders&);   // at most one command per gun and call
+    // How the commands fare. carried: one attempt; until the first succeeds the gun is not judged by what it does. refused: given up, the gun knows nothing of it; everything is told anew later.
+    void carried(uint64_t id,bool ok,uint64_t now_ns);
+    void refused(uint64_t id,uint64_t now_ns);
+    bool just_came(uint64_t id,uint64_t now_ns) const;   // its port may still appear
     std::vector<GunCommand> closing() const;      // the game ends: the slide is let go, the gun drives itself again, and one that was seen as a mouse before the first command becomes one again
     GunStatus status() const;
     // Calibration: which player this gun is (nullopt for one the game does not use).
@@ -63,6 +68,7 @@ private:
         bool driven=false,locked=false;           // ZS was sent; Z0 was the last word about the slide
         std::optional<GunAmmo> shown;             // what the lights say
         bool taken=false,returned=false;          // for the calibration; given back and not a controller again yet
+        bool blocked=false,no_commands=false;     // no command got through so far; and it was given up
         bool known=false;                         // was_mouse is from before the calibration, after which a gun starts anew
     };
     struct Lock { uint64_t from=0,to=0; };        // to=0: still locked

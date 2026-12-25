@@ -88,7 +88,7 @@ struct Calibrating {
     }
 };
 // Guns that behave as measured: a mode command changes the reports and is followed by blank ones; the numbers are the players'; both have one serial number, so only the id differs.
-struct FakeGun { uint16_t product; bool mouse,deaf,own_reload=true; Calibrating calibrating{}; };
+struct FakeGun { uint16_t product; bool mouse,deaf,own_reload=true; Calibrating calibrating{}; int port_after=0; bool driven=false; };   // port_after: so many commands find no serial port
 struct FakeUsb {
     std::mutex mutex; std::map<uint64_t,FakeGun> guns; std::vector<GunEvent> pending; std::vector<GunCommand> sent; uint64_t last=0; bool open=false;
     uint64_t plug(uint16_t product,bool mouse,bool deaf=false,bool readable=true) {
@@ -116,6 +116,8 @@ struct FakeTransport final : GunTransport {
         std::lock_guard lock(usb.mutex); usb.sent.push_back({id,std::string(text)});
         const auto at=usb.guns.find(id); if(at==usb.guns.end()) return false;
         auto& gun=at->second; GunEvent e; e.id=id;
+        if(gun.port_after>0) { --gun.port_after; return false; }
+        if(text=="ZS" || text=="ZX") gun.driven=text=="ZS";
         if(text=="ZA" || text=="ZB") { gun.own_reload=text=="ZA"; return true; }
         if(text!="ZM" && text!="ZJ") return true;
         if(!gun.deaf) gun.mouse=text=="ZM";
@@ -391,5 +393,47 @@ void calibration_live() {
         std::lock_guard lock(usb.mutex); CHECK(usb.guns.at(one).calibrating.saves==1 && !usb.guns.at(two).calibrating.saves && usb.guns.at(two).calibrating.reg==0x5A);
     }
 }
+// The ends that go wrong: quitting in the middle of a calibration, right after a gun came, with a port nobody may open; and a gun whose place its twin takes with the trigger held.
+void hard_ends() {
+    std::mt19937 r(17); const GunScreen screen{0,0,1000,1000,0,0,1000,1000,1000,1000}; unsigned open_ends=0;
+    for(int round=0;round<14;++round) {
+        FakeUsb usb; NativeInput input; input.focus(true); input.context(InputContext::menu); GunSettings settings; settings.offscreen[0]=round%2 ? GunOffscreen::aim : GunOffscreen::off;
+        const bool was_mouse=round%3==0; uint64_t gun=0;
+        {
+            LightGunInput guns([&] { return std::make_unique<FakeTransport>(usb); });
+            guns.ammo(true,{});
+            const auto step=[&] { guns.update({LightGunInput::Player{&input,false},{}},true,screen,settings); std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+            gun=usb.plug(0x5750,was_mouse); if(was_mouse) usb.use(gun,3,3,0);
+            if(round>=8) { { std::lock_guard lock(usb.mutex); usb.guns.at(gun).port_after=1+int(r()%6); } for(unsigned i=r()%700;i--;) step(); continue; }   // quits before the port is there
+            CHECK(until([&] { step(); std::lock_guard lock(usb.mutex); return usb.guns.at(gun).driven; }));
+            for(int i=0;i<150;++i) step();
+            guns.calibrate(); const unsigned shots=r()%4;
+            CHECK(until([&] { step(); const auto v=guns.calibration().view; if(v.stage==GunCalibrationStage::aim && v.target>=shots) return true; usb.use(gun,500,500,1); usb.use(gun,500,500,0); return false; }));
+            if(round%2) { usb.use(gun,500,500,1); for(int i=0;i<10;++i) step(); }   // a byte is on its way
+        }
+        std::lock_guard lock(usb.mutex); const auto& g=usb.guns.at(gun);
+        open_ends+=g.calibrating.open; CHECK(!g.driven && !g.calibrating.saves && !(g.own_reload && round<8)); CHECK(g.mouse==was_mouse);
+    }
+    CHECK(!open_ends);
+    FakeUsb usb; NativeInput input; input.focus(true); input.context(InputContext::gameplay); GunSettings settings;
+    LightGunInput guns([&] { return std::make_unique<FakeTransport>(usb); });
+    const auto step=[&] { guns.update({LightGunInput::Player{&input,true},{}},true,screen,settings); };
+    const auto first=usb.plug(0x5750,false); usb.use(first,500,500,0); CHECK(until([&] { step(); return guns.status().players[0].mode==GunMode::controller; }));
+    usb.plug(0x5750,false); CHECK(until([&] { step(); return guns.status().same_number; }));
+    usb.use(first,500,500,1); CHECK(until([&] { step(); return input.consume_actions().held!=0; }));
+    usb.unplug(first); CHECK(until([&] { step(); return !guns.status().same_number; })); step(); CHECK(input.consume_actions().held==0);
+    // A port that never opens: said so, still playing as the controller it is, and told everything once it opens.
+    GunRack rack; rack.arrive(7,0x0483,0x5750,true,0); GunOrders o; o.drive=true; uint64_t now=kGunListen;
+    const auto ticks=[&](uint64_t ms_) { std::string all; for(const uint64_t end=now+ms_*ms;now<end;now+=5*ms) for(const auto& c:rack.tick(now,o)) all+=c.text; return all; };
+    const auto before=ticks(1000); CHECK(before.starts_with("ZJ") && before.find("ZS")!=before.npos);
+    rack.report(7,*parse_gun_report(controller(500,500,0)),now); rack.carried(7,false,now); rack.refused(7,now);
+    CHECK(rack.status().players[0].problem==GunProblem::no_commands && rack.status().players[0].plays());
+    CHECK(ticks(4000).empty() && ticks(3000)==before); rack.carried(7,true,now); CHECK(rack.status().players[0].problem==GunProblem::none);
 }
-int main() { for(unsigned seed=1;seed<=300;++seed) magazine(seed); parser(); screens(); config(); ammo(); devices(); calibration(); calibration_live(); }
+}
+int main() {
+    std::thread waits[]={std::thread(devices),std::thread(calibration_live),std::thread(hard_ends)};   // these run in real time, each with guns of its own
+    for(unsigned seed=1;seed<=300;++seed) magazine(seed);
+    parser(); screens(); config(); ammo(); calibration();
+    for(auto& wait:waits) wait.join();
+}

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -74,6 +75,8 @@ std::optional<uc::ActionEvent> take(uc::Action action) {
     return result;
 }
 std::array<std::atomic<bool>,2> manual_reload{};   // set by the host loop
+std::array<std::atomic<int64_t>,2> ammo_at{};   // when shown_ammo was last written
+int64_t host_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::array<std::atomic<uint64_t>,2> shown_ammo{};   // for the host loop (the light gun's slide and lights, the reload hint): known, reloading, weapon, capacity, left from the top
 std::atomic<bool> title_shown{false};             // for the host loop: the light guns' calibration is offered there
 uint64_t pack(const uc::GunAmmo& a) { return uint64_t(a.known)<<63|uint64_t(a.reloading)<<62|uint64_t(a.weapon&0xFFFF)<<40|uint64_t(std::min(a.capacity,0xFFFFFu))<<20|std::min(a.left,0xFFFFFu); }
@@ -118,7 +121,8 @@ std::shared_ptr<const GameInputSnapshot> game_input_checkpoint() {
 void game_input_restore(const GameInputSnapshot& saved) { active_pad=saved.active; other_pad=saved.other; player=saved.player; auto_qte_state=saved.auto_qte; }
 void game_input_set_manual_reload(unsigned index,bool on) { if(index<manual_reload.size())manual_reload[index]=on; }
 bool game_input_title() { return title_shown.load(std::memory_order_relaxed); }
-GunAmmo game_input_ammo(unsigned index) {
+GunAmmo game_input_ammo(unsigned index,bool in_hand) {
+    if(in_hand && index<ammo_at.size() && host_ms()-ammo_at[index].load(std::memory_order_relaxed)>500)return {};
     const uint64_t v=index<shown_ammo.size() ? shown_ammo[index].load(std::memory_order_relaxed) : 0;
     return {bool(v>>63),bool(v>>62&1),uint32_t(v>>40&0xFFFF),uint32_t(v&0xFFFFF),uint32_t(v>>20&0xFFFFF)};
 }
@@ -324,6 +328,7 @@ void hle_GameWeaponUpdate(ppc::Ctx& c) {
     // A character nobody plays is there too, without life and with an empty weapon: that is no gun that ran dry.
     if(manual_reload[player].load(std::memory_order_relaxed) && ppc::rd32(c,actor+0x794)==1 && ppc::rdf32(c,actor+0x4F8+0xEC)>0) {
         const auto type=ppc::rd32(c,object+0x480),left=uint32_t(std::max(0,int32_t(ppc::rd32(c,object+0x48C)))); const bool loading=ppc::rd32(c,object+0x490)==2;
+        ammo_at[player].store(host_ms(),std::memory_order_relaxed);
         const auto before=uc::game_input_ammo(player);
         const bool same=before.known && before.weapon==(type&0xFFFF) && left<=before.left;   // the capacity is asked for only when the weapon or its load is another
         shown_ammo[player].store(pack({true,loading,type,left,same ? before.capacity : invoke(c,0x801D431C,{type}).word}),std::memory_order_relaxed);

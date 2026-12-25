@@ -30,6 +30,7 @@ public:
     void capture_sink(std::function<void(PhysicalInput,bool)> sink) { capture_=std::move(sink); }   // from update(): the presses while the guns play for nobody, for the menu that assigns buttons
     void inject(unsigned player,const GunReport&,uint64_t now_ns);   // the test harness's gun: the same path as a real one's reports
     GunStatus status() const;
+    bool supported() const { return supported_; }   // this system has a transport for the guns
     bool playing(unsigned player) const { return fed_[player]!=nullptr; }   // its gun feeds the game now (main thread)
     bool magazine_out(unsigned player) const { return state_[player].magazine_out(); }   // released and not struck home yet (main thread)
     // Calibration of the guns (common/gun_calibration.h). While it is active they feed no game, whatever update() is told.
@@ -58,6 +59,8 @@ private:
     GunOrders orders_;                              // under mutex_: what the guns are told
     GunTransport* transport_=nullptr;               // under mutex_: null until the reader has it
     std::atomic<bool> stop_{false};
+    bool senders_done_=false;                       // under mutex_: nobody uses transport_ any more
+    std::atomic<bool> supported_{false};
     bool settings_known_=false;                     // under mutex_: no gun is told anything before the first update()
     GunCalibration calibration_;                    // under mutex_
     std::array<uint32_t,kGunPlayers> pressed_{};    // under mutex_: the buttons as the guns last reported them, whoever has the guns: what is held when the calibration starts is no press
@@ -67,7 +70,7 @@ private:
     std::function<void(PhysicalInput,bool)> capture_; std::array<uint32_t,kGunPlayers> captured_{};   // main thread
     std::array<GunState,kGunPlayers> state_;
     std::array<NativeInput*,kGunPlayers> fed_{};
-    std::array<bool,kGunPlayers> present_{};
+    std::array<uint64_t,kGunPlayers> present_{};    // the gun's id, 0 for none
     std::array<uint64_t,kGunPlayers> activity_{};
     std::vector<GunOutput> out_;
     std::thread reader_;

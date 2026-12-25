@@ -16,17 +16,17 @@ LightGunInput::LightGunInput(Opener opener) : opener_(std::move(opener)) {
 LightGunInput::~LightGunInput() {
     cancel_calibration();
     while(calibrating()) std::this_thread::sleep_for(std::chrono::milliseconds(10));   // a gun that is saving gets its three seconds
-    { std::lock_guard lock(mutex_); for(auto& command:rack_.closing()) if(command.player<kGunPlayers) commands_[command.player].push_back(std::move(command)); stop_=true; }
+    { std::lock_guard lock(mutex_); if(settings_known_) order(now_ns());   // what the end of a calibration still has to tell its gun
+      for(auto& command:rack_.closing()) if(command.player<kGunPlayers) commands_[command.player].push_back(std::move(command)); stop_=true; }
     wake_.notify_all();
     for(auto& sender:senders_) sender.join();   // each sends what is left while the reader still keeps the devices
-    { std::lock_guard lock(mutex_); transport_=nullptr; }
-    wake_.notify_all();
+    { std::lock_guard lock(mutex_); senders_done_=true; }
     reader_.join();
 }
 void LightGunInput::read() {
     std::unique_ptr<GunTransport> transport;
     try { transport=opener_(); } catch(const std::exception& error) { std::fprintf(stderr,"[lightgun] guns unavailable: %s\n",error.what()); }
-    { std::lock_guard lock(mutex_); transport_=transport.get(); }
+    { std::lock_guard lock(mutex_); transport_=transport.get(); supported_=transport!=nullptr; }
     if(!transport) return;
     std::vector<GunEvent> events;
     for(;;) {
@@ -34,7 +34,7 @@ void LightGunInput::read() {
         transport->poll(events,20);
         std::unique_lock lock(mutex_);
         const uint64_t now=now_ns();
-        if(stop_ && !transport_) break;              // the sender is done with it
+        if(senders_done_) break;
         for(const auto& event:events) switch(event.kind) {
             case GunEvent::Kind::arrived: rack_.arrive(event.id,event.vendor,event.product,event.readable,now); break;
             case GunEvent::Kind::left: if(const auto n=rack_.number(event.id)) pressed_[*n]=0; rack_.leave(event.id); break;
@@ -71,19 +71,26 @@ void LightGunInput::send(unsigned player) {
         if(!transport) continue;
         lock.unlock();
         bool sent=false;
-        const bool kick=command.reads.empty() && command.text>="Z1" && command.text<="Z5";
+        const bool serial=command.reads.empty(),kick=serial && command.text>="Z0" && command.text<="Z5";   // Z0, the slide's lock, too: late it would only take from its time
         if(kick && now_ns()-command.at>300000000) { lock.lock(); continue; }   // a kick that comes late is worse than none
-        const unsigned tries=!command.reads.empty() || kick ? 1 : 75;   // the serial port appears some time after the gun, five seconds were seen; what is lost here the gun would never be told
+        const unsigned tries=!serial || kick ? 1 : 75;   // the serial port appears some time after the gun, five seconds were seen; what is lost here the gun would never be told
         for(unsigned attempt=0;attempt<tries && !sent;++attempt) {   // the serial port appears a moment after the gun, and another program may have it open
             sent=command.reads.empty() ? transport->command(command.id,command.text) : transport->calibrate(command.id,command.reads);
-            if(!sent && stop_) break;
-            if(sent || attempt+1==tries) break;
+            {
+                std::lock_guard again(mutex_);
+                if(serial) rack_.carried(command.id,sent,now_ns());
+                if(sent || attempt+1==tries || !rack_.number(command.id)) break;   // the gun is gone
+                if(stop_ && !rack_.just_came(command.id,now_ns())) break;          // the game ends: only a port that may still appear is worth waiting for
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            std::lock_guard again(mutex_);
-            if(!rack_.number(command.id)) break;   // the gun is gone
         }
+        if(sent && serial) std::this_thread::sleep_for(std::chrono::nanoseconds(kGunPause));
         std::fprintf(stderr,"[lightgun] gun %u: %s %s %s\n",player+1,command.reads.empty() ? "command" : "calibration",command.text.c_str(),sent ? "sent" : "not sent");
         lock.lock();
+        if(serial && !kick && !sent) {   // what else waits for it would fail the same way
+            std::erase_if(commands,[&](const GunCommand& c) { return c.id==command.id && c.reads.empty() && !c.turn; });
+            rack_.refused(command.id,now_ns());
+        }
         if(command.turn) calibration_.finished(*command.turn,sent,now_ns());
     }
 }
@@ -170,8 +177,9 @@ void LightGunInput::update(std::array<Player,kGunPlayers> players,bool active,co
         if(input) { input->gun_reset(); }
     };
     for(unsigned n=0;n<kGunPlayers;++n) {
-        const bool gone=present_[n] && !status.players[n].present;
-        present_[n]=status.players[n].present;
+        const uint64_t id=status.players[n].present ? status.players[n].id : 0;
+        const bool gone=present_[n] && present_[n]!=id;   // also when another gun has taken its place
+        present_[n]=id;
         if(fed_[n] && (gone || !active || fed_[n]!=players[n].input)) { quiet(n,fed_[n]); fed_[n]=nullptr; }
     }
     for(const auto& item:reports) {

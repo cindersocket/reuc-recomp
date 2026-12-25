@@ -68,7 +68,7 @@ std::vector<GunCommand> GunRack::tick(uint64_t now,const GunOrders& orders) {
         if(gun->locked && locked_time(n,now)>=kGunLockLimit) {   // before anything else
             unlock(*gun,now); gun->next=now+kGunPause; out.push_back({gun->id,"Z6",n}); continue;
         }
-        const bool first=!gun->sent,again=gun->mouse_again && now-gun->sent>=kGunRetry;
+        const bool first=!gun->sent,again=gun->mouse_again && !gun->blocked && now-gun->sent>=kGunRetry;
         if(first || again || gun->returned) {
             gun->returned=false;
             if(gun->tries>=kGunTries) gun->failed=true;
@@ -90,11 +90,26 @@ std::vector<GunCommand> GunRack::tick(uint64_t now,const GunOrders& orders) {
     }
     return out;
 }
+void GunRack::carried(uint64_t id,bool ok,uint64_t now) {
+    for(auto& gun:guns_) if(gun.id==id) {
+        if(ok && gun.blocked && gun.sent) gun.sent=now;   // the switch happens now, not when it was asked for
+        gun.blocked=!ok; if(ok) gun.no_commands=false;
+    }
+}
+void GunRack::refused(uint64_t id,uint64_t now) {
+    for(auto& gun:guns_) if(gun.id==id) {
+        if(gun.locked) unlock(gun,now);
+        gun.no_commands=true; gun.next=now+5000000000ull;
+        gun.returned=true; gun.tries=0; gun.own_reload.reset(); gun.cleared=gun.driven=false; gun.shown.reset();
+    }
+}
+bool GunRack::just_came(uint64_t id,uint64_t now) const { return std::any_of(guns_.begin(),guns_.end(),[&](const Gun& g) { return g.id==id && now-g.arrived<kGunPortLate; }); }
 std::vector<GunCommand> GunRack::closing() const {
     std::vector<GunCommand> out;
     for(const auto& gun:guns_) {
         if(gun.locked) out.push_back({gun.id,"Z6",gun.number});
-        if(gun.driven) out.push_back({gun.id,"ZX",gun.number});
+        if(gun.sent && (gun.driven || !gun.cleared)) out.push_back({gun.id,"ZX",gun.number});   // also when its state is not known, as right after a calibration
+        if(gun.sent && gun.own_reload!=false) out.push_back({gun.id,"ZB",gun.number});
         if(gun.was_mouse && gun.sent) out.push_back({gun.id,"ZM",gun.number});
         else if(gun.taken || gun.returned) out.push_back({gun.id,"ZJ",gun.number});   // the calibration made it a mouse, not the player
     }
@@ -127,7 +142,7 @@ GunStatus GunRack::status() const {
     for(const auto& gun:guns_) {
         if(gun.number>=kGunPlayers) { s.bad_number=true; continue; }
         if(player(gun.number)!=&gun) { s.same_number=true; continue; }
-        s.players[gun.number]={true,gun.mode,!gun.readable ? GunProblem::no_access : gun.failed ? GunProblem::switch_failed : GunProblem::none};
+        s.players[gun.number]={true,gun.mode,!gun.readable ? GunProblem::no_access : gun.failed ? GunProblem::switch_failed : gun.no_commands ? GunProblem::no_commands : GunProblem::none,gun.id};
     }
     return s;
 }

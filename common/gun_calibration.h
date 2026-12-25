@@ -11,6 +11,8 @@ namespace uc {
 enum class GunRead:uint8_t { shift,set };              // reading the maker's string shifts the gun's 8-bit register to the left, reading the product's string sets its lowest bit
 std::vector<GunRead> gun_calibration_reads(uint8_t byte);   // brings a register with a clear lowest bit to `byte`
 std::vector<GunRead> gun_register_clear();
+constexpr uint16_t kGunStringLanguage=0x0407;          // the reads ask for this language: systems answer for US English (0x0409) from memory, and then the gun counts nothing
+constexpr unsigned kGunReadGapMs=10;                   // after each read
 // The only bytes the game ever sends. A cancelled gun keeps its old calibration.
 constexpr std::array<uint8_t,4> kGunShotByte{0xB0,0xB2,0xB4,0xB6};
 constexpr uint8_t kGunSaveByte=0xB8,kGunCancelByte=0xBA;

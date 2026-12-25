@@ -1504,9 +1504,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                 uc::SettingsMenu::HostView view;
                 view.displays=displays_now; view.monitor_width=monitor_width; view.monitor_height=monitor_height;
                 if(window_change) view.confirm=std::max(1,int(std::chrono::ceil<std::chrono::seconds>(window_change->until-now).count()));
-#ifdef __APPLE__   // the only system with a reader for them yet (light_gun_none.cpp)
-                view.guns_supported=light_guns.has_value();
-#endif
+                view.guns_supported=light_guns && light_guns->supported();
                 if(light_guns) view.guns=light_guns->status();
                 if(!gun_screen && !options.window_mode_fixed && (view.guns.players[0].present || view.guns.players[1].present)) {
                     gun_screen=true;
@@ -1650,7 +1648,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     if(guns.players[1].plays() && !gun_sent_away && !coop.status().joined && !coop.pending().asking && coop.gun_joins())
                         std::fprintf(stderr,"[lightgun] the second player's gun is there: the game has a second pointer\n");
                     if(coop.second_is_gun()) gun_sent_away=false;
-                    light_guns->ammo(!network,{uc::game_input_ammo(0),uc::game_input_ammo(1)});
+                    light_guns->ammo(!network,{uc::game_input_ammo(0,true),uc::game_input_ammo(1,true)});
                     light_guns->offer_calibration(!network && uc::game_input_title());
                     light_guns->update({play(input),coop.second_is_gun() ? play(input2) : uc::LightGunInput::Player{}},pad_allowed(),screen,options.light_gun,
                         [&] { return coop.gun_joins() ? play(input2) : uc::LightGunInput::Player{}; });

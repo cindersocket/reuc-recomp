@@ -145,6 +145,7 @@ void SettingsMenu::light_guns_tab(float unit) {
         ImGui::TextWrapped("%s: %s",tr(n ? "gun_player_2" : "gun_player_1"),tr(state));
         if(link.present && link.problem==GunProblem::switch_failed) problem("gun_switch_failed");
         if(link.present && link.problem==GunProblem::no_access) problem("gun_no_access");
+        if(link.present && link.problem==GunProblem::no_commands) problem("gun_no_commands");
     }
     if(guns.bad_number) problem("gun_bad_number");
     if(guns.same_number) problem("gun_same_number");

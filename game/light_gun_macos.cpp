@@ -91,7 +91,6 @@ public:
             if(!ready) { ::close(fd); return false; }
         }
         const bool sent=::write(fd,text.data(),text.size())==ssize_t(text.size());
-        usleep(100000);   // the maker asks for 83 ms between two commands
         std::lock_guard lock(mutex_);
         if(sent && usb_.contains(id) && !ports_.contains(id)) ports_.emplace(id,fd); else ::close(fd);
         return sent;
@@ -116,11 +115,11 @@ public:
             UInt8 buffer[255]; IOUSBDevRequestTO request{};
             request.bmRequestType=USBmakebmRequestType(kUSBIn,kUSBStandard,kUSBDevice); request.bRequest=kUSBRqGetDescriptor;
             request.wValue=UInt16(kUSBStringDesc<<8|(reads[i]==GunRead::set ? product : maker));
-            request.wIndex=0x0407;   // macOS answers for US English (0x0409) from memory: only another language reaches the gun
+            request.wIndex=kGunStringLanguage;
             request.wLength=sizeof buffer; request.pData=buffer; request.noDataTimeout=request.completionTimeout=500;
             const auto result=(*usb)->DeviceRequestTO(usb,&request);
             if(result!=kIOReturnSuccess) { std::fprintf(stderr,"[lightgun] calibration: the gun does not answer (%08x)\n",unsigned(result)); sent=false; }   // never again: a repeat would count twice
-            else usleep(10000);
+            else usleep(kGunReadGapMs*1000);
         }
         (*usb)->Release(usb);
         return sent;
