@@ -96,10 +96,10 @@ int main() {
     CHECK(editor.bindings()[size_t(Action::weapon_next)]==std::vector<Binding>({{BindingKind::physical,key(41),{}}}));
     editor.begin_capture(Action::weapon_next);editor.event(key(9),true);
     CHECK(editor.bindings()[size_t(Action::weapon_next)].size()==2);
-    {   // Insert (settings menu) and P (pause) belong to the port: a capture refuses them and keeps waiting
+    {   // Insert, Tab on macOS (settings menu) and P (pause) belong to the port: a capture refuses them and keeps waiting
         const auto before=editor.bindings();
         editor.begin_capture(Action::reload,true);
-        for(uint16_t reserved:{uint16_t(73),uint16_t(19)}) {
+        for(uint16_t reserved:{kDefaultMenuKey,uint16_t(19)}) {
             editor.event(key(reserved),true);
             CHECK(editor.capturing() && editor.error() && editor.bindings()==before);
         }
@@ -119,8 +119,8 @@ int main() {
         CHECK(editor.capturing() && editor.error());   // reload has it
         editor.clear(Action::reload); editor.begin_capture(Action::menu,true); editor.event(key(73),true);
         CHECK(!editor.capturing() && editor.bindings()[size_t(Action::menu)][0].input==key(73));
-        editor.clear(Action::menu); editor.begin_capture(Action::knife,true); editor.event(key(73),true);
-        CHECK(editor.capturing() && editor.error());                                    // none bound: Insert still opens it
+        editor.clear(Action::menu); editor.begin_capture(Action::knife,true); editor.event(key(kDefaultMenuKey),true);
+        CHECK(editor.capturing() && editor.error());                                    // none bound: Insert (Tab on macOS) still opens it
         editor.cancel_capture();
     }
     {   // the speed key is ` until it is rebound; then ` is an ordinary key and the new key belongs to the port
@@ -128,7 +128,7 @@ int main() {
         CHECK(editor.capturing() && editor.error());                                    // ` is the speed key
         editor.cancel_capture();
         editor.begin_capture(Action::speed_up,true);
-        for(uint16_t refused:{uint16_t(19),uint16_t(41),uint16_t(73),uint16_t(40)}) { editor.event(key(refused),true); CHECK(editor.capturing() && editor.error()); }   // P, Escape, the menu key, Enter (confirm)
+        for(uint16_t refused:{uint16_t(19),uint16_t(41),kDefaultMenuKey,uint16_t(40)}) { editor.event(key(refused),true); CHECK(editor.capturing() && editor.error()); }   // P, Escape, the menu key, Enter (confirm)
         editor.event(key(20),true);   // Q
         CHECK(!editor.capturing() && editor.bindings()[size_t(Action::speed_up)]==std::vector<Binding>({{BindingKind::physical,key(20),{}}}));
         editor.begin_capture(Action::reload,true); editor.event(key(20),true);

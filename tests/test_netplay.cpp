@@ -2,10 +2,21 @@
 #include "netplay.h"
 #include <future>
 #include <thread>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <windows.h>
+#define SHUT_WR SD_SEND
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using SOCKET=int;
+constexpr SOCKET INVALID_SOCKET=-1;
+static void closesocket(SOCKET s) { close(s); }
+#endif
+#include "test_pid.h"
 using namespace std::chrono_literals;
 using uc::net::Endpoint;
 using uc::net::Socket;
@@ -26,21 +37,21 @@ void malformed_packet(uint16_t port, std::vector<uint8_t> bytes, const char* exp
     do {
         raw=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP); CHECK(raw!=INVALID_SOCKET);
         sockaddr_in address{}; address.sin_family=AF_INET; address.sin_port=htons(port);
-        InetPtonA(AF_INET,"127.0.0.1",&address.sin_addr);
+        inet_pton(AF_INET,"127.0.0.1",&address.sin_addr);
         if(connect(raw,reinterpret_cast<const sockaddr*>(&address),sizeof(address))==0) break;
         closesocket(raw); raw=INVALID_SOCKET;
         std::this_thread::sleep_for(5ms);
     } while(std::chrono::steady_clock::now()<end);
     CHECK(raw!=INVALID_SOCKET);
     for(uint8_t byte:bytes) CHECK(send(raw,reinterpret_cast<const char*>(&byte),1,0)==1);
-    shutdown(raw,SD_SEND); closesocket(raw);
+    shutdown(raw,SHUT_WR); closesocket(raw);
     CHECK(peer.get().find(expected)!=std::string::npos);
 }
 int main() {
     CHECK(uc::net::valid_address("127.0.0.1"));
     CHECK(!uc::net::valid_address("999.2.3.4"));
     CHECK(!uc::net::valid_address("127.0.0.1 --bad"));
-    const auto port=uint16_t(30000+GetCurrentProcessId()%20000);
+    const auto port=uint16_t(30000+test_process_id()%20000);
     uc::net::Endpoint host{true,"127.0.0.1",port},client{false,"127.0.0.1",port};
     auto peer=std::async(std::launch::async,[&] {
         uc::net::Socket s(host,{},5s);

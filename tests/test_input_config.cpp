@@ -1,11 +1,13 @@
 #include "check.h"
 #include "input_config.h"
-#include "client_update_lock.h"
 #include <fstream>
 #include <chrono>
+#ifdef _WIN32
+#include "client_update_lock.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 using namespace uc;
 template<class F> static void rejects(F f) {
     bool caught=false; try {f();} catch(const std::exception&) {caught=true;} CHECK(caught);
@@ -45,8 +47,10 @@ int main() {
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())/"config.json";
     std::filesystem::create_directories(path.parent_path());
     // The launcher holds this guard for its entire lifetime, including settings saves.
+#ifdef _WIN32
     auto session=enter_client_session(path.parent_path());
     CHECK(std::holds_alternative<ClientSessionGuard>(session));
+#endif
     auto fresh=load_config(path); CHECK(fresh.input==default_bindings());
     fresh.input[size_t(Action::knife)].clear();
     try {save_config(path,fresh);} catch(const std::exception& error) {std::fprintf(stderr,"save under client guard: %s\n",error.what());return 1;}
@@ -63,12 +67,17 @@ int main() {
     CHECK(parse_config(serialize_config(modifiers)).input==modifiers.input);
     auto rollback_path=path.parent_path()/"rollback.json";
     auto rollback=load_config(rollback_path);save_config(rollback_path,rollback);
+#ifdef _WIN32   // an open reader stops the replacement there; POSIX replaces the file under it
     auto reader=CreateFileW(rollback_path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
     CHECK(reader!=INVALID_HANDLE_VALUE);
     rollback.properties["new_value"]=7;
     rejects([&]{save_config(rollback_path,rollback);});
     CHECK(!load_config(rollback_path).properties.contains("new_value"));
-    CloseHandle(reader);save_config(rollback_path,rollback);
+    CloseHandle(reader);
+#else
+    rollback.properties["new_value"]=7;
+#endif
+    save_config(rollback_path,rollback);
     CHECK(load_config(rollback_path).properties["new_value"]==7);
     std::ofstream(path)<<"{bad";
     rejects([&]{load_config(path);}); rejects([&]{save_config(path,saved);});

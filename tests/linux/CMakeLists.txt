@@ -1,12 +1,18 @@
 # The tests that build for Linux (cross build, run on the Deck with scripts/linux/deck.py run build-linux/tests/linux/<name>) and for macOS (run them from build-macos/tests/linux).
 # Each platform-port task adds its tests here; sources stay in tests/ and are shared with the Windows list in tests/CMakeLists.txt.
 function(uc_linux_test name)
+  if(TARGET ${name})   # macOS builds tests/CMakeLists.txt too and has it from there
+    return()
+  endif()
   add_executable(${name} ${CMAKE_CURRENT_SOURCE_DIR}/../${name}.cpp)
   # runtime/ by quote only: runtime/sched.h would otherwise shadow <sched.h>, which glibc's <pthread.h> includes
   target_compile_options(${name} PRIVATE "-iquote${CMAKE_SOURCE_DIR}/runtime")
   target_include_directories(${name} PRIVATE ${CMAKE_SOURCE_DIR}/common)
   if(ARGN)
     target_link_libraries(${name} PRIVATE ${ARGN})
+  endif()
+  if(APPLE AND NOT name STREQUAL "test_motion_blur_compute")   # that one compares two shader files given by hand
+    add_test(NAME ${name} COMMAND ${name})
   endif()
 endfunction()
 
@@ -59,8 +65,10 @@ target_include_directories(test_cpu_topology_posix PRIVATE ${CMAKE_CURRENT_SOURC
 uc_linux_test(test_diagnostic_log_posix uc_diagnostics)
 target_include_directories(test_diagnostic_log_posix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)   # check.h, test_pid.h
 
+if(NOT TARGET test_support)
 add_library(test_support STATIC ${CMAKE_CURRENT_SOURCE_DIR}/../mmio_stub.cpp)   # the same stubs the Windows tests use
 target_link_libraries(test_support PUBLIC uc_runtime)
+endif()
 foreach(t test_ppc_int test_ppc_mem test_ppc_float test_mmio test_lowmem test_sched test_sched_restore test_os_hle test_dvd test_vi test_exi test_ios test_dsp
           test_gx_audit test_gx_hle test_texture_matrix_hle test_mesh_hle test_sdk_math_hle test_sdk_regs_hle test_leaf_hle test_save_hle test_rollback_memory test_ax_audio_fast)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../${t}.cpp)
@@ -130,12 +138,6 @@ uc_linux_test(test_instance_lock_posix uc_instance_lock_only)
 target_include_directories(test_instance_lock_posix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_SOURCE_DIR}/launcher)   # check.h
 
 if(APPLE AND TARGET translator)   # the platform that has the translator; ctest runs these
-  foreach(t test_dol test_dol_scan test_isa test_analyzer test_isa_roundtrip test_emit test_format)
-    uc_linux_test(${t} uc_common)
-    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
-    add_test(NAME ${t} COMMAND ${t})
-  endforeach()
-  add_test(NAME test_ax_audio_fast COMMAND test_ax_audio_fast)
   # Random programs translated by the normal emitter and by the Vita one with its options (tools/vitacheck_gen), run on the same registers and memory.
   # Another seed makes other programs: cmake -DUC_VITACHECK_SEED=2.
   set(UC_VITACHECK_SEED 1 CACHE STRING "seed of the random programs of test_ppc_vita")

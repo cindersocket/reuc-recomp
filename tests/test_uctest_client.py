@@ -22,7 +22,7 @@ class ClientTest(unittest.TestCase):
     def test_session_logs_select_own_process_and_keep_legacy_fallback(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()   # macOS: /var is a link
             g = Game(exe=str(root / "uc.exe"), launch=False)
             g.process = SimpleNamespace(pid=123)
             self.assertEqual(g.log_path("mods.log"), root / "debug" / "mods.log")
@@ -35,7 +35,7 @@ class ClientTest(unittest.TestCase):
     def test_launch_keeps_saved_borderless_config_windowed(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory); (root / "source-saves").mkdir(); (root / "run").mkdir()
+            root=Path(directory); (root / "source-saves").mkdir(); (root / "run").mkdir(); (root / "game").mkdir()
             exe=root / "uc.exe"
             (root / "config.json").write_text(json.dumps({"graphics":{"window_mode":"borderless"}}))
             g=Game(exe=str(exe),run_dir=root / "run",saves=root / "source-saves")

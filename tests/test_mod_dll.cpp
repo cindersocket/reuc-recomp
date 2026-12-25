@@ -2,7 +2,8 @@
 //   TEST_DLL_API_MAJOR / TEST_DLL_IMGUI  - what uc_mod_get_info claims
 //   TEST_DLL_INIT_FAILS                  - uc_mod_init returns 3
 #include "uc_mod.h"
-#include <windows.h>
+#include <chrono>
+#include <thread>
 
 #ifndef TEST_DLL_API_MAJOR
 #define TEST_DLL_API_MAJOR UC_MOD_API_MAJOR
@@ -25,7 +26,7 @@ static void write_u32(uint32_t address, uint32_t v) {
 
 static void on_step(const char*, void*) {
     switch (read_u32(0x80000308)) {
-        case 1: Sleep(30); break;                                 // too slow for a small budget
+        case 1: std::this_thread::sleep_for(std::chrono::milliseconds(30)); break;                                 // too slow for a small budget
         case 2: *static_cast<volatile int*>(nullptr) = 1; break;  // a crash the host must survive
         default: break;
     }

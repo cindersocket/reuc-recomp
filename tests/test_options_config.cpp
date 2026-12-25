@@ -9,7 +9,10 @@ int main() {
     }
     CHECK(uc::options_from_config(uc::parse_config("{}")).renderer_backend==uc::RendererBackend::vulkan);
     for (const auto& [name,backend] : {std::pair{"vulkan",uc::RendererBackend::vulkan},
-                                      {"dx11",uc::RendererBackend::directx11}, {"dx12",uc::RendererBackend::directx12}}) {
+#ifdef _WIN32   // Direct3D exists there only
+                                      {"dx11",uc::RendererBackend::directx11}, {"dx12",uc::RendererBackend::directx12}
+#endif
+                                      }) {
         auto config=uc::parse_config(R"({"graphics":{"future_setting":17}})");
         config.properties["graphics"]["renderer"]=name;
         auto selected=uc::options_from_config(config);

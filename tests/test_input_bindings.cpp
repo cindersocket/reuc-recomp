@@ -260,7 +260,7 @@ static void pad_tables_validate_and_stay_separate() {
     CHECK(defaults[size_t(Action::release_cursor)].empty() && defaults[size_t(Action::camera_up)].empty());
     CHECK(defaults[size_t(Action::menu)].empty());   // the menu is a key of the keyboard table
     auto menu_table=default_bindings();
-    CHECK((menu_table[size_t(Action::menu)].size()==1 && menu_table[size_t(Action::menu)][0].input==PhysicalInput{PhysicalKind::key,uint16_t(73)} && !validate_bindings(menu_table)));   // Insert
+    CHECK((menu_table[size_t(Action::menu)].size()==1 && menu_table[size_t(Action::menu)][0].input==PhysicalInput{PhysicalKind::key,kDefaultMenuKey} && !validate_bindings(menu_table)));   // Insert, Tab on macOS
     menu_table[size_t(Action::menu)]={{BindingKind::physical,{PhysicalKind::key,67},{}}}; CHECK(!validate_bindings(menu_table));                                                    // F10
     menu_table[size_t(Action::menu)]={{BindingKind::physical,{PhysicalKind::mouse,4},{}}}; CHECK(validate_bindings(menu_table));                                                    // a mouse button is no host key
     menu_table[size_t(Action::menu)]={{BindingKind::physical,{PhysicalKind::key,67},{{PhysicalKind::key,224}}}}; CHECK(validate_bindings(menu_table));                              // nor a chord

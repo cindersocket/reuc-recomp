@@ -172,7 +172,7 @@ scripts/macos/build.sh
 
 Playing on the Mac: the app starts the game directly (there is no launcher yet), and the settings are in the in-game menu, which opens with **Tab** (Mac keyboards have no Insert key). Gamepads work through SDL. `config.json`, the saves and the logs stay in the install folder. Not on macOS yet: the Wii Remote, the upscalers and ray tracing (MoltenVK has neither `VK_EXT_dynamic_rendering_unused_attachments` nor ray queries), and 8 of the 16 GX logic operations (Metal has none: the 8 that are blending for 0/1 values are drawn with blend factors, the others as a plain copy and named once in the log as `[logic-op]`).
 
-Tests: the POSIX tests are built in `build-macos/tests/linux` (each `test_*` program is one test). The test harness runs on the Mac too: `cd scripts && python3 -m uctest run train_gameplay --exe build-macos/game/uc`.
+Tests: `scripts/macos/test.sh` builds and runs them (the full list, except the tests of Windows-only code; extra arguments go to `ctest`, for example `-R netplay`). The test harness runs on the Mac too: `cd scripts && python3 -m uctest run train_gameplay --exe build-macos/game/uc`.
 
 ## The fast translation
 

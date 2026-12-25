@@ -1,13 +1,18 @@
 add_executable(gen_e2e_dols gen_e2e_dols.cpp)
-target_include_directories(gen_e2e_dols PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_SOURCE_DIR}/runtime)
+target_include_directories(gen_e2e_dols PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
+if(WIN32)
+  target_include_directories(gen_e2e_dols PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+else()   # by quote only: runtime/sched.h would shadow <sched.h>
+  target_compile_options(gen_e2e_dols PRIVATE "-iquote${CMAKE_SOURCE_DIR}/runtime")
+endif()
 
 set(E2E_PROGRAMS loop calls jt0 jt1 jt2 jt9 indirect float ps datawords badbctr illegal_exec secondary fallthrough outside crflow)
 foreach(p ${E2E_PROGRAMS})
   set(gen ${CMAKE_CURRENT_BINARY_DIR}/gen_${p})
   add_custom_command(
     OUTPUT ${gen}/game_decl.h ${gen}/game_table.cpp ${gen}/game_000.cpp
-    COMMAND gen_e2e_dols ${p} ${gen}/${p}.dol
-    COMMAND translator --dol ${gen}/${p}.dol --out ${gen} --shard 100000
+    COMMAND $<TARGET_FILE:gen_e2e_dols> ${p} ${gen}/${p}.dol
+    COMMAND $<TARGET_FILE:translator> --dol ${gen}/${p}.dol --out ${gen} --shard 100000
     COMMAND ${CMAKE_COMMAND} -DGEN=${gen} -P ${CMAKE_CURRENT_SOURCE_DIR}/current_generation.cmake
     DEPENDS gen_e2e_dols translator ${CMAKE_CURRENT_SOURCE_DIR}/current_generation.cmake
     COMMENT "translate e2e program ${p}")

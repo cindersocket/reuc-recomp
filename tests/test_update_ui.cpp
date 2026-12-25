@@ -3,15 +3,19 @@
 #include "localization.h"
 #include "ui_fonts.h"
 #include "graphite.h"
-#include <intrin.h>
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlrenderer3.h>
 #include <nlohmann/json.hpp>
+#include <filesystem>
 #include <fstream>
+#include <chrono>
+#include <thread>
+#include "test_pid.h"
 using namespace uc::update;
+namespace fs=std::filesystem;
 using namespace uc::launcher;
 struct Fake:Transport {
     std::atomic<bool> downloading=false,fail_download=false;
@@ -25,13 +29,13 @@ struct Fake:Transport {
     Status download(const Release&,const DownloadSink&,std::stop_token stop) override {
         downloading=true;
         if(fail_download) return Error{ErrorCode::network,"Fixture connection failed"};
-        while(!stop.stop_requested()) Sleep(1);
+        while(!stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         return Error{ErrorCode::cancelled,"cancelled"};
     }
 };
 int main(int argc,char** argv) {
     bool gpu=argc==3 && std::string_view(argv[1])=="--gpu";
-    auto root=fs::temp_directory_path()/("uc-update-ui-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+    auto root=fs::temp_directory_path()/("uc-update-ui-"+std::to_string(test_process_id())+"-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root/".uc-update");
     SDL_Window* native=nullptr;SDL_Renderer* renderer=nullptr;
     if(gpu) {
@@ -65,7 +69,7 @@ int main(int argc,char** argv) {
                 CHECK(SDL_RenderPresent(renderer));
             } else for(auto* texture:ImGui::GetPlatformIO().Textures) {texture->SetTexID(1);texture->SetStatus(ImTextureStatus_OK);}
         };
-        for(int i=0;i<1000 && controller.busy();++i) {frame();Sleep(1);}frame();frame();
+        for(int i=0;i<1000 && controller.busy();++i) {frame();std::this_thread::sleep_for(std::chrono::milliseconds(1));}frame();frame();
         auto title=std::string(text(language.code,"update_title"))+"###client-update";
         auto* popup=ImGui::FindWindowByName(title.c_str());CHECK(popup && popup->Active);
         CHECK(popup->Pos.x>=0 && popup->Pos.y>=0 && popup->Pos.x+popup->Size.x<=1280 && popup->Pos.y+popup->Size.y<=720);
@@ -87,20 +91,20 @@ int main(int argc,char** argv) {
         if(gpu) {capture_next=true;frame();}
         running=true;click("update_action");CHECK(!controller.blocks_game_launch());running=false;
         click("update_action");CHECK(controller.blocks_game_launch());
-        for(int i=0;i<1000 && !fake->downloading;++i) Sleep(1);CHECK(fake->downloading);
-        click("update_cancel");for(int i=0;i<1000 && controller.busy();++i) {frame();Sleep(1);}
+        for(int i=0;i<1000 && !fake->downloading;++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));CHECK(fake->downloading);
+        click("update_cancel");for(int i=0;i<1000 && controller.busy();++i) {frame();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
         CHECK(controller.state()==UpdateState::available);CHECK(!controller.blocks_game_launch());
         fake->fail_download=true;click("update_action");
-        for(int i=0;i<1000 && controller.busy();++i) {frame();Sleep(1);}
+        for(int i=0;i<1000 && controller.busy();++i) {frame();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
         CHECK(controller.state()==UpdateState::failed);CHECK(!controller.blocks_game_launch());
         fake->fail_download=false;click("update_retry");CHECK(controller.blocks_game_launch());
-        click("update_cancel");for(int i=0;i<1000 && controller.busy();++i) {frame();Sleep(1);}
+        click("update_cancel");for(int i=0;i<1000 && controller.busy();++i) {frame();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
         CHECK(controller.state()==UpdateState::available);
         click("update_later",true);CHECK(controller.state()==UpdateState::disabled);
         frame();CHECK(ImGui::GetCurrentContext()->OpenPopupStack.empty());
         auto invalid=std::make_unique<Fake>();invalid->invalid_digest=true;
         UpdateController broken(root,std::move(invalid));current=&broken;broken.start(Manifest{{0,0,1},{},{}});
-        for(int i=0;i<1000 && broken.busy();++i) {frame();Sleep(1);}frame();frame();
+        for(int i=0;i<1000 && broken.busy();++i) {frame();std::this_thread::sleep_for(std::chrono::milliseconds(1));}frame();frame();
         CHECK(broken.state()==UpdateState::failed);CHECK(popup->Active);CHECK(!broken.release());
         click("update_later");frame();CHECK(ImGui::GetCurrentContext()->OpenPopupStack.empty());
     }

@@ -258,8 +258,8 @@ static void mods_switch_on_and_off_live() {
     hook_registry().clear();
     const auto dir = fresh("host_live");
     for (const char* id : {"a", "b", "c"}) add_mod(dir, id, R"("touches_gameplay":true,"script":"scripts/main.lua")");
+    std::vector<std::string> dropped;   // before the setup: its host still reports to it while it is destroyed
     Setup s(dir, {"a"});
-    std::vector<std::string> dropped;
     s.config.on_mod_dropped = [&](const std::string& id) { dropped.push_back(id); };
     s.make_host();
     s.host->start();

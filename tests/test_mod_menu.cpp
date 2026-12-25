@@ -291,7 +291,7 @@ static void manager_order_buttons_are_aligned_and_work() {
     CHECK(w.host->status().size() == 3);
 }
 
-static void native_confirmation_flow() {
+[[maybe_unused]] static void native_confirmation_flow() {
     World w("menu_native", {{"native_mod", R"("native":"native/mod.dll")", false}});
     fs::create_directories(w.dir / "native_mod" / "native");
     std::ofstream(w.dir / "native_mod" / "native" / "mod.dll", std::ios::binary) << "abc";   // only its hash matters here
@@ -377,7 +377,10 @@ int main() {
         {"language_fallback_for_names_and_labels", language_fallback_for_names_and_labels},
         {"free_draw_ids_unique_between_mods", free_draw_ids_unique_between_mods}, {"manager_toggle_switches_mods_live", manager_toggle_switches_mods_live},
         {"manager_order_buttons_are_aligned_and_work", manager_order_buttons_are_aligned_and_work},
-        {"native_confirmation_flow", native_confirmation_flow}, {"no_mods_menu_is_harmless", no_mods_menu_is_harmless}};
+#ifdef _WIN32   // native mods are DLLs: the menu does not offer them elsewhere
+        {"native_confirmation_flow", native_confirmation_flow},
+#endif
+        {"no_mods_menu_is_harmless", no_mods_menu_is_harmless}};
     for (const auto& [name, run] : tests) { std::printf("%s\n", name); std::fflush(stdout); run(); }
     std::puts("ok");
 }

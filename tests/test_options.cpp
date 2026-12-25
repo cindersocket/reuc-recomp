@@ -6,7 +6,10 @@
 template<size_t N> static auto parse(const std::array<std::string_view, N>& args) { return uc::parse_options(args); }
 int main() {
     for (const auto& [name,backend] : {std::pair{"vulkan",uc::RendererBackend::vulkan},
-                                      {"dx11",uc::RendererBackend::directx11}, {"dx12",uc::RendererBackend::directx12}}) {
+#ifdef _WIN32   // Direct3D exists there only
+                                      {"dx11",uc::RendererBackend::directx11}, {"dx12",uc::RendererBackend::directx12}
+#endif
+                                      }) {
         const auto selected=parse(std::array<std::string_view,2>{"--renderer",name});
         CHECK(std::holds_alternative<uc::Options>(selected));
         CHECK(std::get<uc::Options>(selected).renderer_backend==backend);

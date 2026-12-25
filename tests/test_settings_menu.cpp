@@ -2,7 +2,6 @@
 #include "settings_menu.h"
 #include "localization.h"
 #include "vulkan_renderer.h"
-#include <intrin.h>
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>

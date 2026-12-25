@@ -1,7 +1,6 @@
 #include "check.h"
 #include "deck_menu.h"
 #include "vulkan_renderer.h"
-#include <intrin.h>
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>

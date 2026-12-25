@@ -1,6 +1,6 @@
 """A failed publication must leave every previously active source intact."""
 import ctypes
-from ctypes import wintypes
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -22,20 +22,27 @@ manifest = output / "game_sources.cmake"
 old_manifest, old_sources = manifest.read_bytes(), sources()
 config = output / "changed.cfg"
 config.write_text("hle 80003100 DifferentNativeCall\n", encoding="utf-8")
-kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-kernel.CreateFileW.restype = wintypes.HANDLE
-kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-kernel.CloseHandle.restype = wintypes.BOOL
-handle = kernel.CreateFileW(str(manifest), 0x80000000, 1, None, 3, 0, None)
-assert handle != ctypes.c_void_p(-1).value, ctypes.get_last_error()
+if os.name == "nt":   # a reader without delete sharing stops the replacement of the manifest
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    handle = kernel.CreateFileW(str(manifest), 0x80000000, 1, None, 3, 0, None)
+    assert handle != ctypes.c_void_p(-1).value, ctypes.get_last_error()
+else:   # a folder that takes no new names does the same
+    output.chmod(0o555)
 try:
     failed = run("--cfg", str(config))
     assert failed.returncode != 0
     assert manifest.read_bytes() == old_manifest
     assert all(path.read_bytes() == data for path, data in old_sources.items()), "failed generation modified previously published sources"
 finally:
-    assert kernel.CloseHandle(handle)
+    if os.name == "nt":
+        assert kernel.CloseHandle(handle)
+    else:
+        output.chmod(0o755)
 second = run("--cfg", str(config))
 assert second.returncode == 0, second.stderr
 assert sources() != old_sources
