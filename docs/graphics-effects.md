@@ -23,7 +23,9 @@ All effects live in the renderer (GPU passes recorded on the render thread); the
 | Ray-traced lighting | `rt_lighting` | `--rt-lighting` | off, low, medium, high, ultra (off) | the master switch on |
 | DLSS Ray Reconstruction | `ray_reconstruction` | `--ray-reconstruction` | on/off (off) | DLSS, an RT effect, a GPU with Ray Reconstruction (`uc.exe --features`: `ray_reconstruction`) |
 
-On Vulkan, "the effects path" requires `VK_EXT_dynamic_rendering_unused_attachments` + `independentBlend` (the same the upscalers need). DirectX uses native scene targets and compute passes. Unavailable options are greyed out with a reason (`uc.exe --features --renderer <api>` reports `effects`, `effects_reason`, `anisotropy_max`).
+On Vulkan, "the effects path" requires `VK_EXT_dynamic_rendering_unused_attachments` + `independentBlend` (the same the upscalers need). MoltenVK lacks the extension: on macOS a pass that does not need the motion and G-buffer attachments gets stand-in images in tile memory instead (`renderer/attachment_slots.h`), so SMAA, sharpening, the port's bloom and the screen-space effects run there too. DirectX uses native scene targets and compute passes. Unavailable options are greyed out with a reason (`uc.exe --features --renderer <api>` reports `effects`, `effects_reason`, `anisotropy_max`).
+
+What a system can never do is not greyed out but left out of the menus and launchers: `game/platform_ui.h` has one table per system (Windows; Linux with the Steam Deck; macOS), chosen when the game is compiled, and a row of `launcher/settings_registry.cpp` names the ability it needs with `needing(...)`. Linux lists no DLSS, FSR, frame generation, DLSS 5 or DirectX; macOS in addition no ray tracing, HDR, exclusive full screen or frame rate limits above the display's refresh rate. A config copied from another system keeps its values.
 
 ## How it renders
 

@@ -29,13 +29,24 @@ int main() {
             for(const auto& language:launcher::languages()) CHECK(!launcher::text(language.code,page_label_key(page)).empty());
         CHECK(find("fps_limit") && !find("no_such_setting"));
     }
+    {   // no system lists what its build cannot do
+        const auto listed=[](const PlatformUi& platform,Surface surface) { std::set<std::string> ids; for(const auto& item:items()) if(on_surface(item,surface,platform)) ids.insert(item.id); return ids; };
+        const auto missing=[&](const PlatformUi& platform,Surface surface) { auto ids=listed(kWindowsUi,surface); for(const auto& id:listed(platform,surface)) CHECK(ids.erase(id)); return ids; };
+        const std::set<std::string> vendors{"dlss5","frame_generation","upscale_mode"};
+        CHECK(missing(kLinuxUi,desktop_menu)==vendors && missing(kLinuxUi,deck_menu).empty() && missing(kLinuxUi,deck_launcher).empty());
+        auto mac=vendors; mac.insert({"hdr","hdr_peak","hdr_paper_white","hdr_ui","ray_tracing","rt_quality"});
+        CHECK(missing(kMacUi,desktop_menu)==mac);
+        auto launcher=vendors; launcher.insert("renderer"); CHECK(missing(kLinuxUi,desktop_launcher)==launcher);
+    }
     {   // where things show
-        for(const char* id:{"frame_generation","hdr_peak","hdr_paper_white","ray_tracing","dlss5","wiimote","pad_panel","key_bindings","renderer","window_mode","upscale_mode","sharpening"}) CHECK(!shown(id,deck_menu));   // nothing the Deck cannot do
-        for(const char* id:{"hud_position","upscaling","ambient_occlusion","prompt_style","pointer_device","mouse_sensitivity"}) CHECK(!shown(id,deck_menu) && !shown(id,deck_launcher) && shown(id,desktop_menu));   // left out of the Deck on purpose
-        for(const char* id:{"render_scale","fps_limit","anisotropy","bloom","hdr","hdr_ui","gyro_mode","gyro_sens_x","crosshair_scale","reload_zone","reload_zone_size","pointer_smoothing","rumble"}) CHECK(shown(id,deck_menu));
+        for(const char* id:{"frame_generation","hdr_peak","hdr_paper_white","ray_tracing","dlss5","wiimote","pad_panel","key_bindings","renderer","window_mode","upscale_mode","sharpening"}) CHECK(!shown(id,deck_menu));
+        for(const auto surface:{desktop_menu,deck_menu,desktop_launcher,deck_launcher}) CHECK(shown("upscaling",surface));   // SMAA runs everywhere   // nothing the Deck cannot do
+        for(const char* id:{"hud_position","ambient_occlusion","prompt_style","pointer_device","mouse_sensitivity"}) CHECK(!shown(id,deck_menu) && !shown(id,deck_launcher) && shown(id,desktop_menu));   // left out of the Deck on purpose
+        for(const char* id:{"render_scale","fps_limit","anisotropy","bloom","gyro_mode","gyro_sens_x","crosshair_scale","reload_zone","reload_zone_size","pointer_smoothing","rumble"}) CHECK(shown(id,deck_menu));
+        for(const char* id:{"hdr","hdr_ui"}) CHECK(shown(id,deck_menu)==uc::kPlatformUi.hdr);
         for(const auto surface:{desktop_menu,desktop_launcher}) CHECK(shown("wiimote",surface)==uc::kWiimoteSupported);
         CHECK(shown("rumble",deck_launcher) && shown("rumble",desktop_menu) && shown("rumble",desktop_launcher));   // everywhere a pad can be used
-        for(const char* id:{"render_scale","fps_limit","dlss5","frame_generation","hdr","key_bindings","pad_panel"}) CHECK(shown(id,desktop_menu) || shown(id,desktop_launcher));
+        for(const char* id:{"render_scale","fps_limit","key_bindings","pad_panel"}) CHECK(shown(id,desktop_menu) || shown(id,desktop_launcher));
         CHECK(shown("skip_intro",desktop_launcher) && !shown("skip_intro",desktop_menu) && !shown("skip_intro",deck_menu));   // the launcher's own page
         for(const char* id:{"fov","auto_qte"}) CHECK(shown(id,desktop_launcher) && shown(id,desktop_menu) && shown(id,deck_launcher) && !shown(id,deck_menu));
         {   // FOV sits right above Auto QTE on the launcher's Game page
@@ -111,7 +122,7 @@ int main() {
         const auto& up=*find("upscaling"); o=Options{}; env.vendor_upscalers=false;
         CHECK(up.labels(o,env,english).size()==2);   // Off, SMAA: no DLSS or FSR on the Deck
         set_choice(up,o,env,1); CHECK(o.upscaler==UpscalerKind::smaa && !o.frame_generation);
-        env.vendor_upscalers=true; CHECK(up.labels(o,env,english).size()==4);
+        env.vendor_upscalers=true; env.backend=backend_ui(RendererBackend::vulkan,kWindowsUi); CHECK(up.labels(o,env,english).size()==4);
         env.features_known=true; env.effects=false; o=Options{};
         const auto& ppl=*find("per_pixel_lighting");
         CHECK(!ppl.state(o,env).enabled && ppl.state(o,env).why);   // greyed out on a GPU without the effects path
@@ -123,6 +134,8 @@ int main() {
         set_slider(gyro,o,10000); CHECK(!validate_gamepad(o.gamepad));
         for(const auto* id:{"aim_speed","aim_dead_zone","camera_dead_zone","gyro_sens_y"}) { const auto& item=*find(id); set_slider(item,o,item.min); CHECK(!validate_gamepad(o.gamepad)); set_slider(item,o,item.max); CHECK(!validate_gamepad(o.gamepad)); }
         const auto& blur=*find("ambient_occlusion"); o=Options{}; o.effects.path_tracing=true;
+        env.backend=backend_ui(RendererBackend::vulkan,kMacUi); CHECK(blur.state(o,env).enabled);   // a config from a PC with ray tracing blocks nothing on a Mac
+        env.backend=backend_ui(RendererBackend::vulkan,kWindowsUi);
         CHECK(!blur.state(o,env).enabled && std::string(blur.state(o,env).why)=="replaced_by_rt");   // path tracing lights the scene instead
     }
     return 0;

@@ -60,8 +60,8 @@ void draw_reticle_sample(ImDrawList& draw,ImVec2 centre,float radius,const Retic
     if(!options.hide_dot) draw.AddCircleFilled(centre,std::max(1.5f,radius*.09f*options.dot_size/100.f),rgb_u32(rgb,alpha),16);
 }
 }
-SettingsMenu::SettingsMenu(LiveSettings& live,std::string language,std::function<const FeatureReport*()> features,uint32_t monitor_width,uint32_t monitor_height,RendererBackend backend)
-    : live_(live),language_(std::move(language)),features_(std::move(features)),monitor_width_(monitor_width),monitor_height_(monitor_height),backend_ui_(backend_ui(backend)),editor_(live.bindings()),pad_editor_(live.options().gamepad.bindings,BindingTable::gamepad),wii_editor_(live.options().wiimote.bindings,BindingTable::wiimote),
+SettingsMenu::SettingsMenu(LiveSettings& live,std::string language,std::function<const FeatureReport*()> features,uint32_t monitor_width,uint32_t monitor_height,RendererBackend backend,const PlatformUi& platform)
+    : live_(live),language_(std::move(language)),features_(std::move(features)),monitor_width_(monitor_width),monitor_height_(monitor_height),platform_(platform),backend_ui_(backend_ui(backend,platform)),editor_(live.bindings()),pad_editor_(live.options().gamepad.bindings,BindingTable::gamepad),wii_editor_(live.options().wiimote.bindings,BindingTable::wiimote),
       gun_editor_(live.options().light_gun.bindings,BindingTable::lightgun),p2_editor_(live.options().player2.bindings),p2_pad_editor_(live.options().player2.gamepad.bindings,BindingTable::gamepad) {}
 const char* SettingsMenu::tr(std::string_view key) const { return launcher::text(language_,key).data(); }
 void SettingsMenu::setup() {
@@ -277,7 +277,7 @@ void SettingsMenu::main_tab(float unit) {
         ImGui::TextUnformatted(tr("window"));
         const int least=host_view_.gun_screen ? 1 : 0;   // a light gun aims at the whole monitor: no window
         if(ImGui::BeginCombo("##window",tr(modes[std::max(least,int(options.window_mode))]))) {
-            for(int i=least;i<3;++i) if(ImGui::Selectable(tr(modes[i]),i==int(options.window_mode))) options.window_mode=WindowMode(i);
+            for(int i=least;i<3;++i) if((i<2 || platform_.exclusive_fullscreen || options.window_mode==WindowMode::exclusive) && ImGui::Selectable(tr(modes[i]),i==int(options.window_mode))) options.window_mode=WindowMode(i);
             ImGui::EndCombo();
         }
         ImGui::Dummy({0,6*unit});
@@ -300,10 +300,12 @@ void SettingsMenu::main_tab(float unit) {
     if(shown("fps_limit")) {
     ImGui::TextUnformatted(tr("fps_limit"));
     const uint32_t current_limit=options.fps_limit.value_or(options.unlock_60fps ? 60 : 30);
+    uint32_t refresh=0; for(const auto& display:host_view_.displays) refresh=std::max(refresh,display.refresh);   // the fastest one
     const auto limit_label=[&](uint32_t value) { return value ? std::to_string(value)+" FPS" : std::string(tr("unlimited")); };
     if(ImGui::BeginCombo("##fps",limit_label(current_limit).c_str(),ImGuiComboFlags_HeightLarge)) {
         for(const uint32_t value:kLimits) {
             if(kMaxFrameLimit && (value==0 || value>kMaxFrameLimit)) continue;   // Steam Deck: nothing above the cap, and no "unlimited"
+            if(!platform_.shows_every_frame && refresh && value>refresh && value!=current_limit) continue;   // the display never shows them; a saved one stays visible
             if(ImGui::Selectable(limit_label(value).c_str(),current_limit==value)) options.fps_limit=value;
         }
         ImGui::EndCombo();
@@ -321,12 +323,12 @@ void SettingsMenu::main_tab(float unit) {
         if(!ok) why=reason.empty() ? tr("unsupported") : reason;
         return ok;
     };
-    const auto kind_label=[&](UpscalerKind kind) { return kind==UpscalerKind::dlss ? "DLSS" : kind==UpscalerKind::fsr && backend_ui_.fsr ? "FSR" : kind==UpscalerKind::smaa ? "SMAA" : tr("off"); };
+    const auto kind_label=[&](UpscalerKind kind) { return kind==UpscalerKind::dlss && platform_.vendor_upscalers ? "DLSS" : kind==UpscalerKind::fsr && backend_ui_.fsr ? "FSR" : kind==UpscalerKind::smaa ? "SMAA" : tr("off"); };
     if(shown("upscaling")) {
-    ImGui::TextUnformatted(tr("upscaling"));
+    ImGui::TextUnformatted(tr(platform_.vendor_upscalers ? "upscaling" : "antialiasing"));
     if(ImGui::BeginCombo("##upscaling",kind_label(options.upscaler))) {
         for(const auto kind:{UpscalerKind::off,UpscalerKind::smaa,UpscalerKind::dlss,UpscalerKind::fsr}) {
-            if(kind==UpscalerKind::fsr && !backend_ui_.fsr) continue;
+            if((kind==UpscalerKind::fsr && !backend_ui_.fsr) || (kind==UpscalerKind::dlss && !platform_.vendor_upscalers)) continue;
             std::string why; const bool ok=supported(kind,false,why);
             ImGui::BeginDisabled(!ok);
             if(ImGui::Selectable(kind_label(kind),options.upscaler==kind)) {

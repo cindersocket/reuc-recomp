@@ -353,7 +353,7 @@ int main(int argc,char** argv) {    const bool gpu=argc==4 && std::string_view(a
     targets.dlss5=[](const uc::Dlss5Settings&){}; targets.prompt_style=[](uc::PromptStyle){}; targets.bindings=[](const uc::Bindings&){}; targets.gamepad=[](const uc::GamepadSettings&){}; targets.wiimote=[](const uc::WiimoteSettings&){};
     uc::LiveSettings live(folder/"config.json",document,targets);
     uc::FeatureReport features; features.dlss=features.dlss_g=features.fsr=features.fsr_fg=true; features.effects=true; features.anisotropy_max=16; features.dlss5=true;
-    uc::SettingsMenu menu(live,"ru",[&]{return &features;},2560,1440);
+    uc::SettingsMenu menu(live,"ru",[&]{return &features;},2560,1440,uc::RendererBackend::vulkan,uc::kWindowsUi);   // the system with every setting; what the others leave out is in test_settings_registry
     menu.set_second_command([](uc::SettingsMenu::SecondCommand command) { g_second_commands.push_back(command); });
     menu.set_second_player({true,true,3,0,false,"no access to /dev/input (add the user to the input group, or add a udev rule)"});   // local two-player play is on: the Controllers tab has a second player's section
     if(gpu) {

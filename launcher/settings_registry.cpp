@@ -15,15 +15,16 @@ constexpr uint32_t kAnisotropy[]={1,2,4,8,16};
 constexpr uint32_t kColors[]={0,0xFF3030,0xFF8A1E,0xFFD21E,0x3CD25A,0x1ED2D2,0x3264FF,0xA050FF,0xFFFFFF};   // the game's own, red, orange, yellow, green, cyan, blue, violet, white
 constexpr UpscalerKind kUpscalers[]={UpscalerKind::off,UpscalerKind::smaa,UpscalerKind::dlss,UpscalerKind::fsr};
 constexpr uint8_t DM=desktop_menu, KM=deck_menu, DL=desktop_launcher, KL=deck_launcher;
+Item needing(bool PlatformUi::* what,Item item) { item.needs=what; return item; }   // on no surface of a build that lacks it
 
 Item toggle(const char* id,const char* label,Page page,uint8_t surfaces,bool(*get)(const Options&),void(*set)(Options&,bool),State(*state)(const Options&,const Env&)=nullptr,const char* hint=nullptr) {
-    Item item{id,label,hint,page,Kind::toggle,surfaces,state}; item.get_bool=get; item.set_bool=set; return item;
+    Item item{id,label,hint,page,Kind::toggle,surfaces}; item.state=state; item.get_bool=get; item.set_bool=set; return item;
 }
 Item slider(const char* id,const char* label,Page page,uint8_t surfaces,int(*get)(const Options&),void(*set)(Options&,int),int low,int high,int step,const char* format,State(*state)(const Options&,const Env&)=nullptr,const char* hint=nullptr) {
-    Item item{id,label,hint,page,Kind::slider,surfaces,state}; item.get_int=get; item.set_int=set; item.min=low; item.max=high; item.step=step; item.format=format; return item;
+    Item item{id,label,hint,page,Kind::slider,surfaces}; item.state=state; item.get_int=get; item.set_int=set; item.min=low; item.max=high; item.step=step; item.format=format; return item;
 }
 Item choice(const char* id,const char* label,Page page,uint8_t surfaces,std::vector<std::string>(*labels)(const Options&,const Env&,const Text&),int(*index)(const Options&,const Env&),void(*select)(Options&,const Env&,int),State(*state)(const Options&,const Env&)=nullptr,const char* hint=nullptr) {
-    Item item{id,label,hint,page,Kind::choice,surfaces,state}; item.labels=labels; item.index=index; item.select=select; return item;
+    Item item{id,label,hint,page,Kind::choice,surfaces}; item.state=state; item.labels=labels; item.index=index; item.select=select; return item;
 }
 Item color(const char* id,const char* label,Page page,uint8_t surfaces,uint32_t(*get)(const Options&),void(*set)(Options&,uint32_t)) {
     Item item{id,label,nullptr,page,Kind::color,surfaces}; item.get_color=get; item.set_color=set; return item;
@@ -114,9 +115,9 @@ const std::vector<Item>& table() {
         t.push_back(toggle("auto_qte","auto_qte",G,DM|DL|KL,[](const Options& o) { return o.auto_qte; },[](Options& o,bool v) { o.auto_qte=v; },nullptr,"auto_qte_hint"));   // the desktop menu draws it under the HUD position (Graphics tab, "General"); the Deck menu has no Game page
         t.push_back(toggle("logs","enable_logs",G,DL|KL,[](const Options& o) { return o.logs; },[](Options& o,bool v) { o.logs=v; }));
         // Graphics
-        t.push_back(choice("renderer","renderer",V,DL,
+        t.push_back(needing(&PlatformUi::directx,choice("renderer","renderer",V,DL,
             [](const Options&,const Env&,const Text&) { return std::vector<std::string>{"Vulkan","DirectX 11","DirectX 12"}; },
-            [](const Options& o,const Env&) { return int(o.renderer_backend); },[](Options& o,const Env&,int i) { o.renderer_backend=RendererBackend(i); }));
+            [](const Options& o,const Env&) { return int(o.renderer_backend); },[](Options& o,const Env&,int i) { o.renderer_backend=RendererBackend(i); })));
         t.push_back(custom("display","display",V,DM));   // the in-game menu lists the monitors that are connected now
         t.push_back(choice("window_mode","window",V,DM|DL,
             [](const Options&,const Env&,const Text& tr) { return std::vector<std::string>{tr("windowed"),tr("borderless"),tr("exclusive")}; },
@@ -125,20 +126,20 @@ const std::vector<Item>& table() {
             [](const Options& o,const Env&) { for(size_t i=0;i<std::size(kScales);++i) if(kScales[i]==o.render_scale) return int(i); return -1; },
             [](Options& o,const Env&,int i) { o.render_scale=kScales[size_t(i)]; }));
         t.push_back(choice("fps_limit","fps_limit",V,kEverywhere,fps_labels,fps_index,[](Options& o,const Env&,int i) { o.fps_limit=allowed_limits()[size_t(i)]; }));
-        t.push_back(choice("upscaling","upscaling",V,DM|DL,upscaling_labels,upscaling_index,
+        t.push_back(choice("upscaling",kPlatformUi.vendor_upscalers ? "upscaling" : "antialiasing",V,kEverywhere,upscaling_labels,upscaling_index,
             [](Options& o,const Env&,int i) { o=with_upscaler(o,kUpscalers[size_t(i)]); },upscaling_state));
-        t.push_back(custom("upscale_mode","quality",V,DM|DL));
+        t.push_back(needing(&PlatformUi::vendor_upscalers,custom("upscale_mode","quality",V,DM|DL)));
         t.push_back(toggle("sharpening","sharpening",V,DM|DL,[](const Options& o) { return o.sharpening; },[](Options& o,bool v) { o.sharpening=v; }));
         t.push_back(slider("sharpness","sharpening",V,DM|DL,[](const Options& o) { return int(std::lround(o.sharpness*100)); },[](Options& o,int v) { o.sharpness=v/100.; },1,100,1,"%d%%",sharpness_state));
-        t.push_back(custom("frame_generation","framegen",V,DM|DL));
+        t.push_back(needing(&PlatformUi::vendor_upscalers,custom("frame_generation","framegen",V,DM|DL)));
         t.push_back(choice("hud_position","hud_position",V,DM|DL,
             [](const Options&,const Env&,const Text& tr) { return std::vector<std::string>{tr("hud_auto"),tr("hud_center"),tr("hud_edges")}; },
             [](const Options& o,const Env&) { return int(o.hud_position); },[](Options& o,const Env&,int i) { o.hud_position=HudPosition(i); },nullptr,"hud_hint"));
-        t.push_back(toggle("hdr","hdr",V,kEverywhere,[](const Options& o) { return o.hdr.enabled; },[](Options& o,bool v) { o.hdr.enabled=v; },nullptr,
-            kHdrDefault ? nullptr : "hdr_hint"));   // the hint names Windows' HDR switch: no hint where HDR is on by default (Linux)
-        t.push_back(slider("hdr_peak","hdr_peak",V,DM|DL,[](const Options& o) { return int(o.hdr.peak_nits); },[](Options& o,int v) { o.hdr.peak_nits=uint32_t(v); },int(kHdrPeakMin),int(kHdrPeakMax),10,"%d nits",hdr_slider_state));
-        t.push_back(slider("hdr_paper_white","hdr_paper_white",V,DM|DL,[](const Options& o) { return int(o.hdr.paper_white_nits); },[](Options& o,int v) { o.hdr.paper_white_nits=uint32_t(v); },int(kHdrWhiteMin),int(kHdrWhiteMax),5,"%d nits",hdr_slider_state));
-        t.push_back(slider("hdr_ui","hdr_ui",V,kEverywhere,[](const Options& o) { return int(o.hdr.ui_nits); },[](Options& o,int v) { o.hdr.ui_nits=uint32_t(v); },int(kHdrWhiteMin),int(kHdrWhiteMax),5,"%d nits",hdr_slider_state));
+        t.push_back(needing(&PlatformUi::hdr,toggle("hdr","hdr",V,kEverywhere,[](const Options& o) { return o.hdr.enabled; },[](Options& o,bool v) { o.hdr.enabled=v; },nullptr,
+            kHdrDefault ? nullptr : "hdr_hint")));   // the hint names Windows' HDR switch: no hint where HDR is on by default (Linux)
+        t.push_back(needing(&PlatformUi::hdr,slider("hdr_peak","hdr_peak",V,DM|DL,[](const Options& o) { return int(o.hdr.peak_nits); },[](Options& o,int v) { o.hdr.peak_nits=uint32_t(v); },int(kHdrPeakMin),int(kHdrPeakMax),10,"%d nits",hdr_slider_state)));
+        t.push_back(needing(&PlatformUi::hdr,slider("hdr_paper_white","hdr_paper_white",V,DM|DL,[](const Options& o) { return int(o.hdr.paper_white_nits); },[](Options& o,int v) { o.hdr.paper_white_nits=uint32_t(v); },int(kHdrWhiteMin),int(kHdrWhiteMax),5,"%d nits",hdr_slider_state)));
+        t.push_back(needing(&PlatformUi::hdr,slider("hdr_ui","hdr_ui",V,kEverywhere,[](const Options& o) { return int(o.hdr.ui_nits); },[](Options& o,int v) { o.hdr.ui_nits=uint32_t(v); },int(kHdrWhiteMin),int(kHdrWhiteMax),5,"%d nits",hdr_slider_state)));
         // Effects
         t.push_back(choice("anisotropy","anisotropy",E,kEverywhere,anisotropy_labels,
             [](const Options& o,const Env& e) { const auto levels=anisotropy_levels(o,e); const auto at=std::find(levels.begin(),levels.end(),o.effects.anisotropy); return at==levels.end() ? -1 : int(at-levels.begin()); },
@@ -149,12 +150,12 @@ const std::vector<Item>& table() {
         t.push_back(choice("motion_blur","motion_blur",E,kEverywhere,level_labels,
             [](const Options& o,const Env&) { return int(o.effects.motion_blur); },[](Options& o,const Env&,int i) { o.effects.motion_blur=EffectLevel(i); },blur_state));
         t.push_back(toggle("contact_shadows","contact_shadows",E,kEverywhere,[](const Options& o) { return o.effects.contact_shadows; },[](Options& o,bool v) { o.effects.contact_shadows=v; },contact_state));
-        t.push_back(toggle("ray_tracing","ray_tracing",E,DM|DL,[](const Options& o) { return o.effects.path_tracing; },[](Options& o,bool v) { o.effects.path_tracing=v; },ray_state));
-        t.push_back(choice("rt_quality","rt_quality",E,DM|DL,rt_labels,
-            [](const Options& o,const Env&) { const int i=int(o.effects.rt_quality)-1; return i<0 ? 2 : i; },[](Options& o,const Env&,int i) { o.effects.rt_quality=EffectLevel(i+1); },rt_quality_state));
+        t.push_back(needing(&PlatformUi::ray_tracing,toggle("ray_tracing","ray_tracing",E,DM|DL,[](const Options& o) { return o.effects.path_tracing; },[](Options& o,bool v) { o.effects.path_tracing=v; },ray_state)));
+        t.push_back(needing(&PlatformUi::ray_tracing,choice("rt_quality","rt_quality",E,DM|DL,rt_labels,
+            [](const Options& o,const Env&) { const int i=int(o.effects.rt_quality)-1; return i<0 ? 2 : i; },[](Options& o,const Env&,int i) { o.effects.rt_quality=EffectLevel(i+1); },rt_quality_state)));
         t.push_back(toggle("bloom","bloom",E,kEverywhere,[](const Options& o) { return o.bloom; },[](Options& o,bool v) { o.bloom=v; }));
         t.push_back(slider("bloom_strength","bloom_strength",E,kEverywhere,[](const Options& o) { return int(o.bloom_strength); },[](Options& o,int v) { o.bloom_strength=uint32_t(v); },0,int(kBloomStrengthMax),5,"%d%%",bloom_strength_state));
-        t.push_back(custom("dlss5","dlss5",E,DM|DL));
+        t.push_back(needing(&PlatformUi::vendor_upscalers,custom("dlss5","dlss5",E,DM|DL)));
         // Controls
         t.push_back(choice("pointer_device","pointer_device",C,DM|DL,
             [](const Options&,const Env&,const Text& tr) { return std::vector<std::string>{tr("pointer_mouse"),tr("pointer_lightgun")}; },
@@ -224,8 +225,8 @@ const Item* find(std::string_view id) {
     for(const auto& item:table()) if(id==item.id) return &item;
     return nullptr;
 }
-bool on_surface(const Item& item,Surface surface) { return (item.surfaces&surface)!=0; }
-bool shown(std::string_view id,Surface surface) { return on_surface(need(id),surface); }
+bool on_surface(const Item& item,Surface surface,const PlatformUi& platform) { return (item.surfaces&surface)!=0 && (!item.needs || platform.*item.needs); }
+bool shown(std::string_view id,Surface surface,const PlatformUi& platform) { return on_surface(need(id),surface,platform); }
 bool shown(std::string_view id,Surface surface,const Options& options,const Env& env) {
     const auto& item=need(id);
     return on_surface(item,surface) && (!item.state || item.state(options,env).visible);

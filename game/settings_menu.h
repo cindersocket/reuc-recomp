@@ -22,7 +22,7 @@ namespace uc {
 class SettingsMenu {
 public:
     // features: the PC's DLSS/FSR support once known (nullptr while checking); monitor: the desktop size for the render scale labels.
-    SettingsMenu(LiveSettings& live, std::string language, std::function<const FeatureReport*()> features, uint32_t monitor_width, uint32_t monitor_height, RendererBackend backend=RendererBackend::vulkan);
+    SettingsMenu(LiveSettings& live, std::string language, std::function<const FeatureReport*()> features, uint32_t monitor_width, uint32_t monitor_height, RendererBackend backend=RendererBackend::vulkan,const PlatformUi& platform=kPlatformUi);
     void setup();   // renderer set_menu setup: fonts and style into the menu's ImGui context
     void build();   // renderer set_menu build: one frame of widgets; runs inside the renderer, so picks wait for commit()
     void commit();  // main loop, outside rendering: apply and save what build() picked
@@ -62,7 +62,7 @@ public:
     void set_mod_menu(mods::ModMenu* menu) { mod_menu_=menu; }   // the Mods tab and one tab per mod after the built-in tabs; nullptr: none
 private:
     const char* tr(std::string_view key) const;
-    bool shown(const char* id) const { return settings::shown(id,settings::desktop_menu); }   // the settings registry decides what this menu lists
+    bool shown(const char* id) const { return settings::shown(id,settings::desktop_menu,platform_); }   // the settings registry decides what this menu lists
     void main_tab(float unit);
     void controls_tab(float unit);
     void reticle_tab(float unit);
@@ -81,6 +81,7 @@ private:
     std::string language_;
     std::function<const FeatureReport*()> features_;
     uint32_t monitor_width_, monitor_height_;
+    const PlatformUi& platform_;   // what the build can do; before the next, which follows it
     BackendUi backend_ui_;   // what the chosen graphics API can offer; the rest is hidden
     BindingEditor editor_;
     std::string binding_error_;   // the refusal the dialog shows (the editor's own error ends with the capture)

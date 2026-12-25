@@ -18,7 +18,7 @@ int main() {
         CHECK(tabs == 1);
     }
     // what the Deck launcher must not offer: upscalers, the HDR sliders, ray tracing, the desktop key and Wii Remote panels, window mode and renderer choice
-    for (const char* id : {"renderer", "window_mode", "upscaling", "upscale_mode", "sharpening", "sharpness", "frame_generation", "hud_position", "hdr_peak", "hdr_paper_white",
+    for (const char* id : {"renderer", "window_mode", "upscale_mode", "sharpening", "sharpness", "frame_generation", "hud_position", "hdr_peak", "hdr_paper_white",
                            "ray_tracing", "rt_quality", "dlss5", "ambient_occlusion", "pointer_device", "mouse_sensitivity", "prompt_style", "key_bindings",
                            "pad_panel", "wiimote", "reticle_preview", "mods_manager",
                            "crosshair_scale", "hide_tail", "hide_dot", "hide_marks", "hide_arc", "tail_length", "dot_size", "partner_opacity", "reticle_color_p1", "reticle_color_p2"})
@@ -27,8 +27,9 @@ int main() {
     // what it offers: the gyro and sticks, the gamepad bindings, the reticle, the game toggles, scale/limit, effects
     for (const char* id : {"fov", "auto_qte"}) CHECK(!shown(id, deck_menu) && shown(id, desktop_menu) && shown(id, desktop_launcher));   // the Deck's in-game menu has no Game page
     for (const char* id : {"skip_intro", "skip_tutorials", "fov", "auto_qte", "logs", "render_scale", "fps_limit", "anisotropy", "per_pixel_lighting", "motion_blur", "contact_shadows",
-                           "bloom", "bloom_strength", "hdr", "hdr_ui", "gyro_mode", "gyro_sens_x", "gyro_sens_y", "aim_speed", "trackpad_sensitivity", "pointer_smoothing", "reload_zone", "pad_bindings"})
+                           "upscaling", "bloom", "bloom_strength", "gyro_mode", "gyro_sens_x", "gyro_sens_y", "aim_speed", "trackpad_sensitivity", "pointer_smoothing", "reload_zone", "pad_bindings"})
         CHECK(shown(id, deck_launcher));
+    for (const char* id : {"hdr", "hdr_ui"}) CHECK(shown(id, deck_launcher) == kPlatformUi.hdr);
     CHECK(shown("trackpad_sensitivity", deck_menu) && !shown("trackpad_sensitivity", desktop_menu) && !shown("trackpad_sensitivity", desktop_launcher));   // the Deck's trackpad only
     {   // the trackpad's slider opens the "Touch aim" group, right before the aim smoothing; it is the same setting as the mouse sensitivity (config mouse_sensitivity)
         const auto items = items_for(deck_launcher, Page::gamepad);

@@ -28,10 +28,14 @@ int main() {
     CHECK(!ui.quality_enabled && !ui.raster_replaced);
     // The graphics API decides what the launcher and the menu offer at all (DirectX 11: no DXR, no FSR, no frame generation, no DLSS 5)
     for(const auto api:{uc::RendererBackend::vulkan,uc::RendererBackend::directx12}) {
-        const auto offered=uc::backend_ui(api);
+        const auto offered=uc::backend_ui(api,uc::kWindowsUi);
         CHECK(offered.ray_tracing && offered.fsr && offered.frame_generation && offered.dlss5);
+        for(const auto* other:{&uc::kLinuxUi,&uc::kMacUi}) {   // nor does the system: the vendors' runtimes are Windows', and a Mac has no ray queries
+            const auto there=uc::backend_ui(api,*other);
+            CHECK(there.ray_tracing==(other==&uc::kLinuxUi) && !there.fsr && !there.frame_generation && !there.dlss5);
+        }
     }
-    const auto dx11=uc::backend_ui(uc::RendererBackend::directx11);
+    const auto dx11=uc::backend_ui(uc::RendererBackend::directx11,uc::kWindowsUi);
     CHECK(!dx11.ray_tracing && !dx11.fsr && !dx11.frame_generation && !dx11.dlss5);
     return 0;
 }

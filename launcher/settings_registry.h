@@ -30,6 +30,7 @@ struct State { bool visible=true, enabled=true; const char* why=nullptr; };   //
 struct Item {
     const char* id; const char* label_key; const char* hint_key;   // hint_key may be null
     Page page; Kind kind; uint8_t surfaces;
+    bool PlatformUi::* needs=nullptr;                    // what the build must be able to do (platform_ui.h); null: nothing special
     State (*state)(const Options&,const Env&)=nullptr;   // null: always visible and enabled
     // toggle
     bool (*get_bool)(const Options&)=nullptr; void (*set_bool)(Options&,bool)=nullptr;
@@ -43,10 +44,10 @@ struct Item {
 };
 std::span<const Item> items();
 const Item* find(std::string_view id);   // nullptr for an id the table does not hold
-bool on_surface(const Item&,Surface);
+bool on_surface(const Item&,Surface,const PlatformUi& platform=kPlatformUi);
 // Whether `id` shows on `surface` with these options: its bit is set and its state says visible. An unknown id throws std::logic_error (a typo in a menu must not hide a setting silently).
 bool shown(std::string_view id,Surface,const Options&,const Env&);
-bool shown(std::string_view id,Surface);   // the bit only
+bool shown(std::string_view id,Surface,const PlatformUi& platform=kPlatformUi);   // the bit and what the build can do
 std::vector<const Item*> items_for(Surface,Page);   // table order
 std::vector<Page> pages_for(Surface);               // the pages that have an item for the surface, in page order
 const char* page_label_key(Page);

@@ -29,7 +29,8 @@ std::vector<DisplayInfo> connected_displays() {
         SDL_Rect r{};
         if(!SDL_GetDisplayBounds(ids[i],&r)) continue;
         const char* name=SDL_GetDisplayName(ids[i]);
-        result.push_back({ids[i],name ? name : "",r.x,r.y,r.w,r.h,ids[i]==main});
+        const auto* mode=SDL_GetCurrentDisplayMode(ids[i]);
+        result.push_back({ids[i],name ? name : "",r.x,r.y,r.w,r.h,ids[i]==main,mode ? uint32_t(mode->refresh_rate+.5f) : 0});
     }
     SDL_free(ids);
     return result;

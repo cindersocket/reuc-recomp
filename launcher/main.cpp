@@ -724,11 +724,11 @@ int run(int argc,wchar_t** argv,ResumeStartup* resume) {
             const bool checking=features_query.valid();
             const auto kind_label=[&](uc::UpscalerKind kind) {return kind==uc::UpscalerKind::dlss ? "DLSS" : kind==uc::UpscalerKind::fsr ? "FSR" : kind==uc::UpscalerKind::smaa ? "SMAA" : tr("off");};
             if(shown("upscaling")) {
-            ImGui::TextUnformatted(tr("upscaling"));push_font(ui.sans,22);
+            ImGui::TextUnformatted(tr(uc::kPlatformUi.vendor_upscalers ? "upscaling" : "antialiasing"));push_font(ui.sans,22);
             const bool upscaler_open=combo("##upscaling",kind_label(!api.fsr && options.upscaler==uc::UpscalerKind::fsr ? uc::UpscalerKind::off : options.upscaler));track("upscaling");
             if(upscaler_open) {
                 for(const auto kind:{uc::UpscalerKind::off,uc::UpscalerKind::smaa,uc::UpscalerKind::dlss,uc::UpscalerKind::fsr}) {
-                    if(kind==uc::UpscalerKind::fsr && !api.fsr)continue;
+                    if((kind==uc::UpscalerKind::fsr && !api.fsr) || (kind==uc::UpscalerKind::dlss && !uc::kPlatformUi.vendor_upscalers))continue;
                     const bool supported=uc::upscaler_supported(features,kind);
                     const auto& reason=!features.effects ? features.effects_reason : kind==uc::UpscalerKind::dlss ? features.dlss_reason : features.fsr_reason;
                     ImGui::BeginDisabled(!supported);
