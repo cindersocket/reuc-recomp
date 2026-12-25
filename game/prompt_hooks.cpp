@@ -119,10 +119,19 @@ std::shared_ptr<const PromptSnapshot> prompt_checkpoint() {
     return std::make_shared<PromptSnapshot>(PromptSnapshot{registry,assignments,pad_assignments,device});
 }
 void prompt_restore(const PromptSnapshot& saved) { registry=saved.registry; assignments=saved.assignments; pad_assignments=saved.pad_assignments; device=saved.device; }
+// The menus' line of buttons ("OK : A  Back : B"), which 80240A20 is about to draw from the template at +628 of its object: a gun's picture is wider than the letter it stands for.
+static void button_line(ppc::Ctx& c,uint32_t object) {
+    static constexpr std::string_view kLetter="%s : %s",kGun="%s :    %s    ";
+    const bool gun=device.lightgun && gun_text.load(std::memory_order_relaxed)>=0;
+    const std::string_view from=gun ? kLetter : kGun,to=gun ? kGun : kLetter;
+    for(size_t i=0;i<=from.size();++i)if(ppc::rd8(c,object+628+uint32_t(i))!=(i<from.size() ? uint8_t(from[i]) : 0))return;   // already so, or another language's
+    for(size_t i=0;i<=to.size();++i)ppc::wr8(c,object+628+uint32_t(i),i<to.size() ? uint8_t(to[i]) : 0);
+}
 PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),exceptions_(std::uncaught_exceptions()) {
     if(!initialized || !c.mem)return;
     if(entry==0x801F8308) {   // the control type of player r4; only the Key Configuration page (80233950, 8023396C) hears of a choice
         result_=0;
+        if(c.lr==0x80240A90)button_line(c,c.r[31]);
         if(c.lr==0x80233950 || c.lr==0x8023396C) {std::lock_guard lock(page_mutex);result_=pages[c.r[4]==1].choice;}
         return;
     }

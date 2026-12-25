@@ -35,7 +35,7 @@ void held(Panel& p,const Frame& g,ImVec2 at,float x) {
         p.list.PathStroke(pass ? p.l.lit : p.l.seam,0,(pass ? .05f : .085f)*g.unit);
     }
 }
-constexpr ImVec2 kMuzzle={-.17f,.21f};
+constexpr ImVec2 kMuzzle={-.17f,.10f};
 // Everything drawn since `first` fades to k.
 void fade(ImDrawList& list,int first,float k) {for(int v=first;v<list.VtxBuffer.Size;++v) {auto& c=list.VtxBuffer[v].col;c=faded(c,(c>>24)/255.f*k);}}
 // A short, light line or three where something was hit.
@@ -49,13 +49,18 @@ void impact(ImDrawList& list,const Frame& f,const Look& l,std::initializer_list<
 void held_gun(ImDrawList& list,const Frame& g,const Look& l,unsigned lit,Thumb thumb=Thumb::rest,float press=0,float magazine=0) {
     grip_hand_back(list,g,l);gun(list,g,l,lit,magazine);grip_hand_front(list,g,l,thumb,press);
 }
+// The release under the thumb: a ring over the hand, x 0..1 how far it is pressed.
+void pressed_release(ImDrawList& list,const Frame& g,const Look& l,float x) {
+    if(x<=.05f)return;
+    for(int pass:{0,1})ring(list,g,kAtRelease.x,kAtRelease.y,.17f-x*.03f,faded(pass ? l.lit : l.seam,std::min(1.f,x*2)),pass ? .05f : .10f);
+}
 // The magazine on its own, below the grip.
 void loose_magazine(ImDrawList& list,const Frame& f,const Look& l,float down,float alpha) {
     if(alpha<=0)return;
-    const int first=list.VtxBuffer.Size;const Frame g=f.shifted(down*.3f,down);
+    const int first=list.VtxBuffer.Size;const Frame g=f.shifted(kGrip+down*.3f,down);
     shape(list,g,{{.93f,.62f},{1.14f,.60f},{1.24f,.88f},{1.00f,.90f}},l.idle,l.line,l.stroke);
     for(float y:{.67f,.76f})stroke(list,g,{{1.00f+(y-.67f)*.3f,y},{1.10f+(y-.67f)*.3f,y-.01f}},l.seam,.025f);
-    shape(list,g,{{.91f,.87f},{1.32f,.84f},{1.36f,.95f},{1.33f,.98f},{.95f,1.f},{.91f,.96f}},l.idle,l.line,l.stroke);
+    shape(list,g,{{.95f,.91f},{1.27f,.89f},{1.28f,.95f},{1.25f,.98f},{.99f,1.f},{.96f,.97f}},l.idle,l.line,l.stroke);
     fade(list,first,alpha);
 }
 // The two halves of a reload, x 0..1 through each; the frame is that of the resting gun.
@@ -68,6 +73,7 @@ void release_step(ImDrawList& list,const Frame& f,const Look& l,float x) {
     if(back>0 && back<1)loose_magazine(list,g,l,0,back);
     gun(list,g,l,press>.3f || x<.2f ? kRelease : 0,in && (back<=0 || back>=1) ? 0 : -1);
     grip_hand_front(list,g,l,press>.05f ? Thumb::release : Thumb::rest);
+    pressed_release(list,g,l,press);
 }
 void strike_step(ImDrawList& list,const Frame& f,const Look& l,float x,float hang) {
     constexpr float kRest=.35f;   // how far the hand waits below, of the way it draws back
@@ -79,8 +85,8 @@ void strike_step(ImDrawList& list,const Frame& f,const Look& l,float x,float han
     held_gun(list,g,l,kStrike,Thumb::rest,0,out);
     const float low=hit>0 ? leave*kRest : away;
     striking_hand(list,g,l,1.14f+out*.3f,1.03f+out+low*.18f);
-    impact(list,g,l,{{-1,-.05f},{-.8f,-.6f}},{.84f,.93f},(x-.39f)/.3f);
-    impact(list,g,l,{{1,.3f},{.75f,.75f}},{1.42f,1.02f},(x-.39f)/.3f);
+    impact(list,g,l,{{-1,-.05f},{-.8f,-.6f}},{kGrip+.84f,.93f},(x-.39f)/.3f);
+    impact(list,g,l,{{1,.3f},{.75f,.75f}},{kGrip+1.42f,1.02f},(x-.39f)/.3f);
 }
 // Everything drawn since `first`, narrowed about x by k (-1: seen in a mirror): the gun turning round, or the second player's gun.
 void mirror(ImDrawList& list,int first,float x,float k) {
@@ -131,6 +137,7 @@ void draw_gun_reload_magazine(ImDrawList& list,ImVec2 position,ImVec2 size,float
         loose_magazine(list,g,p.l,out*out*.7f,1-part(t,.25f,.36f));
         gun(list,g,p.l,t<.34f ? kRelease : 0,-1);
         grip_hand_front(list,g,p.l,press>.1f ? Thumb::release : Thumb::rest);
+        pressed_release(list,g,p.l,press);
         return;
     }
     const float come=part(t,.45f,.62f),up=std::clamp((t-.68f)/.05f,0.f,1.f),hang=.30f*(1-up),away=part(t,.88f,1);
@@ -144,8 +151,8 @@ void draw_gun_reload_magazine(ImDrawList& list,ImVec2 position,ImVec2 size,float
     const int hand=list.VtxBuffer.Size;
     striking_hand(list,h,p.l,1.14f+(hang+below)*.3f,1.03f+hang+below+away*.3f);
     fade(list,hand,come*(1-away));
-    impact(list,h,p.l,{{-1,-.05f},{-.8f,-.6f}},{.84f,.93f},(t-.73f)/.14f);
-    impact(list,h,p.l,{{1,.3f},{.75f,.75f}},{1.42f,1.02f},(t-.73f)/.14f);
+    impact(list,h,p.l,{{-1,-.05f},{-.8f,-.6f}},{kGrip+.84f,.93f},(t-.73f)/.14f);
+    impact(list,h,p.l,{{1,.3f},{.75f,.75f}},{kGrip+1.42f,1.02f},(t-.73f)/.14f);
 }
 void draw_gun_reload_button(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,PromptStyle style) {
     Panel p(list,position,size,phase,style);if(!p.visible())return;
@@ -163,27 +170,27 @@ void off_screen(ImDrawList& list,const Frame& f,const Look& l,float x,bool shot)
     const Frame g=f.placed(shot ? 1.40f : 1.40f,shot ? 1.17f : 1.12f,.86f,angle);
     const bool pull=shot && x>.36f && x<.62f;
     held_gun(list,g,l,pull ? kTrigger : 0,Thumb::rest,pull ? 1.f : 0);
-    if(shot)impact(list,g,l,{{-1,0},{-.88f,-.45f},{-.88f,.45f}},{.0f,.21f},fired);
+    if(shot)impact(list,g,l,{{-1,0},{-.88f,-.45f},{-.88f,.45f}},{.0f,.10f},fired);
     else {   // it reloads by itself: a click at the magazine
         const float click=(x-.42f)/.3f;
-        impact(list,g,l,{{-.3f,1},{.45f,.95f},{.08f,1.05f}},{1.14f,.92f},click);
+        impact(list,g,l,{{-.3f,1},{.45f,.95f},{.08f,1.05f}},{kGrip+1.14f,.92f},click);
     }
 }
 void draw_gun_reload_shoot_off(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,PromptStyle style) {
     Panel p(list,position,size,phase,style);if(!p.visible())return;
-    off_screen(list,p.f.shifted(.2f,.05f,1.36f),p.l,p.t,true);
+    off_screen(list,p.f.shifted(.23f,.05f,1.33f),p.l,p.t,true);
 }
 void draw_gun_reload_aim_off(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,PromptStyle style) {
     Panel p(list,position,size,phase,style);if(!p.visible())return;
-    off_screen(list,p.f.shifted(.2f,.05f,1.36f),p.l,p.t,false);
+    off_screen(list,p.f.shifted(.23f,.05f,1.33f),p.l,p.t,false);
 }
 void draw_gun_reload_hint(ImDrawList& list,ImVec2 position,ImVec2 size,GunReloadHint hint,float phase,PromptStyle style) {
     Frame f=fit(position,size,kGunHintAspect);if(f.unit<=0)return;
     Look l=look(style);l.stroke*=.85f;
     const float x=std::isfinite(phase) ? phase-std::floor(phase) : 0;
     switch(hint) {
-    case GunReloadHint::release: release_step(list,f.shifted(.04f,.05f,.575f),l,x);break;
-    case GunReloadHint::strike: strike_step(list,f.shifted(.16f,.045f,.445f),l,x,.14f);break;
+    case GunReloadHint::release: release_step(list,f.shifted(.04f,.06f,.54f),l,x);break;
+    case GunReloadHint::strike: strike_step(list,f.shifted(.16f,.055f,.44f),l,x,.14f);break;
     case GunReloadHint::shoot_off: off_screen(list,f.shifted(.05f,.01f,.445f),l,x,true);break;
     case GunReloadHint::aim_off: off_screen(list,f.shifted(.05f,.01f,.445f),l,x,false);break;
     }
@@ -243,7 +250,7 @@ void draw_gun_knife(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,Pro
     const float press=part(p.t,.02f,.25f),sweep=part(p.t,.35f,.7f)-part(p.t,.82f,1),fade=1-part(p.t,.7f,.82f);
     slash(p,2.3f,2.2f,1.8f,-kPi*.78f,mix(-kPi*.78f,-kPi*.22f,part(p.t,.35f,.7f)),p.t<.82f ? fade : 0);
     const float a=mix(-kPi*.72f,-kPi*.28f,sweep);   // the gun swings about the wrist
-    const Frame g=p.f.placed(1.85f+std::cos(a)*.8f,2.33f+std::sin(a)*1.0f,1.07f,a+kPi/2);
+    const Frame g=p.f.placed(1.85f+std::cos(a)*.8f,2.29f+std::sin(a)*1.0f,1.07f,a+kPi/2);
     held_gun(list,g,p.l,press>0 ? kRear : 0);
     held(p,g,kAtRear,press);
 }
@@ -266,9 +273,9 @@ void draw_gun_shake(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,Pro
     Panel p(list,position,size,phase,style);if(!p.visible())return;
     // strike the magazine again and again, or sweep the gun to and fro
     const float beat=p.t*2-std::floor(p.t*2),swing=std::sin(p.t*4*kPi);
-    strike_step(list,p.f.shifted(.12f,.55f,.92f),p.l,beat,0);
+    strike_step(list,p.f.shifted(.10f,.6f,.86f),p.l,beat,0);
     stroke(list,p.f,{{2.22f,.4f},{2.02f,2.5f}},p.l.idle,.06f);   // "or"
-    held_gun(list,p.f.placed(2.86f+swing*.1f,1.35f,.80f,swing*.42f),p.l,0);
+    held_gun(list,p.f.placed(2.83f+swing*.1f,1.35f,.80f,swing*.42f),p.l,0);
     for(int side:{0,1})crease(list,p.f,{{2.35f+side*1.0f,.72f-side*.1f},{2.5f+side*.72f,.55f-side*.05f},{2.68f+side*.38f,.45f}},faded(IM_COL32_WHITE,.35f+.5f*(side ? swing : -swing)),.05f);
 }
 void draw_gun_pause(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,PromptStyle style) {
@@ -276,15 +283,8 @@ void draw_gun_pause(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,Pro
     const float x=part(p.t,.1f,.45f);
     const Frame g=p.pistol(2.0f,1.0f,1.55f,kFront);
     ripple(p,g,kAtFront,x);ripple(p,g,kAtFront,part(p.t,.55f,.9f));
-    // pause
     const bool on=p.t>=.15f;
-    for(float bx:{.85f,1.17f})shape(list,p.f,{{bx,2.05f},{bx+.2f,2.05f},{bx+.2f,2.75f},{bx,2.75f}},on ? p.l.lit : p.l.idle,p.l.seam,.05f);
-    stroke(list,p.f,{{2.15f,2.0f},{1.85f,2.8f}},p.l.idle,.06f);
-    // the second player joins
-    const Frame who=p.f.shifted(2.85f,2.4f);const ImU32 colour=between(p.t,.15f,.55f) ? p.l.idle : kPlayer[1];
-    dot(list,who,0,-.2f,.21f,p.l.line);dot(list,who,0,-.2f,.17f,colour);
-    shape(list,who,{{-.34f,.38f},{-.30f,.14f},{-.14f,.04f},{.14f,.04f},{.30f,.14f},{.34f,.38f}},colour,p.l.line,.05f);
-    stroke(list,who,{{.55f,.02f},{.55f,.34f}},p.l.line,.08f);stroke(list,who,{{.39f,.18f},{.71f,.18f}},p.l.line,.08f);
+    for(float bx:{1.69f,2.09f})shape(list,p.f,{{bx,2.02f},{bx+.24f,2.02f},{bx+.24f,2.8f},{bx,2.8f}},on ? p.l.lit : p.l.idle,p.l.seam,.05f);
 }
 void draw_gun_two_players(ImDrawList& list,ImVec2 position,ImVec2 size,float phase,PromptStyle style) {
     Panel p(list,position,size,phase,style);if(!p.visible())return;

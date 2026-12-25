@@ -6,8 +6,8 @@
 namespace uc {
 namespace gun_draw {
 Look look(PromptStyle style) {   // the mouse icon's colours, so the two sets belong together
-    if(style==PromptStyle::sculpted)return {IM_COL32(45,49,55,255),IM_COL32(135,240,245,255),IM_COL32(112,119,128,255),IM_COL32(20,22,25,255),IM_COL32_WHITE,IM_COL32(135,240,245,255),.066f};
-    return {IM_COL32(88,88,88,255),IM_COL32_WHITE,IM_COL32(158,158,158,255),IM_COL32(20,22,25,255),IM_COL32_WHITE,IM_COL32_WHITE,.09f};
+    if(style==PromptStyle::sculpted)return {IM_COL32(45,49,55,255),IM_COL32(135,240,245,255),IM_COL32(112,119,128,255),IM_COL32(20,22,25,255),IM_COL32_WHITE,IM_COL32(135,240,245,255),.066f,IM_COL32(150,156,164,255)};
+    return {IM_COL32(88,88,88,255),IM_COL32_WHITE,IM_COL32(158,158,158,255),IM_COL32(20,22,25,255),IM_COL32_WHITE,IM_COL32_WHITE,.09f,IM_COL32(150,150,150,255)};
 }
 // A closed outline, convex or not, in either winding.
 void shape(ImDrawList& list,const Frame& f,std::initializer_list<ImVec2> points,ImU32 fill,ImU32 edge,float width) {
@@ -37,33 +37,32 @@ void arrow(ImDrawList& list,const Frame& f,ImVec2 tail,ImVec2 tip,float width,co
 void gun(ImDrawList& list,const Frame& f,const Look& l,unsigned lit,float magazine) {
     const float s=l.stroke;
     // trigger guard: a loop, drawn as two strokes so the hole stays open
-    const std::initializer_list<ImVec2> guard={{.50f,.47f},{.53f,.68f},{.62f,.76f},{.91f,.76f}};
-    stroke(list,f,guard,l.line,.04f+s);
-    stroke(list,f,guard,l.body,.04f);
+    const std::initializer_list<ImVec2> guard={{0.704f,0.419f},{0.690f,0.509f},{0.733f,0.552f},{1.049f,0.565f}};
+    stroke(list,f,guard,l.line,.045f+s);
+    stroke(list,f,guard,l.body,.045f);
     // the magazine, out of the grip by `magazine` along the grip's slope
-    const float mx=magazine*.3f,my=magazine;
+    const Frame m=f.shifted(kGrip+magazine*.3f,magazine);
     const bool strike=lit&(1u<<3);
-    if(magazine>.02f)shape(list,f,{{.99f+mx*.2f,.82f},{1.23f+mx*.2f,.80f},{1.27f+mx,.87f+my},{.97f+mx,.89f+my}},l.idle,l.line,s);
-    // slide, sights, dust cover and grip in one outline
-    shape(list,f,{{.03f,.12f},{.06f,.05f},{.15f,.05f},{.18f,.11f},{1.00f,.11f},{1.03f,.05f},{1.13f,.05f},{1.15f,.11f},{1.19f,.15f},{1.17f,.33f},{1.25f,.37f},{1.16f,.47f},
-                  {1.29f,.86f},{.94f,.89f},{.82f,.54f},{.58f,.51f},{.08f,.51f},{.07f,.34f},{.03f,.32f}},l.body,l.line,s);
-    stroke(list,f,{{.09f,.29f},{1.14f,.29f}},l.seam,.03f);   // where the slide rides on the frame
-    for(float x:{.90f,.98f,1.06f})stroke(list,f,{{x,.14f},{x+.02f,.26f}},l.seam,.025f);   // the slide's grooves
+    if(magazine>.02f)shape(list,m,{{.99f-magazine*.24f,.82f-magazine},{1.23f-magazine*.24f,.80f-magazine},{1.27f,.87f},{.97f,.89f}},l.idle,l.line,s);
+    // slide with its sights, hammer, grip and the deep front of the frame in one outline
+    shape(list,f,{{0.008f,0.068f},{0.078f,0.068f},{0.101f,0.040f},{0.133f,0.040f},{0.158f,0.075f},{1.138f,0.088f},{1.160f,0.050f},{1.181f,0.050f},{1.197f,0.088f},{1.275f,0.090f},{1.304f,0.177f},{1.361f,0.168f},{1.382f,0.201f},{1.337f,0.263f},{1.382f,0.337f},{1.279f,0.427f},{1.300f,0.522f},{1.390f,0.661f},{1.441f,0.805f},{1.448f,0.932f},{1.136f,0.961f},{1.037f,0.575f},{1.012f,0.366f},{0.766f,0.359f},{0.663f,0.452f},{0.593f,0.517f},{0.421f,0.522f},{0.415f,0.556f},{0.109f,0.546f},{0.101f,0.497f},{0.060f,0.485f},{0.053f,0.390f},{0.004f,0.382f},{0.004f,0.238f},{0.047f,0.230f},{0.043f,0.160f},{0.008f,0.152f}},l.body,l.line,s);
+    stroke(list,f,{{0.060f,0.181f},{1.287f,0.226f}},l.seam,.03f);   // where the slide rides on the frame
+    for(float x:{.93f,1.00f,1.07f})stroke(list,f,{{x,.105f},{x+.025f,.185f}},l.seam,.025f);   // the slide's grooves
     // the magazine's foot: the big button the palm strikes
     if(magazine<0) {}
-    else if(strike)shape(list,f,{{.87f+mx,.83f+my},{1.34f+mx,.79f+my},{1.39f+mx,.95f+my},{1.35f+mx,.99f+my},{.91f+mx,1.f+my},{.87f+mx,.96f+my}},l.lit,l.line,s);
-    else shape(list,f,{{.91f+mx,.87f+my},{1.32f+mx,.84f+my},{1.36f+mx,.95f+my},{1.33f+mx,.98f+my},{.95f+mx,1.f+my},{.91f+mx,.96f+my}},l.idle,l.line,s);
-    // trigger: lit it is far bigger than life
-    if(lit&1u)shape(list,f,{{.64f,.47f},{.84f,.47f},{.79f,.56f},{.79f,.64f},{.85f,.75f},{.80f,.81f},{.66f,.73f},{.60f,.61f}},l.lit,l.seam,.065f);
-    else shape(list,f,{{.69f,.51f},{.78f,.51f},{.74f,.59f},{.77f,.69f},{.70f,.66f},{.67f,.58f}},l.line);
-    // the three small buttons: all shown dim, so "which of them" reads by its place; the one meant is drawn far bigger than life
-    const ImVec2 buttons[3]={kAtRelease,kAtFront,kAtRear};   // magazine release (code 1), front (2), rear (5)
-    const unsigned codes[3]={1,2,5};
-    // the hat: a flat cap on the side of the frame
-    dot(list,f,kAtHat.x,kAtHat.y,.095f,l.line);dot(list,f,kAtHat.x,kAtHat.y,.095f-s*.6f,l.body);dot(list,f,kAtHat.x,kAtHat.y,.04f,l.idle);
-    for(int i=0;i<3;++i)if(!(lit&(1u<<codes[i])))dot(list,f,buttons[i].x,buttons[i].y,.052f,l.idle);
-    for(int i=0;i<3;++i)if(lit&(1u<<codes[i])) {dot(list,f,buttons[i].x,buttons[i].y,.15f,l.seam);dot(list,f,buttons[i].x,buttons[i].y,.118f,l.lit);}
-    if(lit&(1u<<4)) {dot(list,f,kAtHat.x,kAtHat.y,.14f,l.seam);dot(list,f,kAtHat.x,kAtHat.y,.115f,l.lit);dot(list,f,kAtHat.x,kAtHat.y,.04f,l.seam);}
+    else if(strike)shape(list,m,{{.89f,.86f},{1.31f,.82f},{1.33f,.95f},{1.30f,.99f},{.94f,1.f},{.90f,.96f}},l.lit,l.line,s);
+    else shape(list,m,{{.95f,.91f},{1.27f,.89f},{1.28f,.95f},{1.25f,.98f},{.99f,1.f},{.96f,.97f}},l.idle,l.line,s);
+    // trigger: lit it is bigger than life
+    if(lit&1u)shape(list,f,{{.855f,.36f},{1.01f,.36f},{.985f,.43f},{.99f,.49f},{1.03f,.56f},{.95f,.585f},{.87f,.52f},{.85f,.44f}},l.lit,l.seam,.055f);
+    else shape(list,f,{{.885f,.37f},{.985f,.37f},{.955f,.43f},{.975f,.51f},{.90f,.50f},{.88f,.44f}},l.idle);
+    // Every control shows in its own size, light as on the gun: two small buttons side by side at the front, the big hat behind and above them, the release on the grip. Only the colour
+    // says which is meant: a small button drawn large would pass for the hat.
+    const auto button=[&](ImVec2 at,unsigned code,float r) {
+        const bool on=lit&(1u<<code);
+        dot(list,f,at.x,at.y,r+(on ? .045f : .02f),l.seam);dot(list,f,at.x,at.y,on ? r+.015f : r,on ? l.lit : l.button);
+    };
+    button(kAtFront,2,.058f);button(kAtRear,5,.058f);button(kAtRelease,1,.058f);button(kAtHat,4,.098f);
+    dot(list,f,kAtHat.x,kAtHat.y,.036f,l.seam);
 }
 // Catmull-Rom through the points: hands have no corners.
 static void smooth(ImDrawList& list,const Frame& f,std::initializer_list<ImVec2> points,bool closed) {
@@ -91,7 +90,8 @@ void curve(ImDrawList& list,const Frame& f,std::initializer_list<ImVec2> points,
 void crease(ImDrawList& list,const Frame& f,std::initializer_list<ImVec2> points,ImU32 color,float width) {smooth(list,f,points,false);list.PathStroke(color,0,width*f.unit);}
 constexpr ImU32 kHand=IM_COL32(244,244,242,255);
 constexpr float kInk=.07f,kLine=.022f;
-void grip_hand_back(ImDrawList& list,const Frame& f,const Look& l,float cuff) {
+void grip_hand_back(ImDrawList& list,const Frame& gun,const Look& l,float cuff) {
+    const Frame f=gun.shifted(kGrip,0);
     if(cuff>0) {   // the sleeve, beyond the wrist
         shape(list,f,{{1.70f,.63f},{1.98f,.78f},{1.76f,1.24f},{1.47f,1.09f}},l.idle,l.line,.05f);
         crease(list,f,{{1.76f,.68f},{1.54f,1.12f}},l.seam,kLine);
@@ -99,9 +99,10 @@ void grip_hand_back(ImDrawList& list,const Frame& f,const Look& l,float cuff) {
     curve(list,f,{{1.06f,.44f},{1.16f,.36f},{1.28f,.37f},{1.42f,.47f},{1.56f,.58f},{1.71f,.68f},{1.68f,.86f},{1.53f,1.03f},{1.38f,.98f},{1.27f,.91f},{1.14f,.80f}},kHand,l.seam,kInk);
     crease(list,f,{{1.60f,.68f},{1.55f,.79f},{1.48f,.88f}},l.idle,kLine);   // the wrist's fold
 }
-void grip_hand_front(ImDrawList& list,const Frame& f,const Look& l,Thumb thumb,float press) {
+void grip_hand_front(ImDrawList& list,const Frame& gun,const Look& l,Thumb thumb,float press) {
+    const Frame f=gun.shifted(kGrip,0);
     // the first finger, through the guard on the trigger
-    const Frame t=f.shifted(.70f+press*.045f,.60f);
+    const Frame t=gun.shifted(.90f+press*.045f,.46f);
     curve(list,t,{{-.055f,-.025f},{-.01f,-.05f},{.08f,-.05f},{.18f,-.04f},{.18f,.05f},{.08f,.05f},{-.01f,.045f},{-.055f,.02f}},kHand,l.seam,kInk*.8f);
     // three fingers come round the front of the grip and end on this side; the lowest is the shortest
     const float reach[3]={.30f,.28f,.23f};
@@ -122,7 +123,7 @@ void grip_hand_front(ImDrawList& list,const Frame& f,const Look& l,Thumb thumb,f
     }
 }
 void striking_hand(ImDrawList& list,const Frame& gun,const Look& l,float x,float y) {
-    const Frame f=gun.shifted(x,y);
+    const Frame f=gun.shifted(kGrip+x,y);
     shape(list,f,{{-.19f,.52f},{.27f,.50f},{.31f,.74f},{-.20f,.77f}},l.idle,l.line,.05f);   // sleeve
     crease(list,f,{{-.185f,.59f},{.285f,.57f}},l.seam,kLine);
     // the far fingers, a little lower, then the hand with the first finger
@@ -137,9 +138,9 @@ void striking_hand(ImDrawList& list,const Frame& gun,const Look& l,float x,float
     crease(list,f,{{-.24f,.085f},{-.23f,.135f}},l.idle,kLine);
 }
 void struck_gun(ImDrawList& list,const Frame& f,const Look& l) {
-    const Frame g=f.shifted(.02f,0,.72f);
+    const Frame g=f.shifted(.045f,.01f,.71f);
     gun(list,g,l,1u<<3);
-    arrow(list,f,{.86f,.94f},{.81f,.68f},.15f,l);
+    arrow(list,f,{.985f,.94f},{.94f,.69f},.15f,l);
 }
 void cycle(ImDrawList& list,const Frame& f,float x,float y,float r,const Look& l) {
     const float from=-kPi*.15f,to=kPi*1.45f,k=r/.22f;
@@ -188,16 +189,16 @@ Frame fit(ImVec2 position,ImVec2 size,float aspect) {
 using namespace gun_draw;
 float gun_glyph_aspect(uint16_t code) {
     switch(code) {
-    case kGunGlyphMagazineReload: return 3.07f;
+    case kGunGlyphMagazineReload: return 3.18f;
     case kGunGlyphStrikeReload: return 1.75f;
-    case kGunGlyphShootReload: return 2.45f;
-    case kGunGlyphAimReload: return 1.65f;
-    case kGunGlyphHatLook: case kGunGlyphHatUp: case kGunGlyphHatDown: case kGunGlyphHatLeft: case kGunGlyphHatRight: return 2.3f;
-    case 3: return 1.13f;
-    default: return code<kGunReload ? 1.46f : 1.f;
+    case kGunGlyphShootReload: return 2.56f;
+    case kGunGlyphAimReload: return 1.68f;
+    case kGunGlyphHatLook: case kGunGlyphHatUp: case kGunGlyphHatDown: case kGunGlyphHatLeft: case kGunGlyphHatRight: return 2.34f;
+    case 3: return 1.27f;
+    default: return code<kGunReload ? 1.5f : 1.f;
     }
 }
-float gun_motion_aspect() { return 1.95f; }
+float gun_motion_aspect() { return 2.02f; }
 void draw_gun_glyph(ImDrawList& list,ImVec2 position,ImVec2 size,uint16_t code,PromptStyle style) {
     if(code>=kGunGlyphCount)return;
     const Frame f=fit(position,size,gun_glyph_aspect(code));
@@ -205,9 +206,9 @@ void draw_gun_glyph(ImDrawList& list,ImVec2 position,ImVec2 size,uint16_t code,P
     const Look l=look(style);
     switch(code) {
     case kGunGlyphMagazineReload:   // first the release, then the strike
-        gun(list,f.shifted(.02f,.13f,.82f),l,1u<<1);
-        arrow(list,f,{1.21f,.5f},{1.66f,.5f},.13f,l);
-        struck_gun(list,f.shifted(1.93f,0),l);
+        gun(list,f.shifted(.045f,.13f,.82f),l,1u<<1);
+        arrow(list,f,{1.30f,.5f},{1.72f,.5f},.13f,l);
+        struck_gun(list,f.shifted(1.90f,0),l);
         break;
     case 3: struck_gun(list,f,l);break;
     case kGunGlyphStrikeReload:
@@ -215,9 +216,9 @@ void draw_gun_glyph(ImDrawList& list,ImVec2 position,ImVec2 size,uint16_t code,P
         cycle(list,f,1.40f,.45f,.22f,l);
         break;
     case kGunGlyphShootReload:   // the muzzle turned away from the screen, a shot, the trigger lit
-        gun(list,f.shifted(.40f,.14f,.8f),l,1u<<0);
-        flash(list,f,.26f,.38f,l);
-        screen(list,f,1.55f,.10f,2.42f,.78f,l);
+        gun(list,f.shifted(.41f,.19f,.76f),l,1u<<0);
+        flash(list,f,.25f,.35f,l);
+        screen(list,f,1.66f,.10f,2.53f,.78f,l);
         break;
     case kGunGlyphAimReload: {   // the screen above, the gun dipped below its lower edge
         screen(list,f,.03f,.03f,1.02f,.52f,l);
@@ -226,12 +227,12 @@ void draw_gun_glyph(ImDrawList& list,ImVec2 position,ImVec2 size,uint16_t code,P
         break;
     }
     case kGunGlyphHatLook: case kGunGlyphHatUp: case kGunGlyphHatDown: case kGunGlyphHatLeft: case kGunGlyphHatRight: {   // the gun with the hat lit, and the hat large
-        gun(list,f.shifted(.02f,.1f,.86f),l,1u<<4);
+        gun(list,f.shifted(.045f,.08f,.86f),l,1u<<4);
         const unsigned lit=code==kGunGlyphHatLook ? 0xFFu : code==kGunGlyphHatUp ? 1u : code==kGunGlyphHatRight ? 1u<<2 : code==kGunGlyphHatDown ? 1u<<4 : 1u<<6;
-        hat(list,f.shifted(1.77f,.5f,.91f),0,0,l,lit,false);
+        hat(list,f.shifted(1.81f,.5f,.91f),0,0,l,lit,false);
         break;
     }
-    default: gun(list,f.shifted((1.46f-kGunWidth*.94f)/2,.01f,.94f),l,1u<<code);break;
+    default: gun(list,f.shifted((1.5f-kGunWidth*.94f)/2,.01f,.94f),l,1u<<code);break;
     }
 }
 void draw_gun_motion_icon(ImDrawList& list,ImVec2 position,ImVec2 size,PromptStyle style) {
@@ -241,6 +242,6 @@ void draw_gun_motion_icon(ImDrawList& list,ImVec2 position,ImVec2 size,PromptSty
     gun(list,f.shifted(.42f,.11f,.8f),l,0);
     const ImU32 color=style==PromptStyle::sculpted ? IM_COL32(90,190,255,255) : l.arrow;   // the other devices' turning arrows
     to_and_fro(list,f,.53f,.5f,.4f,kPi,color);
-    to_and_fro(list,f,1.42f,.5f,.4f,0,color);
+    to_and_fro(list,f,1.49f,.5f,.4f,0,color);
 }
 }

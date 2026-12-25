@@ -114,6 +114,19 @@ void picture(ImDrawList& list,const gx::PromptDraw& prompt,RenderExtent extent,c
     if(width<1 || height<1)return;
     if(prompt.description.gun_hint) {gun_hint(list,corners,prompt.alpha[0],GunReloadHint(*prompt.description.gun_hint),extent,style);return;}
     const auto rows=tokens(prompt.description,prompt.compact);
+    if(prompt.compact && rows.size()==1 && rows[0].size()==1 && gun_token(rows[0][0])) {   // a gun in a line of text is larger than the letter it stands for, into the spaces beside it: its buttons are small
+        const uint16_t code=rows[0][0].input->code;
+        const float aspect=gun_glyph_aspect(code),w=std::min(width*(aspect>2 ? 2.7f : 2.f),extent.height*(aspect>2 ? .16f : .11f)),h=w/aspect;
+        const ImVec2 middle{(corners[0].x+corners[2].x)/2,(corners[0].y+corners[2].y)/2};
+        const float left=std::clamp(place_x(prompt.clip[0]),0.f,float(extent.width)),top=std::clamp(place_y(prompt.clip[1]),0.f,float(extent.height));
+        list.PushClipRect({left,top},{std::clamp(place_x(prompt.clip[2]),left,float(extent.width)),std::clamp(place_y(prompt.clip[3]),top,float(extent.height))},false);
+        const int first=list.VtxBuffer.Size;
+        draw_gun_glyph(list,{middle.x-w/2,middle.y-h/2},{w,h},code,style);
+        const float alpha=std::clamp((prompt.alpha[0]+prompt.alpha[1]+prompt.alpha[2]+prompt.alpha[3])/4,0.f,1.f);
+        for(int i=first;i<list.VtxBuffer.Size;++i) {auto& c=list.VtxBuffer[i].col;c=(c&0x00FFFFFFu)|(ImU32(float(c>>24)*alpha)<<24);}
+        list.PopClipRect();
+        return;
+    }
     const float pad=prompt.compact ? 1 : 4;
     auto* font=ImGui::GetFont();
     const float density=float(extent.height)/720;

@@ -6,10 +6,12 @@
 // The drawing parts shared by the light gun's icons (gun_glyphs.cpp) and instruction pictures (gun_pictures.cpp).
 namespace uc::gun_draw {
 constexpr float kPi=3.14159265f;
-// Where the controls are on the RS3 Reaper's left side: two buttons at the front; the hat 2/5 of the way from the rear one to the trigger, its lower edge just above their tops.
-constexpr ImVec2 kAtTrigger={.72f,.63f},kAtFront={.17f,.43f},kAtRear={.36f,.43f},kAtHat={.504f,.25f},kAtRelease={.99f,.50f};
-constexpr float kGunWidth=1.38f;   // the silhouette's box in its own units; its height is 1
-struct Look {ImU32 body,lit,idle,seam,line,arrow;float stroke;};
+// Where the controls are on the RS3 Reaper's left side, measured on a photo of it: two buttons at the front (a little further apart here than there, so that both show at text size),
+// the hat above and behind them, the trigger in its guard, the magazine release at the top of the grip.
+constexpr ImVec2 kAtTrigger={.93f,.46f},kAtFront={.135f,.40f},kAtRear={.310f,.40f},kAtHat={.555f,.285f},kAtRelease={1.109f,.50f};
+constexpr float kGunWidth=1.47f;   // the silhouette's box in its own units; its height is 1
+constexpr float kGrip=.175f;       // how far back the grip is; the hands and the magazine hang on it
+struct Look {ImU32 body,lit,idle,seam,line,arrow;float stroke;ImU32 button;};
 Look look(PromptStyle);
 // Local units to the screen: scale, turn (clockwise on screen), move.
 struct Frame {
@@ -32,7 +34,7 @@ void gun(ImDrawList&,const Frame&,const Look&,unsigned lit,float magazine=0);
 enum class Thumb:uint8_t {rest,release};   // along the frame, or its tip on the magazine release
 void grip_hand_back(ImDrawList&,const Frame& gun,const Look&,float cuff=1);    // the shooting hand's wrist and sleeve: before the gun
 void grip_hand_front(ImDrawList&,const Frame& gun,const Look&,Thumb,float press=0);   // its fingers round the grip and its thumb: after the gun. press: 0..1, the finger on the trigger
-void striking_hand(ImDrawList&,const Frame& gun,const Look&,float x,float y);   // the other hand, its heel up at (x,y), the fingers bent back out of the way
+void striking_hand(ImDrawList&,const Frame& gun,const Look&,float x,float y);   // the other hand, its heel up at (kGrip+x,y), the fingers bent back out of the way
 void curve(ImDrawList&,const Frame&,std::initializer_list<ImVec2>,ImU32 fill,ImU32 edge,float width);   // a smooth closed outline through the points
 void crease(ImDrawList&,const Frame&,std::initializer_list<ImVec2>,ImU32 color,float width);            // a smooth open line
 void struck_gun(ImDrawList&,const Frame&,const Look&);   // smaller, with an arrow up into the magazine
