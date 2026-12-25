@@ -480,6 +480,7 @@ def lightgun_calibration(g, args):
             shot(); time.sleep(.7)
             g.gun_mouse(x, y, True); time.sleep(.05); g.gun_mouse(x, y)
         stage(SAVING, "saving"); shot()
+        time.sleep(1.5); g.gun(.45, .45)              # a gun that has saved starts anew: gone, then back
     with g.step("second_gun_skipped"):
         stage(READY, "turn of the second player", player=1); time.sleep(.2); shot()
         g.gun(.6, .6, "front", player=1); stage(CHECK, "check at the end")

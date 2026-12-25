@@ -29,6 +29,9 @@ public:
             bool command(uint64_t id,std::string_view text) override { std::fprintf(stderr,"[lightgun] test gun %u got %.*s\n",unsigned(id),int(text.size()),text.data()); return true; }
             bool calibrate(uint64_t id,const std::vector<GunRead>& reads) override {
                 unsigned value=0xFF; for(const auto read:reads) value=read==GunRead::set ? value|1 : (value<<1)&0xFF;
+                if(value==kGunSaveByte) {   // it starts anew: gone until its next report
+                    std::lock_guard lock(guns.mutex_); guns.plugged_.at(id-1)=false; GunEvent out; out.kind=GunEvent::Kind::left; out.id=id; guns.pending_.push_back(out);
+                }
                 std::fprintf(stderr,"[lightgun] test gun %u calibration register %02X\n",unsigned(id),value);
                 std::this_thread::sleep_for(std::chrono::milliseconds(10)*reads.size()); return true;
             }

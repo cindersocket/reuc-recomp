@@ -28,6 +28,7 @@ struct GunOrders {
     std::array<GunAmmo,kGunPlayers> ammo{};
     bool recoil=true;                             // false: the game takes the slide over whatever `drive` says and never moves it; the lights stand still too, every command for them kicks
 };
+GunOrders gun_calibration_orders(GunOrders);      // meanwhile: the game has the slides, let go, and kicks them for the calibration's shots only
 // Safety: the magnet that holds the slide back gets hot. In any 30 seconds a gun's slide is locked for 10 seconds at most, however often the weapon runs empty and whether or not the
 // gun is plugged in again. The game stops half a second earlier, because a command needs a moment to arrive; a lock that could not last a second is not begun.
 constexpr uint64_t kGunLockSpan=30000000000ull,kGunLockMost=10000000000ull,kGunLockLimit=kGunLockMost-500000000ull,kGunLockLeast=1000000000ull;
@@ -47,10 +48,10 @@ public:
     GunStatus status() const;
     // Calibration: which player this gun is (nullopt for one the game does not use).
     std::optional<unsigned> number(uint64_t id) const;
-    bool at_rest(unsigned player) const;          // it drives its slide by itself and has been told everything else: it may be taken
+    bool at_rest(unsigned player) const;          // the game has its slide, let go, and the gun has been told everything else: it may be taken
     // What the calibration asks for, as a command (none for `back`). From `mouse` to `back` it has the gun: tick() sends that gun nothing and what it reports changes nothing; then
     // controller mode and all its settings are sent again.
-    std::optional<GunCommand> carry_out(const GunCalibrationOrder&);
+    std::optional<GunCommand> carry_out(const GunCalibrationOrder&,bool recoil=true);   // recoil=false: no kicks
 private:
     struct Gun {
         uint64_t id=0; unsigned number=0; bool readable=true;
@@ -61,7 +62,8 @@ private:
         bool cleared=false;                       // ZX was sent once: a game that crashed may have left the gun under its control, without recoil
         bool driven=false,locked=false;           // ZS was sent; Z0 was the last word about the slide
         std::optional<GunAmmo> shown;             // what the lights say
-        bool taken=false,returned=false;          // take(); given back and not a controller again yet
+        bool taken=false,returned=false;          // for the calibration; given back and not a controller again yet
+        bool known=false;                         // was_mouse is from before the calibration, after which a gun starts anew
     };
     struct Lock { uint64_t from=0,to=0; };        // to=0: still locked
     uint64_t locked_time(unsigned player,uint64_t now_ns);   // within the last kGunLockSpan
@@ -69,6 +71,7 @@ private:
     std::string show(Gun&,const GunAmmo&,uint64_t now_ns);   // the command that brings the gun to this ammo, empty for none
     Gun* player(unsigned number);
     const Gun* player(unsigned number) const;
+    std::array<std::optional<bool>,kGunPlayers> before_;   // was_mouse of a gun that left while it was taken
     std::vector<Gun> guns_;                       // in the order they came
     std::array<std::vector<Lock>,kGunPlayers> locks_;   // by player, not by plugged-in gun: a gun that comes back is still warm
 };

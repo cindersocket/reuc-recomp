@@ -55,10 +55,8 @@ void LightGunInput::read() {
 void LightGunInput::order(uint64_t now) {
     bool any=false;
     const auto queue=[&](GunCommand command) { any=true; commands_[command.player].push_back(std::move(command)); };
-    for(const auto& o:calibration_.tick(now,usable())) if(auto command=rack_.carry_out(o)) queue(std::move(*command));
-    GunOrders orders=orders_;
-    if(calibration_.active()) { orders.drive=false; orders.recoil=true; }   // the guns have their slides to themselves, as the maker's program finds them
-    for(auto& command:rack_.tick(now,orders)) queue(std::move(command));
+    for(const auto& o:calibration_.tick(now,usable())) if(auto command=rack_.carry_out(o,orders_.recoil)) queue(std::move(*command));
+    for(auto& command:rack_.tick(now,calibration_.active() ? gun_calibration_orders(orders_) : orders_)) queue(std::move(command));
     if(any) wake_.notify_all();
 }
 void LightGunInput::ammo(bool drive,const std::array<GunAmmo,kGunPlayers>& ammo) { std::lock_guard lock(mutex_); orders_.drive=drive; orders_.ammo=ammo; }

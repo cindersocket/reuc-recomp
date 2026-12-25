@@ -22,7 +22,7 @@ void GunCalibration::start(std::array<bool,kGunPlayers> present,uint64_t now) {
 }
 void GunCalibration::no_room(uint64_t now) { if(active()) return; const unsigned turn=turn_; *this=GunCalibration{}; turn_=turn; view_.stage=Stage::no_room; since_=now; }
 void GunCalibration::next(uint64_t now) {
-    ++turn_; since_=now; accept_=now+kGunFirstShot; view_.target=view_.seconds=0; begun_=save_sent_=false; unanswered_=0;
+    ++turn_; since_=now; accept_=now+kGunFirstShot; view_.target=view_.seconds=0; begun_=save_sent_=away_=false; unanswered_=0;
     if(!stopping_) for(unsigned n=0;n<kGunPlayers;++n) if(waiting_[n]) { waiting_[n]=false; view_.player=n; view_.stage=Stage::ready; return; }
     const bool told=std::any_of(view_.results.begin(),view_.results.end(),[](Result r) { return r!=Result::none && r!=Result::skipped; });
     view_.stage=stopping_ || !told ? Stage::idle : Stage::check;
@@ -34,6 +34,7 @@ void GunCalibration::end(Result result,uint64_t now) {
     taken_=false; view_.results[view_.player]=result; next(now);
 }
 void GunCalibration::trigger(unsigned player,uint64_t now) {
+    if(view_.stage==Stage::check && player<kGunPlayers) { out_.push_back({Kind::kick,player,0,turn_}); return; }
     if(player!=view_.player || now<accept_ || unanswered_) return;
     if(view_.stage==Stage::ready) { taken_=true; view_.stage=Stage::opening; order(Kind::mouse); order(Kind::clear); }
     else if(view_.stage==Stage::aim) { begun_=true; accept_=~uint64_t(0); order(Kind::byte,kGunShotByte[view_.target]); }
@@ -55,6 +56,7 @@ void GunCalibration::finished(unsigned turn,bool ok,uint64_t now) {
     switch(view_.stage) {
     case Stage::opening: view_.stage=Stage::aim; view_.target=0; accept_=now+kGunFirstShot; limit_=now+kGunCalibrationLimit; break;
     case Stage::aim:
+        order(Kind::kick);   // only now: the gun has taken its measure, the jolt cannot spoil it
         if(view_.target+1<kGunTargets.size()) { ++view_.target; accept_=now+kGunNextShot; } else { view_.stage=Stage::saving; since_=now; }
         break;
     case Stage::saving: begun_=false; since_=now; break;
@@ -75,7 +77,11 @@ std::vector<GunCalibrationOrder> GunCalibration::tick(uint64_t now,std::array<bo
         else if(now>=limit_ && !(view_.target+1==kGunTargets.size() && unanswered_)) end(Result::timed_out,now);
         break;
     case Stage::saving:
-        if(!present[view_.player]) end(Result::unplugged,now);
+        if(!present[view_.player]) {
+            if(!save_sent_ || now-since_>=kGunRestartTime) end(Result::unplugged,now);   // a lost save is told by finished()
+            else away_=true;
+        }
+        else if(away_) end(Result::saved,now);
         else if(!save_sent_) { if(now-since_>=kGunSaveDelay) { save_sent_=true; order(Kind::byte,kGunSaveByte); } }
         else if(!unanswered_ && now-since_>=kGunSaveTime) end(Result::saved,now);
         break;

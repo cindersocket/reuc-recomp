@@ -27,22 +27,23 @@ struct GunCalibrationView {
     bool operator==(const GunCalibrationView&) const=default;
 };
 struct GunCalibrationOrder {
-    enum class Kind:uint8_t { mouse,clear,byte,back } kind=Kind::mouse;   // mouse: command ZM; back: this gun is the game's again (controller mode and all it was told before)
+    enum class Kind:uint8_t { mouse,clear,byte,kick,back } kind=Kind::mouse;   // mouse: command ZM; kick: the slide, as for a shot; back: this gun is the game's again (controller mode and all it was told before)
     unsigned player=0; uint8_t byte=0;
     unsigned turn=0;                                                      // for finished()
-    bool answered() const { return kind!=Kind::back; }                    // finished() is called for it
+    bool answered() const { return kind!=Kind::back && kind!=Kind::kick; }   // finished() is called for it
     bool operator==(const GunCalibrationOrder&) const=default;
 };
 constexpr uint64_t kGunCalibrationWait=60000000000ull;   // a turn nobody takes ends the whole thing
 constexpr uint64_t kGunCalibrationLimit=30000000000ull;  // for the four shots
 constexpr uint64_t kGunFirstShot=600000000ull,kGunNextShot=200000000ull;   // no shot counts sooner: the pull before it is still in the gun's hand
 constexpr uint64_t kGunSaveDelay=300000000ull,kGunSaveTime=3000000000ull;
+constexpr uint64_t kGunRestartTime=10000000000ull;       // a gun that has saved starts anew: it leaves the USB after 0.2 s and is back 3 s later (measured)
 constexpr uint64_t kGunCheckTime=20000000000ull;
 class GunCalibration {
 public:
     void start(std::array<bool,kGunPlayers> present,uint64_t now_ns);   // the guns of players 1 and 2 that are there, one after the other
     void no_room(uint64_t now_ns);                                      // only the message
-    void trigger(unsigned player,uint64_t now_ns);                      // pulled just now
+    void trigger(unsigned player,uint64_t now_ns);                      // pulled just now; a shot at a target, or one of the check, is answered with a kick
     void front(unsigned player,uint64_t now_ns);                        // the front button: skips a turn, ends the check
     void cancel(uint64_t now_ns);                                       // everything ends; a gun that is saving finishes first
     void finished(unsigned turn,bool ok,uint64_t now_ns);               // an order of this turn was carried out, or not
@@ -60,7 +61,7 @@ private:
     uint64_t since_=0,accept_=0,limit_=0;
     unsigned unanswered_=0,turn_=0;     // orders under way; counts the turns, so that a late answer to an old one is told apart
     bool taken_=false,begun_=false;     // begun_: the gun got a calibration byte and no save yet, so it has to be told that nothing comes of it
-    bool stopping_=false,save_sent_=false;
+    bool stopping_=false,save_sent_=false,away_=false;   // away_: gone after the save, to come back
 };
 // The hold of the front button that starts it on the title screen. Pushing the stick meanwhile is the gun's own mode switch: that is no hold.
 constexpr uint64_t kGunHoldTime=1500000000ull;

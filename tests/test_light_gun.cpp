@@ -115,6 +115,7 @@ struct FakeTransport final : GunTransport {
         const auto at=usb.guns.find(id); if(at==usb.guns.end()) return false;
         auto& gun=at->second; GunEvent e; e.id=id;
         if(text=="ZA" || text=="ZB") { gun.own_reload=text=="ZA"; return true; }
+        if(text!="ZM" && text!="ZJ") return true;
         if(!gun.deaf) gun.mouse=text=="ZM";
         e.report=std::vector<uint8_t>(gun.mouse ? 8 : 6,0); e.report[0]=gun.mouse ? 3 : 1; usb.pending.push_back(e);
         return true;
@@ -263,11 +264,11 @@ void config() {
 void calibration() {
     std::mt19937 r(23); std::set<GunCalibrationResult> seen; unsigned stopped=0;
     for(int round=0;round<4000;++round) {
-        struct Gun { unsigned number; bool plugged=true,mouse=false; std::string reload; bool driven=false; Calibrating calibrating; std::deque<std::pair<GunCommand,uint64_t>> line; };
+        struct Gun { unsigned number; bool plugged=true,mouse=false; std::string reload; bool driven=false; unsigned kicks=0; uint64_t goes=0,back=0; Calibrating calibrating; std::deque<std::pair<GunCommand,uint64_t>> line; };
         std::map<uint64_t,Gun> guns; GunRack rack; GunCalibration c; uint64_t now=1000*ms,id=0;
         const unsigned set=1+r()%15; for(unsigned n=0;n<4;++n) if(set>>n&1) { guns[++id]={n}; rack.arrive(id,kGunVendor,uint16_t(kGunFirstProduct+n),true,now); }
         GunOrders orders; orders.recoil=r()%3; orders.drive=r()%2; orders.offscreen={GunOffscreen(r()%3),GunOffscreen(r()%3)};
-        const bool lossy=r()%6==0,careless=r()%4==0; const unsigned pace=1+r()%4; uint64_t started=0,wait=0; std::array<unsigned,2> before{};
+        const bool restarts=r()%4!=0,lossy=r()%6==0,careless=r()%4==0; const unsigned pace=1+r()%4; uint64_t started=0,wait=0; std::array<unsigned,2> before{};
         const auto present=[&] { std::array<bool,kGunPlayers> p{}; const auto s=rack.status(); for(unsigned n=0;n<kGunPlayers;++n) p[n]=s.players[n].plays(); return p; };
         const auto step=[&](uint64_t by) {
             now+=by;
@@ -275,22 +276,33 @@ void calibration() {
                 const auto command=g.line.front().first; g.line.pop_front(); if(!g.line.empty()) g.line.front().second=now+(command.reads.empty() ? 100 : 160)*ms;
                 bool ok=g.plugged;
                 CHECK(g.number<kGunPlayers);
-                if(ok && !command.reads.empty()) { const bool lost=lossy && r()%8==0; g.calibrating.take(command.reads,g.mouse,lost ? r()%command.reads.size() : ~size_t(0)); ok=!lost; }
+                if(ok && !command.reads.empty()) { const bool lost=lossy && r()%8==0; const auto saves=g.calibrating.saves; g.calibrating.take(command.reads,g.mouse,lost ? r()%command.reads.size() : ~size_t(0)); ok=!lost;
+                    if(g.calibrating.saves!=saves) { CHECK(g.kicks==(orders.recoil ? 4u : 0u)); if(restarts) { g.goes=now+(50+r()%1000)*ms; g.back=g.goes+(200+r()%5000)*ms; } } }
                 else if(ok) {
-                    CHECK(lossy || !g.calibrating.open);   // a cancel can get lost too
+                    CHECK(lossy || !g.calibrating.open || command.text=="Z5");   // a cancel can get lost too
                     if(command.text=="ZM" || command.text=="ZJ") {
                         g.mouse=command.text=="ZM"; GunReport blank; blank.mode=g.mouse ? GunMode::controller : GunMode::mouse; blank.blank=blank.off=true; rack.report(gid,blank,now);
                     } else if(command.text=="ZA" || command.text=="ZB") g.reload=command.text;
-                    else { CHECK(command.text=="ZS" || command.text=="ZX"); g.driven=command.text=="ZS"; }
+                    else if(command.text=="Z5") { CHECK(orders.recoil && g.driven); ++g.kicks; }
+                    else if(command.text!="Z6") { CHECK(command.text=="ZS" || command.text=="ZX"); g.driven=command.text=="ZS"; }
                 }
                 if(command.turn) c.finished(*command.turn,ok,now);
             }
+            std::vector<Gun> anew;   // a gun that has saved goes, and comes back as another device in whatever mode
+            for(auto& [gid,g]:guns) if(g.back) {
+                if(g.plugged && now>=g.goes) { g.plugged=false; g.line.clear(); rack.leave(gid); }
+                if(!g.plugged && now>=g.back) { g.back=0; Gun n{g.number}; n.mouse=r()%2; n.calibrating.saves=g.calibrating.saves; anew.push_back(n); }
+            }
+            for(auto& n:anew) {
+                guns[++id]=n; rack.arrive(id,kGunVendor,uint16_t(kGunFirstProduct+n.number),true,now);
+                if(n.mouse) { GunReport moved; moved.mode=GunMode::mouse; rack.report(id,moved,now); }
+            }
             const auto queue=[&](const GunCommand& command) { auto& line=guns.at(command.id).line; if(line.empty()) line.push_back({command,now+(command.reads.empty() ? 100 : 160)*ms}); else line.push_back({command,0}); };
             for(const auto& o:c.tick(now,present())) {
-                const auto command=rack.carry_out(o);
+                const auto command=rack.carry_out(o,orders.recoil);
                 if(command && command->id) queue(*command); else if(command && command->turn) c.finished(*command->turn,false,now);
             }
-            auto now_orders=orders; if(c.active()) { now_orders.drive=false; now_orders.recoil=true; }
+            const auto now_orders=c.active() ? gun_calibration_orders(orders) : orders;
             for(const auto& command:rack.tick(now,now_orders)) queue(command);
         };
         for(int i=0;i<200;++i) step(10*ms);
@@ -316,7 +328,8 @@ void calibration() {
             step((1+r()%20)*ms);
         }
         stopped+=cancelled;
-        for(int i=0;i<600;++i) step(10*ms);
+        for(int i=0;i<900;++i) step(10*ms);
+        for(const auto& command:rack.closing()) CHECK(command.text!="ZM");   // none was a mouse before
         for(const auto& [gid,g]:guns) {
             if(g.number>=kGunPlayers) { CHECK(g.line.empty() && !g.calibrating.saves && g.calibrating.reg==0x5A && g.reload.empty()); continue; }
             const auto result=c.view().results[g.number]; seen.insert(result);

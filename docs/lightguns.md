@@ -31,10 +31,10 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 
 1. Stand far enough back for the gun to see all four sensors and pull the trigger. The front button skips this gun.
 2. Shoot the four targets: middle, top left, bottom right, top right. Hold still for a moment after each shot. You have 30 seconds.
-3. The gun saves for about three seconds. Leave it plugged in.
+3. The gun saves and restarts, which takes about three seconds. Leave it plugged in.
 4. At the end each gun has a sight on the screen, to check the result. The front button or **Esc** goes back.
 
-The game stands still meanwhile and no shot counts in it. The gun itself keeps the calibration, so it also holds in other programs. **Esc**, running out of time or unplugging before the last shot leaves the old one as it was. While a gun has its turn, its slide kicks with the trigger even if **Recoil** is off.
+The game stands still meanwhile and no shot counts in it. The gun itself keeps the calibration, so it also holds in other programs. **Esc**, running out of time or unplugging before the last shot leaves the old one as it was. The slide kicks for each shot at a target, unless **Recoil** is off.
 
 **Reload** is in the in-game menu (**Tab**), **Controllers**, **Light guns**:
 
