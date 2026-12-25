@@ -19,6 +19,7 @@ std::optional<unsigned> GunRack::report(uint64_t id,const GunReport& r,uint64_t 
     const auto at=std::find_if(guns_.begin(),guns_.end(),[&](const Gun& g) { return g.id==id; });
     if(at==guns_.end() || at->number>=kGunPlayers || player(at->number)!=&*at) return std::nullopt;
     Gun& gun=*at;
+    if(gun.taken) return std::nullopt;
     if(r.mode==GunMode::mouse) {
         if(r.blank) return std::nullopt;                                    // follows every mode command: says nothing
         if(!gun.sent) gun.was_mouse=true;
@@ -58,13 +59,14 @@ std::vector<GunCommand> GunRack::tick(uint64_t now,const GunOrders& orders) {
     for(unsigned n=0;n<kGunPlayers;++n) {
         Gun* gun=player(n);
         if((!gun || !gun->locked) && !locks_[n].empty() && !locks_[n].back().to) locks_[n].back().to=now;   // unplugged while locked
-        if(!gun || !gun->readable || now-gun->arrived<kGunListen || now<gun->next) continue;
+        if(!gun || gun->taken || !gun->readable || now-gun->arrived<kGunListen || now<gun->next) continue;
         std::string text;
         if(gun->locked && locked_time(n,now)>=kGunLockLimit) {   // before anything else
             unlock(*gun,now); gun->next=now+kGunPause; out.push_back({gun->id,"Z6",n}); continue;
         }
         const bool first=!gun->sent,again=gun->mouse_again && now-gun->sent>=kGunRetry;
-        if(first || again) {
+        if(first || again || gun->returned) {
+            gun->returned=false;
             if(gun->tries>=kGunTries) gun->failed=true;
             else { ++gun->tries; gun->sent=now; gun->mouse_again=false; text="ZJ"; }
         }
@@ -90,8 +92,26 @@ std::vector<GunCommand> GunRack::closing() const {
         if(gun.locked) out.push_back({gun.id,"Z6",gun.number});
         if(gun.driven) out.push_back({gun.id,"ZX",gun.number});
         if(gun.was_mouse && gun.sent) out.push_back({gun.id,"ZM",gun.number});
+        else if(gun.taken || gun.returned) out.push_back({gun.id,"ZJ",gun.number});   // the calibration made it a mouse, not the player
     }
     return out;
+}
+std::optional<unsigned> GunRack::number(uint64_t id) const {
+    for(unsigned n=0;n<kGunPlayers;++n) if(const Gun* gun=player(n); gun && gun->id==id) return n;
+    return std::nullopt;
+}
+bool GunRack::at_rest(unsigned n) const { const Gun* gun=player(n); return gun && !gun->taken && !gun->returned && gun->sent && gun->own_reload && gun->cleared && !gun->driven && !gun->locked; }
+std::optional<GunCommand> GunRack::carry_out(const GunCalibrationOrder& o) {
+    using Kind=GunCalibrationOrder::Kind;
+    Gun* gun=player(o.player); GunCommand command{gun ? gun->id : 0,"ZM",o.player,{},o.turn};   // 0 is no gun: the answer is then that it failed
+    switch(o.kind) {
+    case Kind::mouse: if(gun) gun->taken=true; return command;
+    case Kind::clear: command.text="clear"; command.reads=gun_register_clear(); return command;
+    case Kind::byte: { const char* digits="0123456789ABCDEF"; command.text={digits[o.byte>>4],digits[o.byte&15]}; command.reads=gun_calibration_reads(o.byte); return command; }
+    case Kind::back: break;
+    }
+    if(gun && gun->taken) { gun->taken=false; gun->returned=true; gun->tries=0; gun->failed=gun->mouse_again=false; gun->own_reload.reset(); gun->cleared=gun->driven=false; gun->shown.reset(); }
+    return std::nullopt;
 }
 GunStatus GunRack::status() const {
     GunStatus s;

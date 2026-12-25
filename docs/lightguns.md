@@ -15,7 +15,7 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 
 - **Players.** The switches on the gun decide who it is: SW1 off = player 1, SW1 on = player 2 (SW2 off for both). With both guns connected both players have a cursor in the game's menus from the title screen on, and either can choose there. Whoever picks a character plays, so the second gun can also play alone (as the game's player 2, on the right side of the screen). *Disconnect the second player* in the menu takes the second gun out until its front button is pressed or it is plugged in again. Guns set to player 3 or 4 are not used.
 - **Permission.** The first time, macOS asks for **Input Monitoring**. Allow it (System Settings, Privacy & Security) and start the game again.
-- **Calibrate** the guns for your screen before you play.
+- **Calibrate** the guns for your screen before you play, and again when you stand somewhere else or move the sensors: see below.
 - **The mouse rests.** While player 1's gun is plugged in, the game ignores the mouse and shows the gun's controls. The in-game menu (**Tab**) still takes the mouse. Unplug the gun and the mouse aims again.
 
 | Control | In the game |
@@ -26,6 +26,15 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 | Rear button on the side | Pick up; hold it and sweep the gun for the knife, hold it and pull the trigger for a grenade |
 | Front button on the side | Pause |
 | Palm strike or a fast sweep | When the game asks you to shake |
+
+**Calibration.** On the title screen, hold a gun's front button until the bar in the lower right corner is full. Or press **Calibrate the light guns** in the in-game menu (**Tab**), **Controllers**, **Light guns**. The guns of player 1 and player 2 take their turns; guns set to player 3 or 4 are left alone.
+
+1. Stand far enough back for the gun to see all four sensors and pull the trigger. The front button skips this gun.
+2. Shoot the four targets: middle, top left, bottom right, top right. Hold still for a moment after each shot. You have 30 seconds.
+3. The gun saves for about three seconds. Leave it plugged in.
+4. At the end each gun has a sight on the screen, to check the result. The front button or **Esc** goes back.
+
+The game stands still meanwhile and no shot counts in it. The gun itself keeps the calibration, so it also holds in other programs. **Esc**, running out of time or unplugging before the last shot leaves the old one as it was. While a gun has its turn, its slide kicks with the trigger even if **Recoil** is off.
 
 **Reload** is in the in-game menu (**Tab**), **Controllers**, **Light guns**:
 
@@ -43,7 +52,7 @@ They change the same settings as the in-game menu. In a network game the texts n
 
 An empty weapon does not reload by itself. The trigger clicks, the game's "reload" flashes beside the sight, and the hand below it shows the next move.
 
-**Slide and lights.** The five lights show how full the magazine is and the slide kicks with each shot. On empty the slide locks back until you have reloaded. To keep its magnet cool, the game never locks a gun's slide for more than 10 seconds in any 30. After that it closes, lights up and stays closed, even though the weapon is still empty. If the game crashes, a gun may stay under its control and stop kicking: start the game again and quit it normally. While the game runs, no other program can send commands to the guns, so calibrate before you start it.
+**Slide and lights.** The five lights show how full the magazine is and the slide kicks with each shot. On empty the slide locks back until you have reloaded. To keep its magnet cool, the game never locks a gun's slide for more than 10 seconds in any 30. After that it closes, lights up and stays closed, even though the weapon is still empty. If the game crashes, a gun may stay under its control and stop kicking: start the game again and quit it normally. While the game runs, no other program can send commands to the guns.
 
 **Looking around with two players.** Both sticks turn the view. Pushed the same way they are no faster, pushed against each other they cancel out. The game's own options let you give the camera to one player.
 

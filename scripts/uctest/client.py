@@ -429,6 +429,11 @@ class Game:
     def gun_press(self, button, x=0.5, y=0.5, ticks=4, player=0):
         self.gun(x, y, button, player=player); self.advance(ticks); self.gun(x, y, player=player); self.advance(2)
 
+    def gun_mouse(self, x=0.5, y=0.5, trigger=False, player=0):
+        """One report of a gun in mouse mode, as it is while it is calibrated."""
+        xi, yi = round(x * 1023), round(y * 767)
+        return self.request({"cmd": "gun", "player": player, "report": bytes([1, int(trigger), xi & 255, xi >> 8, yi & 255, yi >> 8]).hex()})
+
     # Wii Remote (host events: buttons, the IR pointer, the nunchuk stick, swings) -------------------------------------------
     def wii_button(self, code, frames=2, wait=True, player=0):
         """A Wii Remote button (WiiButton: left 0, right 1, down 2, up 3, plus 4, two 5, one 6, B 7, A 8, minus 9, home 10, nunchuk Z 11, C 12) held for `frames`."""

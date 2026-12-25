@@ -72,8 +72,21 @@ void parser() {
         CHECK(report->mode==(bytes[0]==3 ? GunMode::controller : GunMode::mouse));
     }
 }
+// The gun's own side of a calibration, as the maker's program treats it: a register that name-string reads fill, four shots in order, then the save.
+struct Calibrating {
+    unsigned reg=0x5A,shots=0,saves=0,cancels=0; bool open=false;   // cancels: those with nothing to cancel
+    void read(GunRead what) { reg=what==GunRead::set ? reg|1 : (reg<<1)&0xFF; }
+    void take(const std::vector<GunRead>& reads,bool mouse,size_t only=~size_t(0)) {   // only: the reads that arrive before the contact is lost
+        for(size_t i=0;i<std::min(only,reads.size());++i) read(reads[i]);
+        if(only<reads.size() || reads==gun_register_clear()) return;
+        CHECK(mouse);
+        if(reg==kGunCancelByte) { cancels+=!open; open=false; shots=0; return; }
+        if(reg==kGunSaveByte) { CHECK(shots==4); open=false; shots=0; ++saves; return; }
+        CHECK(shots<4 && reg==kGunShotByte[shots]); open=true; ++shots;
+    }
+};
 // Guns that behave as measured: a mode command changes the reports and is followed by blank ones; the numbers are the players'; both have one serial number, so only the id differs.
-struct FakeGun { uint16_t product; bool mouse,deaf,own_reload=true; };
+struct FakeGun { uint16_t product; bool mouse,deaf,own_reload=true; Calibrating calibrating{}; };
 struct FakeUsb {
     std::mutex mutex; std::map<uint64_t,FakeGun> guns; std::vector<GunEvent> pending; std::vector<GunCommand> sent; uint64_t last=0; bool open=false;
     uint64_t plug(uint16_t product,bool mouse,bool deaf=false,bool readable=true) {
@@ -92,6 +105,10 @@ struct FakeTransport final : GunTransport {
     void poll(std::vector<GunEvent>& out,unsigned) override {
         { std::lock_guard lock(usb.mutex); out.insert(out.end(),usb.pending.begin(),usb.pending.end()); usb.pending.clear(); }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    bool calibrate(uint64_t id,const std::vector<GunRead>& reads) override {
+        std::lock_guard lock(usb.mutex); const auto at=usb.guns.find(id); if(at==usb.guns.end()) return false;
+        at->second.calibrating.take(reads,at->second.mouse); return true;
     }
     bool command(uint64_t id,std::string_view text) override {
         std::lock_guard lock(usb.mutex); usb.sent.push_back({id,std::string(text)});
@@ -241,5 +258,118 @@ void config() {
         bool refused=false; try { light_gun_from_config(d); } catch(const std::invalid_argument&) { refused=true; } CHECK(refused);
     }
 }
+// Random calibrations: one to four guns, players who shoot, wait, skip, cancel and pull plugs, lost contacts and slow commands. Whatever happens, a gun is told to save only after its
+// four shots, a started calibration is saved or cancelled, guns 3 and 4 hear nothing, and at the end every gun is a controller again with the settings it had.
+void calibration() {
+    std::mt19937 r(23); std::set<GunCalibrationResult> seen; unsigned stopped=0;
+    for(int round=0;round<4000;++round) {
+        struct Gun { unsigned number; bool plugged=true,mouse=false; std::string reload; bool driven=false; Calibrating calibrating; std::deque<std::pair<GunCommand,uint64_t>> line; };
+        std::map<uint64_t,Gun> guns; GunRack rack; GunCalibration c; uint64_t now=1000*ms,id=0;
+        const unsigned set=1+r()%15; for(unsigned n=0;n<4;++n) if(set>>n&1) { guns[++id]={n}; rack.arrive(id,kGunVendor,uint16_t(kGunFirstProduct+n),true,now); }
+        GunOrders orders; orders.recoil=r()%3; orders.drive=r()%2; orders.offscreen={GunOffscreen(r()%3),GunOffscreen(r()%3)};
+        const bool lossy=r()%6==0,careless=r()%4==0; const unsigned pace=1+r()%4; uint64_t started=0,wait=0; std::array<unsigned,2> before{};
+        const auto present=[&] { std::array<bool,kGunPlayers> p{}; const auto s=rack.status(); for(unsigned n=0;n<kGunPlayers;++n) p[n]=s.players[n].plays(); return p; };
+        const auto step=[&](uint64_t by) {
+            now+=by;
+            for(auto& [gid,g]:guns) if(!g.line.empty() && now>=g.line.front().second) {   // the command at the head of the line is through
+                const auto command=g.line.front().first; g.line.pop_front(); if(!g.line.empty()) g.line.front().second=now+(command.reads.empty() ? 100 : 160)*ms;
+                bool ok=g.plugged;
+                CHECK(g.number<kGunPlayers);
+                if(ok && !command.reads.empty()) { const bool lost=lossy && r()%8==0; g.calibrating.take(command.reads,g.mouse,lost ? r()%command.reads.size() : ~size_t(0)); ok=!lost; }
+                else if(ok) {
+                    CHECK(lossy || !g.calibrating.open);   // a cancel can get lost too
+                    if(command.text=="ZM" || command.text=="ZJ") {
+                        g.mouse=command.text=="ZM"; GunReport blank; blank.mode=g.mouse ? GunMode::controller : GunMode::mouse; blank.blank=blank.off=true; rack.report(gid,blank,now);
+                    } else if(command.text=="ZA" || command.text=="ZB") g.reload=command.text;
+                    else { CHECK(command.text=="ZS" || command.text=="ZX"); g.driven=command.text=="ZS"; }
+                }
+                if(command.turn) c.finished(*command.turn,ok,now);
+            }
+            const auto queue=[&](const GunCommand& command) { auto& line=guns.at(command.id).line; if(line.empty()) line.push_back({command,now+(command.reads.empty() ? 100 : 160)*ms}); else line.push_back({command,0}); };
+            for(const auto& o:c.tick(now,present())) {
+                const auto command=rack.carry_out(o);
+                if(command && command->id) queue(*command); else if(command && command->turn) c.finished(*command->turn,false,now);
+            }
+            auto now_orders=orders; if(c.active()) { now_orders.drive=false; now_orders.recoil=true; }
+            for(const auto& command:rack.tick(now,now_orders)) queue(command);
+        };
+        for(int i=0;i<200;++i) step(10*ms);
+        for(const auto& [gid,g]:guns) if(g.number<kGunPlayers) CHECK(!g.mouse && g.reload==(orders.offscreen[g.number]==GunOffscreen::aim ? "ZA" : "ZB"));
+        const auto playing=present(); c.start(playing,now); started=now; CHECK(c.active()==(playing[0] || playing[1]));
+        unsigned last=0; bool cancelled=false;
+        while(c.active()) {
+            CHECK(now-started<250000*ms);
+            const auto& v=c.view();
+            if(v.stage==GunCalibrationStage::aim) { if(v.target) CHECK(v.target==last || v.target==last+1); last=v.target; CHECK(v.seconds<=30); }
+            if(now>=wait) {
+                wait=now+(1+r()%(400*pace))*ms;
+                const unsigned n=r()%5 ? v.player : r()%2;
+                if(r()%8) { if(c.has_mouse(n) || rack.at_rest(n)) c.trigger(n,now); }
+                else if(careless) switch(r()%6) {
+                    case 0: c.cancel(now); cancelled=true; break;
+                    case 1: c.front(n,now); break;
+                    case 2: for(auto& [gid,g]:guns) if(g.number==n && g.plugged) { g.plugged=false; g.line.clear(); g.calibrating.open=false; rack.leave(gid); break; } break;
+                    case 3: wait+=r()%40*1000*ms; break;   // nobody shoots
+                    default: break;
+                }
+            }
+            step((1+r()%20)*ms);
+        }
+        stopped+=cancelled;
+        for(int i=0;i<600;++i) step(10*ms);
+        for(const auto& [gid,g]:guns) {
+            if(g.number>=kGunPlayers) { CHECK(g.line.empty() && !g.calibrating.saves && g.calibrating.reg==0x5A && g.reload.empty()); continue; }
+            const auto result=c.view().results[g.number]; seen.insert(result);
+            if(!g.plugged) continue;
+            CHECK(g.line.empty() && !g.mouse && g.reload==(orders.offscreen[g.number]==GunOffscreen::aim ? "ZA" : "ZB") && g.driven==(orders.drive || !orders.recoil));
+            if(!lossy) { CHECK(!g.calibrating.open && !g.calibrating.cancels); CHECK(g.calibrating.saves==(result==GunCalibrationResult::saved)); }
+            if(!careless && !lossy && pace==1) CHECK(result==GunCalibrationResult::saved);
+        }
+    }
+    for(const auto want:{GunCalibrationResult::saved,GunCalibrationResult::skipped,GunCalibrationResult::timed_out,GunCalibrationResult::unplugged,GunCalibrationResult::failed}) CHECK(seen.contains(want));
+    CHECK(stopped>20);
+    // The hold: only a press of its own, without the stick, and long enough.
+    for(int round=0;round<3000;++round) {
+        GunHold hold; uint64_t at=ms,since=0; bool down=true; unsigned raw=r()%2 ? 4 : 0;
+        for(int i=0;i<60;++i) {
+            const uint64_t by=(1+r()%700)*ms; at+=by; const auto was=raw;
+            if(r()%4==0) raw^=4; const unsigned hat=r()%12==0 ? 1+r()%8 : 0;
+            hold.feed(*parse_gun_report(controller(500,500,raw|(r()%2),hat)),at);
+            if((raw&4) && !(was&4) && i) since=at;
+            if(!(raw&4) || hat) since=0;
+            if(i==0) since=0;
+            down=since!=0; CHECK((hold.progress(at)>=1)==(down && at-since>=kGunHoldTime));
+            if(r()%20==0) { hold.reset(); since=0; if(!(raw&4)) hold.feed(*parse_gun_report(controller(500,500,0)),at); }
+        }
+    }
+    for(unsigned b=0;b<256;++b) for(const unsigned start:{0u,0xB0u,0xFEu}) { Calibrating g; g.reg=start; for(const auto read:gun_calibration_reads(uint8_t(b))) g.read(read); CHECK(g.reg==b); }
 }
-int main() { for(unsigned seed=1;seed<=300;++seed) magazine(seed); parser(); screens(); config(); ammo(); devices(); }
+// The whole way with the game's own threads: held on the title, gun 1 calibrated, gun 2 skipped, and not one press reaches the game.
+void calibration_live() {
+    FakeUsb usb; NativeInput first,second; GunSettings settings; const GunScreen screen{0,0,1000,1000,0,0,1000,1000,1000,1000}; uint64_t one=0,two=0;
+    for(auto* i:{&first,&second}) { i->focus(true); i->context(InputContext::menu); }
+    {
+        LightGunInput guns([&] { return std::make_unique<FakeTransport>(usb); });
+        one=usb.plug(0x5750,false); two=usb.plug(0x5751,false);
+        const auto step=[&] { guns.update({LightGunInput::Player{&first,false},LightGunInput::Player{&second,false}},true,screen,settings); std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+        const auto quiet=[&] { const auto a=first.consume_actions(),b=second.consume_actions(); CHECK(!a.pressed && !b.pressed); };
+        const auto stage=[&] { step(); quiet(); return guns.calibration().view.stage; };
+        CHECK(until([&] { step(); const auto s=guns.status(); return s.players[0].present && s.players[1].present; }));
+        usb.use(one,500,500,0); usb.use(two,500,500,0); for(int i=0;i<700;++i) step(); quiet();
+        guns.offer_calibration(true); step(); CHECK(guns.calibration().offered);
+        usb.use(one,500,500,4); for(int i=0;i<200;++i) { step(); quiet(); } usb.use(one,500,500,0); for(int i=0;i<20;++i) step(); CHECK(guns.calibration().hold==0);   // too short
+        usb.use(one,500,500,4); CHECK(until([&] { step(); quiet(); return guns.take_hold(); })); guns.calibrate(); usb.use(one,500,500,0);
+        CHECK(until([&] { if(stage()!=GunCalibrationStage::ready) return true; usb.use(one,500,500,1); usb.use(one,500,500,0); usb.use(two,500,500,1); usb.use(two,500,500,0); return false; }));
+        CHECK(until([&] { const auto now=stage(); if(now==GunCalibrationStage::aim) { usb.use(one,500,500,1); usb.use(one,500,500,0); } return now==GunCalibrationStage::saving; }));
+        CHECK(until([&] { return stage()==GunCalibrationStage::ready && guns.calibration().view.player==1; }));
+        usb.use(two,500,500,4); CHECK(until([&] { return stage()==GunCalibrationStage::check; })); usb.use(two,500,500,0); CHECK(guns.calibration().view.results[0]==GunCalibrationResult::saved);
+        CHECK(until([&] { stage(); std::lock_guard lock(usb.mutex); return !usb.guns.at(one).mouse; }));
+        usb.use(one,500,500,5); CHECK(until([&] { return stage()==GunCalibrationStage::idle; }));                                  // the front button ends it, and what is held then is no press
+        for(int i=0;i<50;++i) { step(); quiet(); }
+        guns.offer_calibration(false); usb.use(one,500,500,0); step();
+        CHECK(until([&] { usb.use(one,500,500,1); usb.use(one,500,500,0); step(); return first.consume_actions().pressed!=0; }));   // and it plays again
+        std::lock_guard lock(usb.mutex); CHECK(usb.guns.at(one).calibrating.saves==1 && !usb.guns.at(two).calibrating.saves && usb.guns.at(two).calibrating.reg==0x5A);
+    }
+}
+}
+int main() { for(unsigned seed=1;seed<=300;++seed) magazine(seed); parser(); screens(); config(); ammo(); devices(); calibration(); calibration_live(); }

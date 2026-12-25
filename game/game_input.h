@@ -11,6 +11,7 @@ InputSample game_input_sample(const ppc::Ctx&,const InputSample&);
 void game_input_init(NativeInput*,bool trace=false,NativeInput* second=nullptr);
 // Any thread. A player with a light gun: an empty weapon does not reload by itself, it clicks until the player reloads. Never in network play or a deterministic run (the guest sees it).
 void game_input_set_manual_reload(unsigned player,bool on);
+bool game_input_title();                    // any thread: the title screen that waits for a button shows
 GunAmmo game_input_ammo(unsigned player);   // any thread: a light gun player's weapon as of its last update (known only while game_input_set_manual_reload is on)
 // Auto QTE: the game completes every QTE by itself (button prompts and shakes). In network play every PC must run it with the same value (the host's), set before the first step.
 void game_input_set_auto_qte(bool);

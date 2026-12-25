@@ -73,6 +73,7 @@ std::optional<uc::ActionEvent> take(uc::Action action) {
 }
 std::array<std::atomic<bool>,2> manual_reload{};   // set by the host loop
 std::array<std::atomic<uint64_t>,2> shown_ammo{};   // for the host loop (the light gun's slide and lights, the reload hint): known, reloading, weapon, capacity, left from the top
+std::atomic<bool> title_shown{false};             // for the host loop: the light guns' calibration is offered there
 uint64_t pack(const uc::GunAmmo& a) { return uint64_t(a.known)<<63|uint64_t(a.reloading)<<62|uint64_t(a.weapon&0xFFFF)<<40|uint64_t(std::min(a.capacity,0xFFFFFu))<<20|std::min(a.left,0xFFFFFu); }
 bool ready(const ppc::Ctx& c,uint32_t expected_actor) {
     if(!current_requests() || actor!=expected_actor || current_context!=uc::InputContext::gameplay)return false;
@@ -106,6 +107,7 @@ std::shared_ptr<const GameInputSnapshot> game_input_checkpoint() {
 }
 void game_input_restore(const GameInputSnapshot& saved) { active_pad=saved.active; other_pad=saved.other; player=saved.player; auto_qte_state=saved.auto_qte; }
 void game_input_set_manual_reload(unsigned index,bool on) { if(index<manual_reload.size())manual_reload[index]=on; }
+bool game_input_title() { return title_shown.load(std::memory_order_relaxed); }
 GunAmmo game_input_ammo(unsigned index) {
     const uint64_t v=index<shown_ammo.size() ? shown_ammo[index].load(std::memory_order_relaxed) : 0;
     return {bool(v>>63),bool(v>>62&1),uint32_t(v>>40&0xFFFF),uint32_t(v&0xFFFFF),uint32_t(v>>20&0xFFFFF)};
@@ -181,6 +183,7 @@ static InputSample game_input_sample_unfiltered(const ppc::Ctx& c,const InputSam
     const bool auto_qte=auto_qte_on;
     if(auto_qte && player==0) { auto_qte_state.shown=auto_qte_state.seen; auto_qte_state.seen=0; ++auto_qte_state.beat; }
     if(player==0) {
+        title_shown.store(state.ui_valid && state.ui_states[0]==2,std::memory_order_relaxed);
         test_state_publish(state,uint8_t(context));
         test_state_apply_god(const_cast<ppc::Ctx&>(c),state);
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "gun_calibration.h"
 #include "light_gun.h"
 #include <string>
 namespace uc {
@@ -17,7 +18,8 @@ struct GunStatus {
     bool same_number=false;   // two guns set to the same player: the second is not used
     bool operator==(const GunStatus&) const=default;
 };
-struct GunCommand { uint64_t id=0; std::string text; unsigned player=0; bool operator==(const GunCommand&) const=default; };
+// reads: calibration bytes go this way, not over the serial port (common/gun_calibration.h); text then only names them. turn: the calibration waits for the answer to this one.
+struct GunCommand { uint64_t id=0; std::string text; unsigned player=0; std::vector<GunRead> reads{}; std::optional<unsigned> turn{}; bool operator==(const GunCommand&) const=default; };
 // The weapon in a player's hands. known: the game has said so; reloading: the shots are on their way, the gun keeps showing what it shows.
 struct GunAmmo { bool known=false,reloading=false; uint32_t weapon=0,left=0,capacity=0; bool operator==(const GunAmmo&) const=default; };
 struct GunOrders {
@@ -43,6 +45,12 @@ public:
     std::vector<GunCommand> tick(uint64_t now_ns,const GunOrders&);   // at most one command per gun and call
     std::vector<GunCommand> closing() const;      // the game ends: the slide is let go, the gun drives itself again, and one that was seen as a mouse before the first command becomes one again
     GunStatus status() const;
+    // Calibration: which player this gun is (nullopt for one the game does not use).
+    std::optional<unsigned> number(uint64_t id) const;
+    bool at_rest(unsigned player) const;          // it drives its slide by itself and has been told everything else: it may be taken
+    // What the calibration asks for, as a command (none for `back`). From `mouse` to `back` it has the gun: tick() sends that gun nothing and what it reports changes nothing; then
+    // controller mode and all its settings are sent again.
+    std::optional<GunCommand> carry_out(const GunCalibrationOrder&);
 private:
     struct Gun {
         uint64_t id=0; unsigned number=0; bool readable=true;
@@ -53,6 +61,7 @@ private:
         bool cleared=false;                       // ZX was sent once: a game that crashed may have left the gun under its control, without recoil
         bool driven=false,locked=false;           // ZS was sent; Z0 was the last word about the slide
         std::optional<GunAmmo> shown;             // what the lights say
+        bool taken=false,returned=false;          // take(); given back and not a controller again yet
     };
     struct Lock { uint64_t from=0,to=0; };        // to=0: still locked
     uint64_t locked_time(unsigned player,uint64_t now_ns);   // within the last kGunLockSpan

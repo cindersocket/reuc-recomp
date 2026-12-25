@@ -14,6 +14,8 @@ LightGunInput::LightGunInput(Opener opener) : opener_(std::move(opener)) {
     for(unsigned n=0;n<kGunPlayers;++n) senders_[n]=std::thread([this,n] { send(n); });
 }
 LightGunInput::~LightGunInput() {
+    cancel_calibration();
+    while(calibrating()) std::this_thread::sleep_for(std::chrono::milliseconds(10));   // a gun that is saving gets its three seconds
     { std::lock_guard lock(mutex_); for(auto& command:rack_.closing()) if(command.player<kGunPlayers) commands_[command.player].push_back(std::move(command)); stop_=true; }
     wake_.notify_all();
     for(auto& sender:senders_) sender.join();   // each sends what is left while the reader still keeps the devices
@@ -30,16 +32,19 @@ void LightGunInput::read() {
     for(;;) {
         events.clear();
         transport->poll(events,20);
-        const uint64_t now=now_ns();
         std::unique_lock lock(mutex_);
+        const uint64_t now=now_ns();
         if(stop_ && !transport_) break;              // the sender is done with it
         for(const auto& event:events) switch(event.kind) {
             case GunEvent::Kind::arrived: rack_.arrive(event.id,event.vendor,event.product,event.readable,now); break;
-            case GunEvent::Kind::left: rack_.leave(event.id); break;
+            case GunEvent::Kind::left: if(const auto n=rack_.number(event.id)) pressed_[*n]=0; rack_.leave(event.id); break;
             case GunEvent::Kind::report:
-                if(const auto report=parse_gun_report(event.report)) if(const auto player=rack_.report(event.id,*report,now)) {
-                    if(reports_.size()>=8192) reports_.clear();   // the main loop has stood still for seconds
-                    reports_.push_back({*player,*report,now});
+                if(const auto report=parse_gun_report(event.report)) {
+                    calibration_report(event.id,*report,now);
+                    if(const auto player=rack_.report(event.id,*report,now)) {
+                        if(reports_.size()>=8192) reports_.clear();   // the main loop has stood still for seconds
+                        reports_.push_back({*player,*report,now});
+                    }
                 }
                 break;
         }
@@ -48,10 +53,13 @@ void LightGunInput::read() {
     }
 }
 void LightGunInput::order(uint64_t now) {
-    auto commands=rack_.tick(now,orders_);
-    if(commands.empty()) return;
-    for(auto& command:commands) commands_[command.player].push_back(std::move(command));
-    wake_.notify_all();
+    bool any=false;
+    const auto queue=[&](GunCommand command) { any=true; commands_[command.player].push_back(std::move(command)); };
+    for(const auto& o:calibration_.tick(now,usable())) if(auto command=rack_.carry_out(o)) queue(std::move(*command));
+    GunOrders orders=orders_;
+    if(calibration_.active()) { orders.drive=false; orders.recoil=true; }   // the guns have their slides to themselves, as the maker's program finds them
+    for(auto& command:rack_.tick(now,orders)) queue(std::move(command));
+    if(any) wake_.notify_all();
 }
 void LightGunInput::ammo(bool drive,const std::array<GunAmmo,kGunPlayers>& ammo) { std::lock_guard lock(mutex_); orders_.drive=drive; orders_.ammo=ammo; }
 void LightGunInput::send(unsigned player) {
@@ -65,15 +73,45 @@ void LightGunInput::send(unsigned player) {
         if(!transport) continue;
         lock.unlock();
         bool sent=false;
-        const unsigned tries=command.text>="Z1" && command.text<="Z5" ? 1 : 5;   // a kick that comes late is worse than none
+        const unsigned tries=!command.reads.empty() || (command.text>="Z1" && command.text<="Z5") ? 1 : 5;   // a kick that comes late is worse than none
         for(unsigned attempt=0;attempt<tries && !sent;++attempt) {   // the serial port appears a moment after the gun, and another program may have it open
-            sent=transport->command(command.id,command.text);
+            sent=command.reads.empty() ? transport->command(command.id,command.text) : transport->calibrate(command.id,command.reads);
             if(!sent && stop_) break;
             if(!sent) std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
-        std::fprintf(stderr,"[lightgun] gun %u: command %s %s\n",player+1,command.text.c_str(),sent ? "sent" : "not sent");
+        std::fprintf(stderr,"[lightgun] gun %u: %s %s %s\n",player+1,command.reads.empty() ? "command" : "calibration",command.text.c_str(),sent ? "sent" : "not sent");
         lock.lock();
+        if(command.turn) calibration_.finished(*command.turn,sent,now_ns());
     }
+}
+std::array<bool,kGunPlayers> LightGunInput::usable() const {
+    const auto status=rack_.status(); std::array<bool,kGunPlayers> out{};
+    for(unsigned n=0;n<kGunPlayers;++n) out[n]=status.players[n].plays();
+    return out;
+}
+void LightGunInput::calibration_report(uint64_t id,const GunReport& r,uint64_t now) {
+    const auto n=rack_.number(id);
+    if(!n) return;
+    const uint32_t pressed=r.buttons&~pressed_[*n];
+    pressed_[*n]=r.buttons;
+    if(r.aimed) { pointed_[*n]=r; pointed_at_[*n]=now; } else if(r.off) pointed_at_[*n]=0;
+    if((pressed&1) && (calibration_.has_mouse(*n) || rack_.at_rest(*n))) calibration_.trigger(*n,now);
+    if(r.mode==GunMode::controller && (pressed&(1u<<unsigned(GunButton::front)))) calibration_.front(*n,now);
+}
+void LightGunInput::calibrate(bool room) {
+    std::lock_guard lock(mutex_);
+    if(calibration_.active()) return;
+    pointed_at_.fill(0);
+    if(room) calibration_.start(usable(),now_ns()); else calibration_.no_room(now_ns());
+}
+void LightGunInput::cancel_calibration() { std::lock_guard lock(mutex_); calibration_.cancel(now_ns()); }
+LightGunInput::Calibration LightGunInput::calibration() const {
+    std::lock_guard lock(mutex_);
+    Calibration out; out.view=calibration_.view(); const uint64_t now=now_ns();
+    for(unsigned n=0;n<kGunPlayers;++n) { out.aim[n]={pointed_[n].x,pointed_[n].y}; out.aimed[n]=pointed_at_[n] && now-pointed_at_[n]<1500000000; }   // a gun that sees no screen stops reporting
+    out.offered=offered_ && !calibration_.active();
+    for(const auto& hold:hold_) out.hold=std::max(out.hold,hold.progress(now));
+    return out;
 }
 GunStatus LightGunInput::status() const { std::lock_guard lock(mutex_); return rack_.status(); }
 void LightGunInput::inject(unsigned player,const GunReport& report,uint64_t ns) {
@@ -103,13 +141,27 @@ void LightGunInput::deliver(unsigned n,const Player& player,const GunScreen& scr
     out_.clear();
 }
 void LightGunInput::update(std::array<Player,kGunPlayers> players,bool active,const GunScreen& screen,const GunSettings& settings,const std::function<Player()>& joining) {
-    std::deque<Timed> reports; GunStatus status;
+    std::deque<Timed> reports; GunStatus status; bool calibrating=false;
     {
         std::lock_guard lock(mutex_);
         reports.swap(reports_); orders_.offscreen=settings.offscreen; orders_.recoil=settings.recoil; settings_known_=true; status=rack_.status();
         if(!stop_) order(now_ns());   // here too, not only in the reader: the slide should kick with the shot
+        calibrating=calibration_.active();
     }
     const uint64_t now=now_ns();
+    active=active && !calibrating;
+    offered_=offer_ && active && (status.players[0].plays() || status.players[1].plays());
+    if(!offered_) for(auto& hold:hold_) hold.reset();
+    for(auto& item:reports) {   // the front button on the title screen is the calibration's; once taken it stays so until it is let go
+        const uint32_t front=1u<<unsigned(GunButton::front); const unsigned n=item.player;
+        if(offered_) hold_[n].feed(item.report,item.ns);
+        front_taken_[n]=(item.report.buttons&front) && (offered_ || front_taken_[n]);
+        if(front_taken_[n] && players[n].input) item.report.buttons&=~front;
+    }
+    for(unsigned n=0;offered_ && n<kGunPlayers;++n) {
+        if(status.players[n].present && hold_[n].progress(now)<1) continue;
+        hold_done_|=status.players[n].present; hold_[n].reset();
+    }
     out_.clear();
     const auto quiet=[&](unsigned n,NativeInput* input) {   // lets go of what the gun holds in `input`
         state_[n].reset(out_); deliver(n,{input},screen,now);

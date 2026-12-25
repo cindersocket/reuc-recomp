@@ -78,6 +78,7 @@ void SettingsMenu::commit() {
     if(pending_) { const auto next=*pending_; pending_.reset(); live_.apply(next); }
     if(!editor_.capturing() && editor_.bindings()!=live_.bindings()) live_.apply(editor_.bindings());
     if(!p2_editor_.capturing() && p2_editor_.bindings()!=live_.options().player2.bindings) { auto next=live_.options(); next.player2.bindings=p2_editor_.bindings(); live_.apply(next); }   // the second player's table is part of the options
+    if(calibrate_pick_) { calibrate_pick_=false; if(calibrate_guns_) calibrate_guns_(); }
     if(window_pick_) { const bool keep=*window_pick_; window_pick_.reset(); if(window_answer_) window_answer_(keep); }
     if(second_pick_) { const auto pick=*second_pick_; second_pick_.reset(); if(second_command_) second_command_(pick); }   // the answer to the new-device window, or the disconnect button
 }
@@ -148,6 +149,11 @@ void SettingsMenu::light_gun_section(float unit) {
     if(guns.bad_number) problem("gun_bad_number");
     if(guns.same_number) problem("gun_same_number");
     if(guns.players[1].present && second_view_.available && !second_view_.joined) ImGui::TextDisabled("%s",tr("gun_join_note"));
+    ImGui::Dummy({0,6*unit});
+    ImGui::BeginDisabled(!guns.players[0].plays() && !guns.players[1].plays());
+    if(ImGui::Button(tr("gun_cal_button"))) calibrate_pick_=true;
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("%s",tr("gun_cal_note"));
     ImGui::PopTextWrapPos();
     ImGui::Dummy({0,6*unit});
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.75f);

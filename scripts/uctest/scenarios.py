@@ -1,4 +1,5 @@
 """Scenarios: each takes (Game, argparse.Namespace) and returns a result dict; failures raise StepFailed."""
+import time
 from . import steps
 from .menus import TARGETS, screen_of
 
@@ -442,6 +443,69 @@ def lightgun_two(g, args):
             g.wait(lambda f: loads()[player] > before[player], seconds=15, awaited=f"a full magazine for player {player + 1}")
         shot()
     return result
+
+
+def lightgun_calibration(g, args):
+    """The light guns' calibration with simulated guns: offered on the title screen (hold the front button), gun 1 shoots its four targets, gun 2 is skipped, and nothing of it reaches the
+    game; then from the in-game menu, cancelled with Esc. Captures: the offer, the hold, a turn, the targets, the check at the end, the menu's button."""
+    result = {"captures": []}
+    shot = lambda: result["captures"].append(g.capture())
+    IDLE, READY, AIM, SAVING, CHECK = 0, 1, 3, 4, 5   # GunCalibrationStage
+    cal = lambda: g.state()["calibration"]            # asked for: the game stands still meanwhile and sends no frames
+    def until(predicate, what, seconds=12):
+        end = time.monotonic() + seconds
+        while not predicate(now := cal()):
+            if time.monotonic() > end:
+                g.fail(f"no {what}: {now}", what)
+            time.sleep(.03)
+    def stage(wanted, what, player=None):
+        until(lambda c: c["stage"] == wanted and (player is None or c["player"] == player), what)
+    with g.step("skip_movies"):
+        steps.skip_movies(g)
+    with g.step("offer"):
+        g.host_aim(0, 0); g.gun(.45, .45); g.gun(.55, .55, player=1)
+        until(lambda c: c["offered"], "offer on the title screen")
+        time.sleep(1.5); shot()                       # the guns are switched and told their settings
+    with g.step("hold"):
+        g.gun(.45, .45, "front"); time.sleep(.8); shot()
+        g.gun(.45, .45); time.sleep(1.5)
+        if cal()["stage"] != IDLE:
+            g.fail("half a hold started the calibration", "hold")
+        g.gun(.45, .45, "front"); stage(READY, "turn of the first player", player=0)
+        g.gun(.45, .45); time.sleep(.8); shot()
+    with g.step("four_targets"):
+        g.gun(.45, .45, "trigger"); stage(AIM, "first target"); g.gun_mouse()
+        for target, (x, y) in enumerate(((.5, .5), (.1, .1), (.9, .9), (.9, .1))):
+            until(lambda c: c["target"] == target, f"target {target + 1}")
+            shot(); time.sleep(.7)
+            g.gun_mouse(x, y, True); time.sleep(.05); g.gun_mouse(x, y)
+        stage(SAVING, "saving"); shot()
+    with g.step("second_gun_skipped"):
+        stage(READY, "turn of the second player", player=1); time.sleep(.2); shot()
+        g.gun(.6, .6, "front", player=1); stage(CHECK, "check at the end")
+        g.gun(.6, .6, player=1); g.gun(.3, .5); time.sleep(.1); shot()
+        if cal()["results"] != [1, 2]:
+            g.fail(f"results {cal()['results']}, not saved and skipped", "results")
+        g.gun(.3, .5, "front"); stage(IDLE, "end"); g.gun(.3, .5); g.advance(90); shot()
+        if screen_of(g.frame) != "title":
+            g.fail(f"the calibration's buttons left the title screen for {screen_of(g.frame)}", "title")
+    with g.step("from_the_menu"):
+        g.host_key(g.INSERT); g.wait(lambda f: f["menu_open"], seconds=5, awaited="the menu")
+        g.menu_click(*MAC_CONTROLLERS_TAB); g.advance(10); shot()
+        g.menu_click(*CALIBRATE_BUTTON); stage(READY, "turn of the first player", player=0)
+        g.host_key(g.ESCAPE); stage(IDLE, "end after Esc")
+        g.wait(lambda f: f["menu_open"], seconds=5, awaited="the menu again"); shot()
+        g.host_key(g.ESCAPE); g.wait(lambda f: not f["menu_open"], seconds=5, awaited="the menu closed")
+    with g.step("the_game_goes_on"):
+        g.gun(.45, .45); g.advance(20); g.gun_press("trigger", .45, .45, ticks=8)
+        g.wait(lambda f: screen_of(f) != "title", seconds=10, awaited="the trigger's next screen")
+        if cal()["offered"]:
+            g.fail("the calibration is offered outside the title screen", "offer")
+        g.advance(60); shot()
+    return result
+
+
+MAC_CONTROLLERS_TAB, CALIBRATE_BUTTON = (652, 83), (490, 445)   # in a 1280x720 window with the Mac's fonts and two guns connected
 
 
 def coop(g, args):
@@ -1922,6 +1986,7 @@ SCENARIOS["pointer_range"] = pointer_range
 SCENARIOS["damage_draws"] = damage_draws
 SCENARIOS["lightgun_rs3"] = lightgun_rs3
 SCENARIOS["lightgun_two"] = lightgun_two
+SCENARIOS["lightgun_calibration"] = lightgun_calibration
 SCENARIOS["wiimote"] = wiimote
 SCENARIO_PREPARE = {"arc_member": prepare_arc_member, "movie_replace": prepare_movie_replace}   # run before the game starts: writes what the scenario needs; a returned text means 'skip'
 SCENARIO_MOD_SETTINGS = {"inspector_live": {"inspector": {"log_every": 1}}, "randomizer_live": {"randomizer": {"seed": 1, "strength": 100, "start_weapon": True}}}   # stored settings of the mods a scenario installs

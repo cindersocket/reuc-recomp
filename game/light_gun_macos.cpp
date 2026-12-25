@@ -1,6 +1,8 @@
 #include "light_gun_transport.h"
 #include "light_gun.h"
+#include <IOKit/IOCFPlugIn.h>
 #include <IOKit/IOKitLib.h>
+#include <IOKit/usb/IOUSBLib.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
 #include <array>
@@ -92,6 +94,35 @@ public:
         usleep(100000);   // the maker asks for 83 ms between two commands
         std::lock_guard lock(mutex_);
         if(sent && usb_.contains(id) && !ports_.contains(id)) ports_.emplace(id,fd); else ::close(fd);
+        return sent;
+    }
+    // The gun counts requests for its two name strings (the way its maker's calibration program does it). The device is not opened for it: the system's drivers keep reading the trigger.
+    bool calibrate(uint64_t id,const std::vector<GunRead>& reads) override {
+        io_service_t service=0;
+        { std::lock_guard lock(mutex_); if(const auto at=usb_.find(id); at!=usb_.end()) { service=at->second; IOObjectRetain(service); } }
+        if(!service) return false;
+        IOCFPlugInInterface** plugin=nullptr; SInt32 score=0;
+        const auto created=IOCreatePlugInInterfaceForService(service,kIOUSBDeviceUserClientTypeID,kIOCFPlugInInterfaceID,&plugin,&score);
+        IOObjectRelease(service);
+        if(created!=KERN_SUCCESS || !plugin) return false;
+        IOUSBDeviceInterface187** usb=nullptr;
+        (*plugin)->QueryInterface(plugin,CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID187),reinterpret_cast<LPVOID*>(&usb));
+        IODestroyPlugInInterface(plugin);
+        if(!usb) return false;
+        UInt8 maker=0,product=0;
+        (*usb)->USBGetManufacturerStringIndex(usb,&maker); (*usb)->USBGetProductStringIndex(usb,&product);
+        bool sent=maker && product;
+        for(size_t i=0;sent && i<reads.size();++i) {
+            UInt8 buffer[255]; IOUSBDevRequestTO request{};
+            request.bmRequestType=USBmakebmRequestType(kUSBIn,kUSBStandard,kUSBDevice); request.bRequest=kUSBRqGetDescriptor;
+            request.wValue=UInt16(kUSBStringDesc<<8|(reads[i]==GunRead::set ? product : maker));
+            request.wIndex=0x0407;   // macOS answers for US English (0x0409) from memory: only another language reaches the gun
+            request.wLength=sizeof buffer; request.pData=buffer; request.noDataTimeout=request.completionTimeout=500;
+            const auto result=(*usb)->DeviceRequestTO(usb,&request);
+            if(result!=kIOReturnSuccess) { std::fprintf(stderr,"[lightgun] calibration: the gun does not answer (%08x)\n",unsigned(result)); sent=false; }   // never again: a repeat would count twice
+            else usleep(10000);
+        }
+        (*usb)->Release(usb);
         return sent;
     }
 private:

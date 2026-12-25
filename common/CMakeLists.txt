@@ -62,7 +62,7 @@ target_include_directories(uc_coop_roster PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(uc_coop_config STATIC coop_config.cpp)   # the player2 object of config.json
 target_include_directories(uc_coop_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(uc_coop_config PUBLIC uc_gamepad_config)
-add_library(uc_light_gun STATIC light_gun.cpp light_gun_rack.cpp)   # the RS3 light gun as pure logic: reports, players, mode, magazine
+add_library(uc_light_gun STATIC light_gun.cpp light_gun_rack.cpp gun_calibration.cpp)   # the RS3 light gun as pure logic: reports, players, mode, magazine
 target_include_directories(uc_light_gun PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(uc_light_gun_config STATIC light_gun_config.cpp)   # the lightgun object of config.json
 target_include_directories(uc_light_gun_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

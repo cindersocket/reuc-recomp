@@ -51,6 +51,7 @@ public:
     struct HostView { std::vector<DisplayInfo> displays; uint32_t monitor_width=0,monitor_height=0; int confirm=0; bool guns_supported=false; GunStatus guns; bool gun_screen=false; bool operator==(const HostView&) const=default; };
     void set_host_view(const HostView& view) { std::lock_guard lock(second_mutex_); if(!(view==host_state_)) host_state_=view; }
     void set_window_answer(std::function<void(bool keep)> answer) { window_answer_=std::move(answer); }   // from commit()
+    void set_calibrate_guns(std::function<void()> start) { calibrate_guns_=std::move(start); }   // from commit(): the light guns' section has a button for it
     void upscaler_failed(UpscalerKind kind) { failed_.insert(kind); }   // could not start in this process: greyed out, changed in the launcher
     void frame_generation_failed(UpscalerKind kind) { failed_generation_.insert(kind); }
     // This run's DLSS 5 state, asked while the tab is drawn: running now, and why the renderer keeps it off (empty: nothing wrong). The feature report only says what the GPU could do.
@@ -100,6 +101,8 @@ private:
     std::optional<SecondCommand> second_pick_;  // picked by build(), run by commit()
     std::function<void(SecondCommand)> second_command_;
     HostView host_state_,host_view_;            // like second_state_ and second_view_
+    bool calibrate_pick_=false;
+    std::function<void()> calibrate_guns_;
     std::optional<bool> window_pick_;
     std::function<void(bool)> window_answer_;
     float heading_size_=32;   // the menu's title font size, as of the last frame

@@ -7,6 +7,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <utility>
 namespace uc {
 class NativeInput;
 // Where the gun's picture is: the gun aims at the whole monitor (its sensors sit at the monitor's corners), the game may fill only a window of it. All in SDL's points.
@@ -29,11 +30,21 @@ public:
     GunStatus status() const;
     bool playing(unsigned player) const { return fed_[player]!=nullptr; }   // its gun feeds the game now (main thread)
     bool magazine_out(unsigned player) const { return state_[player].magazine_out(); }   // released and not struck home yet (main thread)
+    // Calibration of the guns (common/gun_calibration.h). While it is active they feed no game, whatever update() is told.
+    struct Calibration { GunCalibrationView view; std::array<std::array<float,2>,kGunPlayers> aim{}; std::array<bool,kGunPlayers> aimed{}; bool offered=false; float hold=0; bool operator==(const Calibration&) const=default; };   // aim: 0..1 of the monitor
+    void calibrate(bool room=true);                // starts it for the guns that are there; room=false: the targets cannot be shown, only says so
+    void cancel_calibration();
+    void offer_calibration(bool on) { offer_=on; } // before update(): the title screen shows. Holding the front button starts it then, and that button does nothing else there
+    Calibration calibration() const;
+    bool calibrating() const { std::lock_guard lock(mutex_); return calibration_.active(); }
+    bool take_hold() { return std::exchange(hold_done_,false); }   // held long enough: the caller starts it (main thread)
     uint64_t activity(unsigned player) const { return activity_[player]; }   // counts button presses handed on (main thread)
 private:
     struct Timed { unsigned player; GunReport report; uint64_t ns; };
     void read();
     void send(unsigned player);
+    std::array<bool,kGunPlayers> usable() const;    // with mutex_ held
+    void calibration_report(uint64_t id,const GunReport&,uint64_t now_ns);
     void order(uint64_t now_ns);                    // with mutex_ held: what the guns need now goes to the senders
     void deliver(unsigned player,const Player&,const GunScreen&,uint64_t now_ns);
     Opener opener_;
@@ -46,6 +57,11 @@ private:
     GunTransport* transport_=nullptr;               // under mutex_: null until the reader has it
     std::atomic<bool> stop_{false};
     bool settings_known_=false;                     // under mutex_: no gun is told anything before the first update()
+    GunCalibration calibration_;                    // under mutex_
+    std::array<uint32_t,kGunPlayers> pressed_{};    // under mutex_: the buttons as the guns last reported them, whoever has the guns: what is held when the calibration starts is no press
+    std::array<GunReport,kGunPlayers> pointed_{};   // under mutex_
+    std::array<uint64_t,kGunPlayers> pointed_at_{}; // under mutex_
+    bool offer_=false,offered_=false,hold_done_=false; std::array<GunHold,kGunPlayers> hold_; std::array<bool,kGunPlayers> front_taken_{};   // main thread
     std::array<GunState,kGunPlayers> state_;
     std::array<NativeInput*,kGunPlayers> fed_{};
     std::array<bool,kGunPlayers> present_{};

@@ -26,7 +26,7 @@ std::optional<GunReport> parse_gun_report(std::span<const uint8_t> r) {
         if(r[7]<9) out.stick={dx[r[7]],dy[r[7]]};
         return out;
     }
-    if(r[0]==1 && r.size()>=6) { out.mode=GunMode::mouse; return out; }    // only recognised: in this mode the system has the gun as a mouse
+    if(r[0]==1 && r.size()>=6) { out.mode=GunMode::mouse; out.buttons=r[1]&1; return out; }    // the trigger only, for the calibration: in this mode the system has the gun as a mouse
     if(r[0]==2 && r.size()>=2) { out.mode=GunMode::mouse; return out; }
     return std::nullopt;
 }

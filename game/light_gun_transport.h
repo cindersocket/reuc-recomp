@@ -1,4 +1,5 @@
 #pragma once
+#include "gun_calibration.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -18,6 +19,7 @@ struct GunTransport {
     virtual ~GunTransport()=default;
     virtual void poll(std::vector<GunEvent>& out,unsigned timeout_ms)=0;   // waits for something to happen; always the same thread
     virtual bool command(uint64_t id,std::string_view text)=0;             // another thread than poll()'s; takes about 0.1 s: the gun needs that long before the next command
+    virtual bool calibrate(uint64_t,const std::vector<GunRead>&) { return false; }   // command()'s thread: these reads of the gun's name strings, each once and in this order; stops at the first that fails
 };
 // Called on the reader's thread (the system's device callbacks belong to the thread that asked for them). Null on a system without a transport.
 std::unique_ptr<GunTransport> open_gun_transport();
