@@ -51,7 +51,9 @@ void test_state_publish(const InputProbeSnapshot& s, uint8_t context) {
     latest.magazine = int32_t(s.players[0].weapon_words[3]); latest.life = s.hud_life; latest.view = s.view; latest.view_valid = s.view_valid;
     latest.enemies.clear(); for (uint32_t i = 0; i < s.enemy_count; ++i) latest.enemies.push_back({s.enemies[i].id, s.enemies[i].root, s.enemies[i].head_intact, s.enemies[i].actor_class, s.enemies[i].health});
     latest.player_valid = s.players[0].valid; latest.player_address = s.players[0].address; latest.player_mode = s.players[0].mode_630; latest.player_state = s.players[0].state_794;
-    latest.player2_valid = s.players[1].valid; latest.player2_address = s.players[1].address; latest.player2_magazine = s.players[1].valid ? int32_t(s.players[1].weapon_words[3]) : -1;
+    // A one-player mission has the second player's object too, but its weapon belongs to nobody.
+    const bool second = s.players[1].valid && s.players[1].weapon_words[5] != 0xFFFFFFFF;
+    latest.player2_valid = second; latest.player2_address = s.players[1].address; latest.player2_magazine = second ? int32_t(s.players[1].weapon_words[3]) : -1;
 }
 TestFrameState test_state_latest() { std::lock_guard g(lock); return latest; }
 void test_state_action(const char* name, bool accepted) {

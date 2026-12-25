@@ -27,6 +27,7 @@ int main() {
     CHECK(json.find(R"("magazine":12,"life":0.60,"damage":0.500,"scene":2159931552})")!=std::string::npos);
     CHECK(json.find(R"("view":[1,0,0,10,0,1,0,20,0,0,1,30])")!=std::string::npos);
     CHECK(json.find(R"("enemies":[{"id":160,"cls":2151623520,"root":[500.000,-0.500,1.500],"head":true,"hp":10.0},{"id":161,"cls":2151623520,"root":[497.500,-0.500,-9.000],"head":false,"hp":-5.0}])")!=std::string::npos);
+    s.players[1].weapon_words[5]=0xFFFFFFFF; uc::test_state_publish(s,1); CHECK(!uc::test_state_latest().player2_valid);   // a one-player mission: the object is there, nobody plays it
     uc::TestFrameState none; none.view_valid=false; const auto bare=uc::test_frame_json(none,1,0,0,0,0);
     CHECK(bare.find(R"("view":null)")!=std::string::npos && bare.find(R"("enemies":[])")!=std::string::npos && bare.find(R"("life":-1.00)")!=std::string::npos);
     CHECK(f.menu[1]==1 && json.find(R"("menu":[0,1,0,7])")!=std::string::npos);

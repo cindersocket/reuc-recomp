@@ -326,6 +326,8 @@ def lightgun_rs3(g, args):
     reach_gameplay(g, args.chapter)
     g.set_speed(1)
     result, x, y = {"captures": []}, .42, .5
+    if g.frame["player2"]["valid"]:
+        g.fail("a one-player mission has a second player", "one player")
     shot = lambda: result["captures"].append(g.capture())
     magazine = lambda: g.frame["player"]["magazine"]
     with g.step("aim"):
@@ -445,27 +447,49 @@ def lightgun_two(g, args):
 
 
 def coop(g, args):
-    """Local two-player play through the host-event path: a second player's input ("player": 1) makes the game see a second pad, its Wii Remote pointer moves the second pointer and not
-    the first, its B button fires the second player's weapon and not the first's. The first player keeps playing with its own input."""
-    reach_gameplay(g, args.chapter)
-    g.set_speed(1)
+    """Local two-player play through the host-event path. The second player's Wii Remote ("player": 1)
+    presses a button at the title, which makes the game see a second pad: both choose a character and equipment, the second pointer moves without the first, and B of the second remote
+    fires the second player's weapon and not the first's."""
     g.set_settings(wiimote={"smoothing": 0})   # exact positions for the check
     result = {}
-    with g.step("first_player_alone"):
+    with g.step("skip_movies"):
+        steps.skip_movies(g)
+    for target in ("title_start", "save_slot_1"):
+        with g.step(target):
+            steps.select(g, target)
+    def point(x, y, player):   # the game's pointer at x/y: the window's edge is .8 across and .6 down
+        g.wii_pointer(x / .8, y / .6, player=player); g.advance(3)
+    def until(screen, presses, tries=30):
+        for _ in range(tries):
+            if screen_of(g.frame) == screen:
+                return
+            for x, y, player in presses:
+                point(x, y, player); g.wii_button(8, frames=12, player=player); g.advance(30)
+        if screen_of(g.frame) != screen:
+            g.fail(f"the players do not get from {screen_of(g.frame)} to {screen}", screen)
+    with g.step("second_player_joins"):   # only in the menus: the game takes nobody during a mission
+        g.wii_button(12, frames=3, player=1); g.advance(30)
+    for target in ("scenario_train", "chapter_1"):
+        with g.step(target):
+            steps.select(g, target)
+    with g.step("both_choose"):
+        g.advance(120)
+        until("loadout", [(-.3, -.1, 0), (.3, -.1, 1)])
+        until("start_dialog", [(.625, .4, 0), (.625, .4, 1)])
+        until("mission", [(-.35, .2, 1), (-.35, .2, 0)])
         steps.wait_gameplay(g)
-        if g.frame["player2"]["valid"]:
-            g.fail("a second player exists before anybody joined", "second player before join")
-        g.wii_pointer(.25, -.25); g.advance(3)
+        g.wait(lambda f: f["player2"]["valid"], seconds=20, awaited="a second player in the game")
+    g.set_speed(1)
+    with g.step("pointers_apart"):
+        steps.wait_gameplay(g, stable_ticks=1)
+        point(.2, -.15, 0)
         first = list(g.frame["aim"])
-    with g.step("second_player_joins"):
-        g.wii_button(8, frames=3, player=1); g.advance(30)   # A of the second remote: the join press
-        g.wii_pointer(-.5, .5, player=1); g.advance(3)
+        point(-.4, .3, 1)
         seen = g.frame["aim2"]
         if abs(seen[0] + .4) > .01 or abs(seen[1] - .3) > .01:
-            g.fail(f"the second remote pointed at (-.5, .5) and the second pointer is at {seen}, expected (-.4, .3)", "second pointer")
+            g.fail(f"the second remote pointed at (-.4, .3) and the second pointer is at {seen}", "second pointer")
         if abs(g.frame["aim"][0] - first[0]) > .01 or abs(g.frame["aim"][1] - first[1]) > .01:
             g.fail(f"the first pointer moved with the second player's: {first} -> {g.frame['aim']}", "pointers apart")
-        g.wait(lambda f: f["player2"]["valid"], seconds=20, awaited="a second player in the game")
     with g.step("second_player_fires"):
         steps.wait_gameplay(g, stable_ticks=1)
         before_first, before_second = g.frame["player"]["magazine"], g.frame["player2"]["magazine"]
