@@ -36,7 +36,6 @@ std::string stem_after(const std::string& path, std::string_view prefix, std::st
     auto name = path.substr(prefix.size(), path.size() - prefix.size() - suffix.size());
     return name.find('/') == std::string::npos ? name : std::string{};
 }
-std::function<void(const std::string&,uint64_t)> g_movie_opened;
 void note_area(const std::string& path) {
     std::lock_guard lock(g_m);
     if (auto script = stem_after(path, "Data/script/s", ".arc"); !script.empty()) g_area_script = "s" + script;
@@ -191,7 +190,6 @@ std::string dvd_area() {
     std::lock_guard lock(g_m);
     return "script=" + (g_area_script.empty() ? "-" : g_area_script) + " room=" + (g_area_room.empty() ? "-" : g_area_room) + " movie=" + (g_area_movie.empty() ? "-" : g_area_movie);
 }
-void dvd_on_movie(std::function<void(const std::string&,uint64_t)> opened) { g_movie_opened = std::move(opened); }
 void dvd_log(bool on,bool opens) { g_log = on; g_log_opens = opens; }
 }  // namespace uc
 
@@ -216,7 +214,6 @@ static void open_entry(ppc::Ctx& c, int e, uint32_t fi) {
     }
 #endif
     note_area(path);
-    if (g_movie_opened) if (const auto movie = stem_after(path, "Data/movie/", ".sfd"); !movie.empty()) g_movie_opened(movie, g_fs->length(e));
     if (g_log || g_log_opens) std::fprintf(stderr, "[dvd] open %s\n", path.c_str());
     c.r[3] = 1;
 }

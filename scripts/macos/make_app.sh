@@ -32,14 +32,13 @@ fi
 IDENTITY=org.reuc-recomp.umbrella-chronicles
 codesign --force --sign - "$INSTALL/libSDL3.0.dylib" 2>/dev/null
 codesign --force --sign - --identifier "$IDENTITY" -r="designated => identifier \"$IDENTITY\"" "$INSTALL/uc" 2>/dev/null
-mkdir -p "$INSTALL/data/shaders" "$INSTALL/assets/launcher" "$INSTALL/licenses/SMAA" "$INSTALL/licenses/mimalloc" "$INSTALL/licenses/dav1d" "$INSTALL/licenses/SDL3"
+mkdir -p "$INSTALL/data/shaders" "$INSTALL/assets/launcher" "$INSTALL/licenses/SMAA" "$INSTALL/licenses/mimalloc" "$INSTALL/licenses/SDL3"
 cp -f "$BUILD"/game/data/shaders/*.spv "$INSTALL/data/shaders/"   # data/pipeline_cache.bin, the GPU's own cache, stays
 cp -f "$BUILD/game/data/pipeline_keys.seed" "$ROOT"/project/{identified_sdk,symbols,gx_symbols}.txt "$INSTALL/data/"
 cp -f "$ROOT"/assets/launcher/graphite-{train,brand}.png "$INSTALL/assets/launcher/"   # the compile screen's picture
 cp -f "$ROOT/THIRD_PARTY_NOTICES.md" "$INSTALL/"
 cp -f "$ROOT/third_party/smaa/LICENSE.txt" "$INSTALL/licenses/SMAA/"
 cp -f "$BUILD/_deps/mimalloc-src/LICENSE" "$INSTALL/licenses/mimalloc/"
-cp -f "$BUILD/_deps/dav1d-src/COPYING" "$INSTALL/licenses/dav1d/"
 cp -f "$BUILD/_deps/sdl3-src/LICENSE.txt" "$INSTALL/licenses/SDL3/"
 
 APP="$INSTALL/Umbrella Chronicles.app"

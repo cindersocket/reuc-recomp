@@ -236,7 +236,7 @@ If you unpacked the game into another folder, you will select it in the launcher
 4. Open the **Controls** page if you want to change key bindings or the mouse sensitivity. Playing with a gamepad? Plug it in and open the **Controllers** page: pick the gamepad model if it is not detected right and press **Gamepad** to change its settings. Playing with a light gun? Set **Pointing device** to **Light gun** on the **Controls** page. Using a Wii Remote? Connect it first (see [Light guns and the Wii Remote](docs/lightguns.md)), then open the **Controllers** page and press **Wii Remote**.
 5. Press the red **Singleplayer** button to start the game (**Multiplayer** is next to it).
 
-On the **first start** the launcher runs a short CPU calibration and the game compiles its shaders and pipelines before it shows the picture. It also sharpens the disc's low-resolution logos and letters once, from your own game files, with a small neural network, and keeps them in `data/lettering`. A file of your own in `textures` always wins over them. The movies can be made sharper too, in a separate step: [Sharper movies](docs/sharper-movies.md). The first start takes longer; later starts are faster.
+On the **first start** the launcher runs a short CPU calibration and the game compiles its shaders and pipelines before it shows the picture. It also sharpens the disc's low-resolution logos and letters once, from your own game files, with a small neural network, and keeps them in `data/lettering`. A file of your own in `textures` always wins over them. The first start takes longer; later starts are faster.
 
 Everything the launcher changes is saved at once to `config.json` next to `uc.exe`. Your saves are in the `saves` folder. Do not run the game from a read-only location.
 

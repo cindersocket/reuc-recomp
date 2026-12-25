@@ -110,13 +110,6 @@ std::array<uint8_t,8> wraps(const TextureBindings& bindings) {
 }
 std::array<uint8_t,8> live_texture_wrap{};
 std::shared_ptr<const gx::TexturePixels> live_texture;
-std::function<std::shared_ptr<const gx::TexturePixels>(uint32_t,std::span<const uint8_t,768>)> movie_pictures;
-// At a GXBegin: the movie player's (its object is r28, its draw is recorded into a display list) gets the sharper picture with the number that the movie library
-// gave the current one (+140). Null for every other draw, and when there is none.
-std::shared_ptr<const gx::TexturePixels> movie_picture(ppc::Ctx& c) {
-    if(!movie_pictures || c.lr!=0x801619C8 || replaying) return {};
-    return movie_pictures(ppc::rd32(c,c.r[28]+140),std::span<const uint8_t,768>(c.mem+0x664288,768));   // the movie library's tables for Y, Cb and Cr
-}
 std::array<std::shared_ptr<const gx::TexturePixels>,7> live_texture_maps;
 struct CopyState { std::array<uint8_t,4> color{0,0,0,255}; uint32_t depth=0xFFFFFF; };
 CopyState copy_state;
@@ -166,7 +159,6 @@ struct RecordedDraw {
     uint32_t payload_at=0;   // where the vertex bytes start in the list's recorded bytes (Resource::bytes once the list has ended)
     std::optional<uc::PromptDescription> prompt;
     bool compact=false;
-    std::shared_ptr<const gx::TexturePixels> movie={};   // the sharper picture of a movie, in place of texture 0
 };
 struct Resource {
     std::vector<std::byte> bytes;
@@ -661,7 +653,7 @@ void import_resource(uint32_t address,uint32_t length,gx::State& bindings,gx::Tr
             };
             if(transforms_dirty) { gx::share(import_transforms,transform_state); transforms_dirty=false; }   // a 2 KB memcmp per draw otherwise
             draw.transforms=import_transforms;
-            draw.texture=source->movie ? source->movie : texture(0);
+            draw.texture=texture(0);
             const auto maps=texture_mask(source->shared->material,source->shared->uniforms);
             for(uint32_t map=1;map<8;++map) if(maps&(1u<<map)) {
                 draw.texture_maps[map-1]=texture(map);
@@ -1376,7 +1368,6 @@ std::string gx_state_summary() {   // crash bundle gx.txt: bound arrays (12 = po
     if (recording) add("recorded", recording->input_state);
     return text;
 }
-void gx_set_movie_pictures(std::function<std::shared_ptr<const gx::TexturePixels>(uint32_t,std::span<const uint8_t,768>)> pictures) { movie_pictures=std::move(pictures); }
 GxStats gx_stats() { return {draw_count.load(), vertex_count.load(), submitted.load(), completed.load(), outside_bytes.load(),copies.load(),texture_decodes.load(),geometry_hits.load(),geometry_misses.load(),prompt_annotations.load(),prompt_present.load(),prompt_fallback.load(),texture_evictions.load(),texture_resident.load()}; }
 }
 void hle_GXBegin(ppc::Ctx& c) {
@@ -1394,7 +1385,6 @@ void hle_GXBegin(ppc::Ctx& c) {
             auto shared=recorded_state(c,sdk);
             const size_t expected=gx::encoded_draw_size(shared->state,uint8_t(primitive),uint8_t(vat),uint16_t(count),callsite);
             auto recorded=std::make_unique<RecordedDraw>(RecordedDraw{std::move(shared),callsite,uint8_t(primitive),uint8_t(vat),uint16_t(count),expected});
-            recorded->movie=movie_picture(c);
             recorded->payload_at=uint32_t(recording->bytes.size());   // its vertex bytes are the next `expected` written by gx_fifo_write
             recording->open=recorded.get(); recording->open_left=expected;
             recording->native.geometry.push_back(std::move(recorded));
@@ -1410,7 +1400,6 @@ void hle_GXBegin(ppc::Ctx& c) {
     capture->begin(gx::share(live_state,snapshot(c)), uint8_t(c.r[3]), uint8_t(c.r[4]), uint16_t(c.r[5]), producer(), c.lr ? c.lr - 4 : 0x80284FD0,replaying);
     if(replaying) { known_sdk=sdk; return; }
     live_texture=snapshot_texture(bound_textures[0],palettes);
-    if(auto movie=movie_picture(c)) live_texture=std::move(movie);
     const auto& [material,uniforms]=material_snapshot(c);
     live_material=material; gx::share(live_uniforms,uniforms);
     live_texture_wrap=wraps(bound_textures);
