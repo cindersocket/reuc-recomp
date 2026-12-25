@@ -66,7 +66,11 @@ std::array<unsigned char,65> deck_rumble_report(uint16_t level) {
     report[10]=report[11]=level ? kDeckGainDb : 0;                  // left and right gain in dB
     return report;
 }
-GamepadInput::GamepadInput() { if(!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError()); }
+GamepadInput::GamepadInput() {
+    // The RS3 light guns are controllers too, but LightGunInput has them. SDL must not even ask for their names: a gun that is being calibrated counts such requests.
+    for(const char* hint:{SDL_HINT_JOYSTICK_BLACKLIST_DEVICES,SDL_HINT_HIDAPI_IGNORE_DEVICES}) SDL_SetHint(hint,"0x0483/0x5750,0x0483/0x5751,0x0483/0x5752,0x0483/0x5753");
+    if(!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
+}
 GamepadInput::~GamepadInput() {
     rumble(0,0);
     for(auto& [id,pad]:pads_) {close_hid(pad.hid); SDL_CloseGamepad(pad.handle);}

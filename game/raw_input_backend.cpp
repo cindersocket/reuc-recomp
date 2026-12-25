@@ -1,9 +1,11 @@
 #include "raw_input_backend.h"
 #include "raw_pointer_math.h"
+#include "gun_mouse_win.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <array>
+#include <iterator>
 #include <chrono>
 #include <map>
 #include <mutex>
@@ -45,12 +47,13 @@ public:
         return true;
     }
     std::string status() const override { return {}; }
+    bool replaces_sdl() const override { std::lock_guard lock(mutex_); return !sdl_absolute_ && wants_locked(); }
     bool all_devices() const override { std::lock_guard lock(mutex_); return legacy_off_locked(); }
 private:
     // Windows allows one Raw Input mouse registration per process and the last caller wins: SDL's own (relative mode: a thread with a window of its own) would be replaced and the
     // first player's mouse would go dead. So the backend registers only while SDL reads the cursor's position (light gun mode: SDL has no registration then) or while a pointer
-    // is captured (then every mouse reaches the game through here and SDL's mouse events are ignored). Otherwise the devices are told apart by SDL's own events (CoopSession::sdl_mouse).
-    bool wants_locked() const { return sdl_absolute_ || !captured_.empty(); }
+    // is captured (then every mouse reaches the game through here and SDL's mouse events are ignored), or for some seconds while a light gun may still be a mouse (gun_mouse_win.h). Otherwise the devices are told apart by SDL's own events (CoopSession::sdl_mouse).
+    bool wants_locked() const { return sdl_absolute_ || !captured_.empty() || GunMouse::instance().wanted(); }   // the last: only for the moments a light gun may be a mouse
     bool legacy_off_locked() const { return !captured_.empty() && playing_; }   // playing_: the window has the pointer. The port's menu needs the cursor; the game's own menus and missions do not (a gun would drag the shared cursor and click for the first player)
     static bool hook(void* self,MSG* message) {
         auto* backend=static_cast<RawInputBackend*>(self);
@@ -66,6 +69,7 @@ private:
         registered_=RegisterRawInputDevices(&device,1,sizeof device)!=FALSE;
     }
     void device_removed(uint64_t id) {
+        std::erase_if(guns_,[id](const auto& gun) { return uint64_t(uint32_t(uintptr_t(gun.first)))==id; });   // Windows may give the number to another device
         std::lock_guard lock(mutex_);
         for(const auto button:held_[id]) { PointerEvent release; release.kind=PointerEvent::Kind::button; release.device=id; release.button=button; release.down=false; queue_.push_back(release); }
         held_.erase(id); captured_.erase(id); gone_.push_back(id);
@@ -80,6 +84,12 @@ private:
         const RAWMOUSE& mouse=input->data.mouse;
         if((mouse.ulExtraInformation&0xFFFFFF00)==kTouchOrPen) return;
         const uint64_t id=uint64_t(uint32_t(uintptr_t(input->header.hDevice)));
+        if(const auto gun=gun_of(input->header.hDevice)) {
+            const USHORT f=mouse.usButtonFlags; uint8_t pressed=0,released=0;
+            static constexpr USHORT kDown[]={RI_MOUSE_LEFT_BUTTON_DOWN,RI_MOUSE_RIGHT_BUTTON_DOWN,RI_MOUSE_MIDDLE_BUTTON_DOWN,RI_MOUSE_BUTTON_4_DOWN,RI_MOUSE_BUTTON_5_DOWN};
+            for(unsigned b=0;b<std::size(kDown);++b) { if(f&kDown[b]) pressed|=uint8_t(1u<<b); if(f&(kDown[b]<<1)) released|=uint8_t(1u<<b); }   // each RI_..._UP is the bit after its RI_..._DOWN
+            if(GunMouse::instance().feed(gun,(mouse.usFlags&MOUSE_MOVE_ABSOLUTE)!=0,mouse.lLastX,mouse.lLastY,pressed,released)) return;
+        }
         std::vector<PointerEvent> events;
         if(mouse.usFlags&MOUSE_MOVE_ABSOLUTE) {
             if(const auto at=absolute_position(mouse)) { PointerEvent event; event.kind=PointerEvent::Kind::absolute; event.device=id; event.x=(*at)[0]; event.y=(*at)[1]; events.push_back(event); }
@@ -102,6 +112,13 @@ private:
             queue_.push_back(event);
         }
     }
+    uint16_t gun_of(HANDLE device) {   // the light gun's product number, 0 for any other mouse
+        const auto [at,fresh]=guns_.try_emplace(device,uint16_t(0));
+        if(!fresh) return at->second;
+        wchar_t name[512]{}; UINT size=UINT(std::size(name));
+        if(GetRawInputDeviceInfoW(device,RIDI_DEVICENAME,name,&size)!=UINT(-1)) at->second=gun_product_of(std::wstring_view(name)).value_or(0);
+        return at->second;
+    }
     std::optional<std::array<float,2>> absolute_position(const RAWMOUSE& mouse) const {
         PixelRect desktop;
         if(mouse.usFlags&MOUSE_VIRTUAL_DESKTOP) desktop={GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CXVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN)};
@@ -115,7 +132,8 @@ private:
     std::vector<PointerEvent> queue_; std::vector<uint64_t> gone_;
     std::map<uint64_t,std::set<uint8_t>> held_;
     std::set<uint64_t> captured_; bool sdl_absolute_=false,playing_=false;
-    bool registered_=false;   // main thread only
+    std::map<HANDLE,uint16_t> guns_;   // main thread only, like what follows
+    bool registered_=false;
     std::chrono::steady_clock::time_point next_register_{};
 };
 }

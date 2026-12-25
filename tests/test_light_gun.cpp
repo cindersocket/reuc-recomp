@@ -2,14 +2,21 @@
 #include "check.h"
 #include "display_choice.h"
 #include "light_gun_config.h"
+#include "gun_mouse_win.h"
 #include "light_gun_input.h"
+#ifndef _WIN32
+#include "light_gun_sysfs.h"
+#endif
 #include "native_input.h"
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <random>
 #include <set>
+#include <utility>
 using namespace uc;
 namespace {
 constexpr uint64_t ms=1000000;
@@ -431,7 +438,74 @@ void hard_ends() {
     CHECK(ticks(4000).empty() && ticks(3000)==before); rack.carried(7,true,now); CHECK(rack.status().players[0].problem==GunProblem::none);
 }
 }
+#ifndef _WIN32
+// A random tree like Linux's /sys, with hubs, other devices and half-built guns, against what was put into it.
+void sysfs_tree() {
+    namespace fs=std::filesystem;
+    std::mt19937 random(575);
+    const auto pick=[&](unsigned n) { return unsigned(random()%n); };
+    const auto root=fs::temp_directory_path()/("uc_gun_sysfs_"+std::to_string(std::random_device{}()));
+    const auto put=[](const fs::path& at,const std::string& text) { std::ofstream(at,std::ios::binary)<<text; };
+    for(unsigned round=0;round<60;++round) {
+        fs::remove_all(root); fs::create_directories(root/"links");
+        struct Want { unsigned bus,address,product,maker,name; std::string hidraw,tty; }; std::map<std::string,Want> wanted;
+        std::vector<std::pair<std::string,fs::path>> places{{"1",root/"devices"/"usb1"},{"2",root/"devices"/"usb2"}};
+        for(const auto& [name,path]:places) fs::create_directories(path);
+        unsigned node=0;
+        for(unsigned device=0,count=pick(7);device<count;++device) {
+            const auto [parent,where]=places[pick(unsigned(places.size()))];
+            const std::string name=parent+(parent.size()==1 ? "-" : ".")+std::to_string(device+1); const auto at=where/name;
+            fs::create_directories(at);
+            const bool gun=pick(3)!=0; const unsigned product=gun ? 0x5750+pick(4) : pick(2) ? 0x5740 : 0x5754;
+            char hex[8]; std::snprintf(hex,sizeof hex,"%04x",product);
+            Want want{unsigned(parent[0]-'0'),device+2,product,pick(4),pick(4),{},{}};
+            put(at/"idVendor","0483\n"); put(at/"idProduct",std::string(hex)+"\n"); put(at/"busnum",std::to_string(want.bus)+"\n"); put(at/"devnum",std::to_string(want.address)+"\n");
+            std::string descriptor(60,char(0)); descriptor[0]=18; descriptor[1]=1; descriptor[14]=char(want.maker); descriptor[15]=char(want.name); put(at/"descriptors",descriptor);
+            if(pick(4)) { want.hidraw="hidraw"+std::to_string(++node); fs::create_directories(at/(name+":1.0")/"0003:0483:5750.0001"/"hidraw"/want.hidraw); }
+            fs::create_directories(at/(name+":1.0")/"0003:0483:5750.0001"/"input"/"input7"/"event3");
+            fs::create_directory_symlink(where,at/(name+":1.0")/"subsystem");
+            if(const unsigned kind=pick(3)) {
+                want.tty=(kind==1 ? "ttyACM" : "ttyUSB")+std::to_string(++node);
+                fs::create_directories(kind==1 ? at/(name+":1.1")/"tty"/want.tty : at/(name+":1.2")/want.tty/"tty"/want.tty);
+            }
+            fs::create_directory_symlink(at,root/"links"/name); fs::create_directory_symlink(at/(name+":1.0"),root/"links"/(name+":1.0"));
+            places.push_back({name,at});   // what comes next may hang behind it
+            if(gun) wanted[name]=want;
+        }
+        const auto found=scan_gun_nodes(root/"links");
+        CHECK(found.size()==wanted.size());
+        for(const auto& gun:found) {
+            const auto at=wanted.find(gun.device.filename().string()); CHECK(at!=wanted.end()); const Want& want=at->second;
+            CHECK(gun.vendor==kGunVendor && gun.product==want.product && gun.bus==want.bus && gun.address==want.address);
+            CHECK(gun.maker_string==want.maker && gun.product_string==want.name && gun.hidraw==want.hidraw && gun_serial_port(gun.device)==want.tty);
+        }
+    }
+    fs::remove_all(root);
+    CHECK(scan_gun_nodes(root).empty());
+}
+#endif
+// What Windows makes of the gun's mouse reports, turned back: the same reports as the gun sent.
+void windows_mouse() {
+    std::mt19937 random(1); auto& mouse=GunMouse::instance();
+    CHECK(!mouse.feed(0x5750,true,1,1,1,0) && mouse.take().empty() && !mouse.wanted());
+    mouse.claim(0x5750,true); mouse.claim(0x5751,true); CHECK(!mouse.wanted()); mouse.listen(0x5751,std::chrono::seconds(60)); CHECK(mouse.wanted());
+    std::array<uint8_t,2> held{};
+    for(unsigned i=0;i<20000;++i) {
+        const unsigned n=random()%2; const uint8_t now=uint8_t(random()%8),before=std::exchange(held[n],now); const unsigned x=random()%1024,y=random()%768;
+        const long up=long(random()%2)*32767;   // rounded down or to the nearest
+        CHECK(mouse.feed(uint16_t(0x5750+n),true,(long(x)*65535+up*1023/65535)/1023,(long(y)*65535+up*767/65535)/767,uint8_t(now&~before),uint8_t(before&~now)));
+        const auto got=mouse.take(); CHECK(got.size()==1 && got[0].product==0x5750+n);
+        const std::array<uint8_t,6> sent{1,now,uint8_t(x),uint8_t(x>>8),uint8_t(y),uint8_t(y>>8)};
+        CHECK(got[0].bytes==sent);
+    }
+    mouse.claim(0x5751,false); CHECK(!mouse.wanted() && !mouse.feed(0x5751,true,0,0,0,0));
+    CHECK(gun_product_of(L"\\\\?\\hid#vid_0483&pid_5751&mi_00&col01#8")==0x5751 && !gun_product_of(L"VID_0483&PID_5754") && !gun_product_of(L"VID_0483&PID_575") && !gun_product_of(L""));
+}
 int main() {
+    windows_mouse();
+#ifndef _WIN32
+    sysfs_tree();
+#endif
     std::thread waits[]={std::thread(devices),std::thread(calibration_live),std::thread(hard_ends)};   // these run in real time, each with guns of its own
     for(unsigned seed=1;seed<=300;++seed) magazine(seed);
     parser(); screens(); config(); ammo(); calibration();

@@ -138,13 +138,20 @@ void SettingsMenu::light_guns_tab(float unit) {
     auto options=current(); auto& gun=options.light_gun; const auto& guns=host_view_.guns;
     ImGui::Dummy({0,8*unit});
     ImGui::PushTextWrapPos(0);
+#ifdef __APPLE__
+    constexpr const char* kGunNoAccess="gun_no_access";
+#elif defined(_WIN32)
+    constexpr const char* kGunNoAccess="gun_no_access_windows";
+#else
+    constexpr const char* kGunNoAccess="gun_no_access_linux";
+#endif
     const auto problem=[&](const char* key) { ImGui::PushStyleColor(ImGuiCol_Text,{1,.52f,.52f,1}); ImGui::TextWrapped("%s",tr(key)); ImGui::PopStyleColor(); };
     for(unsigned n=0;n<kGunPlayers;++n) {
         const auto& link=guns.players[n];
         const char* state=!link.present ? "gun_none" : link.problem!=GunProblem::none || link.mode==GunMode::mouse ? "gun_not_ready" : "gun_ready";
         ImGui::TextWrapped("%s: %s",tr(n ? "gun_player_2" : "gun_player_1"),tr(state));
         if(link.present && link.problem==GunProblem::switch_failed) problem("gun_switch_failed");
-        if(link.present && link.problem==GunProblem::no_access) problem("gun_no_access");
+        if(link.present && link.problem==GunProblem::no_access) problem(kGunNoAccess);
         if(link.present && link.problem==GunProblem::no_commands) problem("gun_no_commands");
     }
     if(guns.bad_number) problem("gun_bad_number");

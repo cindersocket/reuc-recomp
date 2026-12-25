@@ -1,5 +1,6 @@
 #include "evdev_scan.h"
 #include <algorithm>
+#include <cstdlib>
 #include <dirent.h>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,7 @@ std::vector<EvdevNode> scan_evdev_nodes() {
         const std::string unique=evdev_group_key(ignored ? std::string{} : parent.generic_string(),first_line(base+"phys"));
         node.caps=evdev_caps_from_sysfs(first_line(base+"name"),unique,first_line(base+"capabilities/key"),first_line(base+"capabilities/rel"),
                                         first_line(base+"capabilities/abs"),first_line(base+"properties"),sizeof(long)*8);
+        node.vendor=uint16_t(std::strtoul(first_line(base+"id/vendor").c_str(),nullptr,16)); node.product=uint16_t(std::strtoul(first_line(base+"id/product").c_str(),nullptr,16));
         node.role=classify_evdev(node.caps);
         nodes.push_back(std::move(node));
     }

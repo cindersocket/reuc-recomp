@@ -22,6 +22,7 @@ public:
     // True while the backend hands over every pointer device, not only the captured ones (Windows: capturing takes the legacy mouse messages away from everybody): the caller then
     // ignores the mouse events SDL still delivers and feeds the first player's pointer from poll() as well.
     virtual bool all_devices() const { return false; }
+    virtual bool replaces_sdl() const { return all_devices(); }   // SDL's own reading of the mouse is out of action: the caller has it start anew once this ends (Windows)
     // Once per loop: whether SDL is reading the pointer as the cursor's position (light gun mode) and whether the window has the pointer (the port's menu is closed; the game's
     // own menus count: they read the pointer like a mission does). Windows needs both: SDL's own mouse reading (relative mode) must not be replaced by ours unless a pointer is
     // captured, and the legacy mouse messages are only taken away while the window has the pointer (the port's menu needs the cursor; otherwise any gun would move it).

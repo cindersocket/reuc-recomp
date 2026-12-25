@@ -1,0 +1,7 @@
+# Retro Shooter RS3 Reaper light guns: lets whoever sits at the computer use them (docs/lightguns.md).
+#   sudo cp 70-uc-lightgun.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+# Then unplug the guns and plug them in again. The number in the name matters: the tag has to be set before 73-seat-late.rules.
+# hidraw: aim and buttons. tty: recoil, lights and the mode switch. usb: calibration. ModemManager would send its own commands to the serial port.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0483", ATTR{idProduct}=="575[0-3]", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="575[0-3]", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="575[0-3]", ENV{ID_MM_DEVICE_IGNORE}="1", TAG+="uaccess"

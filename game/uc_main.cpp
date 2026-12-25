@@ -1476,7 +1476,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                            options.pointer==uc::PointerMode::absolute,SDL_GetTicksNS(),
                            {SDL_GetWindowID(window.get()),uint32_t(std::max(0,coop_width)),uint32_t(std::max(0,coop_height)),SDL_GetWindowPixelDensity(window.get())}});
 #ifdef _WIN32
-                const bool all_mice=pointer_backend && pointer_backend->all_devices();   // the backend took the legacy mouse messages and SDL's own reading with them: when it lets go, SDL's relative mode registers its own again
+                const bool all_mice=pointer_backend && pointer_backend->replaces_sdl();   // the backend took the legacy mouse messages and SDL's own reading with them: when it lets go, SDL's relative mode registers its own again
                 if(coop_all_mice && !all_mice) { capture_pointer(false); capture_pointer(!host_keys.menu_open); }
                 coop_all_mice=all_mice;
 #endif
@@ -1633,6 +1633,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     const auto on=SDL_GetDisplayForWindow(window.get());
                     if(on && SDL_GetDisplayBounds(on,&bounds) && SDL_GetWindowPosition(window.get(),&x,&y) && SDL_GetWindowSize(window.get(),&w,&h))
                         screen={float(bounds.x),float(bounds.y),float(bounds.w),float(bounds.h),float(x),float(y),float(w),float(h),uint32_t(std::max(1,width)),uint32_t(std::max(1,height))};
+                    if(SDL_GetWindowFlags(window.get())&SDL_WINDOW_FULLSCREEN) { screen.window_x=screen.display_x; screen.window_y=screen.display_y; screen.window_w=screen.display_w; screen.window_h=screen.display_h; }   // Wayland never tells where a window is
                     gun_view=screen;
                     if(controlled) { gun_view.display_x=gun_view.window_x; gun_view.display_y=gun_view.window_y; gun_view.display_w=gun_view.window_w; gun_view.display_h=gun_view.window_h; }   // a test's window is never the whole monitor
                     const auto guns=light_guns->status();

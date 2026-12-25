@@ -105,7 +105,7 @@ def package_tree(build_dir, out_dir):
     for target, source in parts.items():
         (out / target).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, out / target)
-    for script in ("uc-launcher.sh", "uc.sh"):   # the Steam entry (starts the launcher) and the game's start script (the launcher runs it); sh needs LF, git on Windows may check out CRLF
+    for script in ("uc-launcher.sh", "uc.sh", "70-uc-lightgun.rules"):   # the Steam entry (starts the launcher) and the game's start script (the launcher runs it); sh needs LF, git on Windows may check out CRLF
         (out / script).write_bytes((Path(__file__).with_name(script)).read_bytes().replace(b"\r\n", b"\n"))
     shutil.copytree(build / "game" / "data", out / "data")
     return out

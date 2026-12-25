@@ -1,5 +1,7 @@
 #include "evdev_backend.h"
 #include "evdev_scan.h"
+#include "light_gun.h"
+#include "light_gun_sysfs.h"
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
@@ -33,7 +35,8 @@ public:
 private:
     struct Device { int fd=-1; uint64_t id=0; EvdevCaps caps; PointerState state; std::set<uint8_t> held; };
     void rescan(std::vector<PointerEvent>& out,std::vector<uint64_t>& removed) {
-        const auto nodes=scan_evdev_nodes();
+        auto nodes=scan_evdev_nodes();
+        std::erase_if(nodes,[](const EvdevNode& node) { return gun_player(node.vendor,node.product) && gun_readable(node.vendor,node.product); });   // LightGunInput has it: no mouse of any player
         std::set<int> present;
         for(const auto& node:nodes) present.insert(node.index);
         for(auto at=devices_.begin();at!=devices_.end();) {   // a node that left sysfs
