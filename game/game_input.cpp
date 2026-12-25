@@ -297,7 +297,8 @@ void hle_GameWeaponUpdate(ppc::Ctx& c) {
     }
     original_update(c,0x8006C26C,128,0x4B0);
     if(!player_weapon || actor!=expected_actor)return;
-    if(manual_reload[player].load(std::memory_order_relaxed)) {
+    // A character nobody plays is there too, without life and with an empty weapon: that is no gun that ran dry.
+    if(manual_reload[player].load(std::memory_order_relaxed) && ppc::rd32(c,actor+0x794)==1 && ppc::rdf32(c,actor+0x4F8+0xEC)>0) {
         const auto type=ppc::rd32(c,object+0x480),left=uint32_t(std::max(0,int32_t(ppc::rd32(c,object+0x48C)))); const bool loading=ppc::rd32(c,object+0x490)==2;
         const auto before=uc::game_input_ammo(player);
         const bool same=before.known && before.weapon==(type&0xFFFF) && left<=before.left;   // the capacity is asked for only when the weapon or its load is another

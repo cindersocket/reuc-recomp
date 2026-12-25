@@ -71,7 +71,7 @@ void LightGunInput::send(unsigned player) {
             if(!sent && stop_) break;
             if(!sent) std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
-        std::fprintf(stderr,"[lightgun] command %s %s\n",command.text.c_str(),sent ? "sent" : "not sent");
+        std::fprintf(stderr,"[lightgun] gun %u: command %s %s\n",player+1,command.text.c_str(),sent ? "sent" : "not sent");
         lock.lock();
     }
 }
