@@ -196,7 +196,7 @@ void BindingResolver::cancel() {
     canceled_releases_|=frame_.released|frame_.held;
     frame_={}; frame_.released=canceled_releases_; raw_actions_=0; suppress_fire_=false;
     motion_event_.reset(); motion_x_=motion_y_=0;
-    shake_={};
+    shake_={}; sweep_={};
 }
 void BindingResolver::replace(const Bindings& bindings) {
     if(auto error=validate(bindings,Device::both)) throw std::invalid_argument(*error);
@@ -349,6 +349,20 @@ void BindingResolver::motion(float x,float y,uint64_t timestamp_ns,bool swipe) {
     auto& event=frame_.events[*motion_event_];
     event.direction_x=length ? float(motion_x_/length) : 0;
     event.direction_y=length ? float(motion_y_/length) : 0;
+}
+void BindingResolver::gun_motion(float x,float y,uint64_t time,float counts) {
+    if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(counts))throw std::invalid_argument("invalid light gun motion");
+    if(x!=0 || y!=0)qte_motion(x*counts,y*counts,time);
+    if(!time || !(frame_.held&bit(Action::interact)) || !special(Action::knife,BindingKind::interact_motion)) { sweep_={}; return; }
+    auto& s=sweep_;
+    if(s.last && time<s.last)s={};
+    const double keep=s.last ? std::exp(-double(time-s.last)/1e9/kGunSweepSeconds) : 0;
+    s.last=time; s.x=s.x*keep+x; s.y=s.y*keep+y;
+    const double length=std::hypot(s.x,s.y);
+    if(s.swung && (length<kGunSweep/2 || s.x*s.dx+s.y*s.dy<0))s.swung=false;
+    if(s.swung || length<kGunSweep)return;
+    s.swung=true; s.dx=s.x/length; s.dy=s.y/length;
+    finish_motion(); pulse(Action::knife,float(s.dx),float(s.dy));
 }
 ActionFrame BindingResolver::consume() {
     finish_motion();

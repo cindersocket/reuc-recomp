@@ -78,6 +78,8 @@ public:
     bool aim_absolute(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns=0,float gesture_scale=1,bool swipe=false,bool follow=false,float aim_scale=1);   // aim_scale: how far a followed step moves the pointer (the Deck trackpad's sensitivity); gestures keep the raw step
     bool aim_place(float px,float py,uint32_t width,uint32_t height);   // the pointer goes under (px,py) at once and that point becomes the device's reference (a finger landing)
     void tap(Action action) { std::lock_guard lock(mutex_); actions_.tap(action); }   // a touch is the action button (A) for one press
+    bool held(PhysicalInput);   // the button is down right now (the game's context may give it no meaning)
+    bool holding(Action);        // a button assigned to this action is down, and the context has the action
     void aim_lift();   // the absolute device lifted (a finger): the next position is a new start, not a swing from the last one
     void pointer_smoothing(float fraction);   // 0..0.9: the share of the pointer's old place that stays at each new absolute position
     // A shot (`fire`) while the pointer is in the corner / at the edge of the window, `size_fraction` (0..0.5) of its width and height, reloads instead: the game sees
@@ -165,7 +167,7 @@ private:
     float target_x_=0,target_y_=0,target_smoothing_=0;
     bool target_on_=false;   // the pointer is still on its way to the target
     uint64_t eased_ns_=0;
-    bool absolute_point(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale=1,bool swipe=false,bool follow=false,float aim_scale=1);   // Requires mutex_; finite px/py and a window were checked.
+    bool absolute_point(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale=1,bool swipe=false,bool follow=false,float aim_scale=1,bool gun=false);   // Requires mutex_; finite px/py and a window were checked.
     uint64_t sequence_=0,host_sequence_=0,consumed_sequence_=0;
     bool legacy_test_input_=false;
     uint64_t generation_=0;

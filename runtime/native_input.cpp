@@ -236,7 +236,7 @@ void NativeInput::wii_reset() {
 void NativeInput::host_gun_aim(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale) {
     if(!width || !height || !std::isfinite(px) || !std::isfinite(py) || !std::isfinite(gesture_scale) || gesture_scale<=0)return;
     std::lock_guard lock(mutex_);
-    gun_aims_=absolute_point(px,py,width,height,timestamp_ns,gesture_scale,false,false);
+    gun_aims_=absolute_point(px,py,width,height,timestamp_ns,gesture_scale,false,false,1,true);
 }
 void NativeInput::host_gun_stick(float x,float y) {
     if(!std::isfinite(x) || !std::isfinite(y) || std::abs(x)>1 || std::abs(y)>1)throw std::invalid_argument("invalid light gun stick");
@@ -424,7 +424,7 @@ bool NativeInput::aim_place(float px,float py,uint32_t width,uint32_t height) {
     have_absolute_=false;
     return absolute_point(px,py,width,height,0,1,false,false);
 }
-bool NativeInput::absolute_point(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale,bool swipe,bool follow,float aim_scale) {
+bool NativeInput::absolute_point(float px,float py,uint32_t width,uint32_t height,uint64_t timestamp_ns,float gesture_scale,bool swipe,bool follow,float aim_scale,bool gun) {
     if(!state_.valid)return false;
     float x=std::clamp(2*px/width-1,-1.0f,1.0f)*kAimEdgeX,y=std::clamp(2*py/height-1,-1.0f,1.0f)*kAimEdgeY;   // the window's edge, in the game's pointer units
     if(follow) {
@@ -433,13 +433,19 @@ bool NativeInput::absolute_point(float px,float py,uint32_t width,uint32_t heigh
         x=std::clamp(base_x+2*aim_scale*(px-absolute_px_)/width*kAimEdgeX,-kAimEdgeX,kAimEdgeX); y=std::clamp(base_y+2*aim_scale*(py-absolute_py_)/height*kAimEdgeY,-kAimEdgeY,kAimEdgeY);
     }
     if(have_absolute_) {
-        try { actions_.motion((px-absolute_px_)*gesture_scale,(py-absolute_py_)*gesture_scale,timestamp_ns ? timestamp_ns : motion_time(),swipe); }
+        try {
+            const uint64_t time=timestamp_ns ? timestamp_ns : motion_time();
+            if(gun)actions_.gun_motion((px-absolute_px_)/width,(py-absolute_py_)/width,time,width*gesture_scale);
+            else actions_.motion((px-absolute_px_)*gesture_scale,(py-absolute_py_)*gesture_scale,time,swipe);
+        }
         catch(const std::overflow_error&) { cancel_host(); throw; }
     }
     aim_toward(x,y,smoothing_,!have_absolute_);
     have_absolute_=true; absolute_px_=px; absolute_py_=py;
     return true;
 }
+bool NativeInput::held(PhysicalInput button) { std::lock_guard lock(mutex_); return actions_.down(button); }
+bool NativeInput::holding(Action action) { std::lock_guard lock(mutex_); return actions_.holding(action); }
 void NativeInput::aim_lift() { std::lock_guard lock(mutex_); have_absolute_=false; }
 void NativeInput::pointer_smoothing(float fraction) {
     if(!std::isfinite(fraction) || fraction<0 || fraction>.9f)throw std::invalid_argument("pointer smoothing must be 0..0.9");

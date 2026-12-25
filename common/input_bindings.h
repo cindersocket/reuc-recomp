@@ -11,6 +11,9 @@ namespace uc {
 // (raw counts) must move at kKnifeSpeed counts per second or more and be at least kKnifeMinLength long (a floor against timer noise on single events).
 constexpr float kKnifeKeyDirectionX=0.70710678f,kKnifeKeyDirectionY=-0.70710678f,kKnifeSpeed=4000.f,kKnifeMinLength=12.f;
 constexpr uint64_t kKnifeWindowNs=60000000ull,kKnifeReportNs=8000000ull;
+// A light gun is an arm's movement, not a flick of the wrist on a desk: its sweep counts in widths of the picture, whatever the monitor. The path of the last moments (it fades with
+// kGunSweepSeconds) must be kGunSweep long: about two thirds of a width per second, kept up for a fifth of a second. One sweep is one swing; turning back is the next.
+constexpr float kGunSweep=.08f,kGunSweepSeconds=.12f;
 // Mouse shake (motion QTE): a step is a reversal of at least kShakeStroke counts; the mouse must have moved kShakeMinPath counts within about kShakePathSeconds
 // (a slow wave is aiming) and may pause at most kShakeGapNs between reports.
 constexpr double kShakeStroke=20,kShakeMinPath=24,kShakePathSeconds=.06;
@@ -68,6 +71,9 @@ public:
     void wheel(int);
     // swipe: a finger on a touchscreen. It swings the knife without Interact held (a held finger must not be the knife/grenade stance) but needs twice the speed.
     void motion(float,float,uint64_t timestamp_ns=0,bool swipe=false);
+    // A light gun's step in widths of the picture; `counts` is what one width is worth to the shake detector, which is a mouse's.
+    void gun_motion(float x,float y,uint64_t timestamp_ns,float counts);
+    bool holding(Action action) const { return frame_.held>>unsigned(action)&1; }   // by whatever button is assigned to it in this context
     void tap(Action action) { pulse(action); }   // one press and release of an action, whatever is held
     ActionFrame consume();
     void qte_motion(float,float,uint64_t);   // the shake detector alone (inside a QTE window, with a motion binding), without the knife's: the gamepad's right stick feeds it
@@ -90,6 +96,7 @@ private:
     std::optional<size_t> motion_event_;
     double motion_x_=0,motion_y_=0;
     uint64_t stroke_time_=0,stroke_lead_=0,last_motion_time_=0;
+    struct Sweep {uint64_t last=0; double x=0,y=0,dx=0,dy=0; bool swung=false;} sweep_;
     struct Shake {uint64_t last=0; bool stroke=false; double dx=0,dy=0,proj=0,peak=0,back_x=0,back_y=0,path=0;} shake_;
 };
 }

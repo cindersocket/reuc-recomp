@@ -2,6 +2,7 @@
 #include "input_bindings.h"
 #include <cmath>
 #include <limits>
+#include <random>
 #include <stdexcept>
 using namespace uc;
 static uint64_t bit(Action a) { return uint64_t(1)<<unsigned(a); }
@@ -314,7 +315,32 @@ static void pad_chord_and_cancel() {
     fails<std::invalid_argument>([&]{d.button(axis(16),true);});
     auto keyboard_only=game(); keyboard_only.button(pad(0),true); CHECK(keyboard_only.consume().pressed==0);   // default resolver has no pad table
 }
-int main() {
+// Sweeps of a light gun at random: any direction, report rate, monitor and a trembling hand. A clear sweep with the action button held is one swing in its direction, slow aiming is none.
+static void gun_sweeps_swing_once() {
+    std::mt19937 random(20261225);
+    const auto between=[&](double a,double b) { return std::uniform_real_distribution<double>(a,b)(random); };
+    for(int round=0;round<3000;++round) {
+        auto r=game(); r.replace(merge_bindings(default_bindings(),default_pad_bindings(),{},default_gun_bindings()));
+        const bool held=round%5!=0,fast=round%2==0;
+        const double speed=fast ? between(1,6) : between(0,.5),length=between(.25,.8),angle=between(0,6.283),report=between(.002,.016),counts=between(1000,4000);   // widths of the picture per second, widths
+        const double dx=std::cos(angle),dy=std::sin(angle); uint64_t now=1000000000; std::vector<ActionEvent> swings;
+        if(held)r.button({PhysicalKind::gun_button,5},true);
+        const auto collect=[&] { const auto f=r.consume(); for(size_t i=0;i<f.count;++i)if(f.events[i].action==Action::knife && f.events[i].down)swings.push_back(f.events[i]); };
+        const auto step=[&](double along) { now+=uint64_t(report*1e9); r.gun_motion(float(along*dx+between(-.0015,.0015)),float(along*dy+between(-.0015,.0015)),now,float(counts)); if(random()%3==0)collect(); };
+        for(int i=0;i<20;++i)step(0);
+        const double way=std::min(length,speed*1.0);
+        for(double done=0;done<way;done+=speed*report)step(speed*report);
+        for(int i=0;i<20;++i)step(0);
+        collect();
+        CHECK(swings.size()==(held && fast ? 1u : 0u));
+        if(!swings.empty())CHECK(swings[0].direction_x*dx+swings[0].direction_y*dy>.9);
+        if(held && fast) {   // back again without a pause: the second swing
+            swings.clear(); for(double done=0;done<length;done+=speed*report)step(-speed*report);
+            collect(); CHECK(swings.size()==1 && swings[0].direction_x*dx+swings[0].direction_y*dy<-.9);
+        }
+    }
+}
+int main() { gun_sweeps_swing_once();
     wii_table_holds_only_wii_buttons(); merge_keeps_every_device(); wii_buttons_drive_actions_and_do_not_collide_with_pads();
     pad_tables_validate_and_stay_separate(); merge_appends_pad_entries_without_duplicates(); pad_buttons_drive_actions_by_context(); pad_chord_and_cancel();
     defaults_and_context(); multiple_sources_and_short_click(); ordered_chord_and_dedup(); clear_special_and_remap();
