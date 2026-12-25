@@ -99,6 +99,15 @@ if(EXISTS ${UC_GENERATED_DIR}/game_sources.cmake)
     message(FATAL_ERROR "${UC_GENERATED_DIR} and UC_VITA_CODE=${UC_VITA_CODE} do not match: code from translator --target vita needs UC_VITA_CODE=ON, other code needs it off")
   endif()
 endif()
+option(UC_SHARP_ART "enlarge the disc's logos and letters at the first start" ON)
+# The sharp logos and letters of the first start: the network's weights (tools/art_upscaler) are built into the program.
+set(UC_ART_MODEL ${CMAKE_SOURCE_DIR}/assets/art_upscaler.bin)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/art_model.cpp
+  COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/art_model.cpp -DNAMESPACE=uc::art -DNAME=lettering_model -DFILE=${UC_ART_MODEL} -P ${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake
+  DEPENDS ${UC_ART_MODEL} ${CMAKE_SOURCE_DIR}/cmake/embed_file.cmake VERBATIM)
+add_library(uc_art_upscaler STATIC art_upscaler.cpp font_signs.cpp ${CMAKE_CURRENT_BINARY_DIR}/art_model.cpp)
+target_include_directories(uc_art_upscaler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/tools/texture_convert)
+target_link_libraries(uc_art_upscaler PUBLIC uc_gx PRIVATE uc_mods)
 if(DEFINED UC_GENERATED_INCLUDE_DIR AND EXISTS ${UC_GENERATED_INCLUDE_DIR}/game_table.cpp)
   option(UC_TRACE "record guest function entries (slower; for bring-up)" OFF)
   include(${CMAKE_SOURCE_DIR}/cmake/vita_collision.cmake)
@@ -160,7 +169,10 @@ if(DEFINED UC_GENERATED_INCLUDE_DIR AND EXISTS ${UC_GENERATED_INCLUDE_DIR}/game_
     add_executable(uc ${uc_sources})
   endif()
   target_link_libraries(uc PRIVATE mimalloc-static uc_public_release uc_path_io uc_ui_mode)
-  target_link_libraries(uc PRIVATE uc_game uc_common uc_cpu_topology uc_platform uc_options_config uc_intro uc_vulkan uc_input_probe uc_host_input uc_gamepad_input uc_wiimote_input uc_gun_session uc_coop_session $<IF:$<BOOL:${WIN32}>,uc_raw_input_backend,$<$<NOT:$<BOOL:${APPLE}>>:uc_evdev_backend>> uc_test_server uc_crash_bundle
+  if(UC_SHARP_ART)
+    target_compile_definitions(uc PRIVATE UC_SHARP_ART)
+  endif()
+  target_link_libraries(uc PRIVATE uc_game uc_common uc_cpu_topology $<$<BOOL:${UC_SHARP_ART}>:uc_art_upscaler> uc_platform uc_options_config uc_intro uc_vulkan uc_input_probe uc_host_input uc_gamepad_input uc_wiimote_input uc_gun_session uc_coop_session $<IF:$<BOOL:${WIN32}>,uc_raw_input_backend,$<$<NOT:$<BOOL:${APPLE}>>:uc_evdev_backend>> uc_test_server uc_crash_bundle
     uc_live_settings uc_settings_registry uc_ui_style uc_launcher_locale uc_binding_editor uc_gamepad_panel uc_game_mods uc_mod_menu uc_deck_pages uc_netplay_game)
   include(${CMAKE_SOURCE_DIR}/cmake/stb_image.cmake)   # the header the compile screen's picture is decoded with (the launcher's folder fetches it too)
   if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")

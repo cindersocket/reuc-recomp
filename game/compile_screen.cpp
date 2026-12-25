@@ -187,6 +187,12 @@ void CompileScreen::wait_for_peer(std::string_view message) {
     state_->draw();
     SDL_PumpEvents();
 }
+void CompileScreen::work(Work what) {
+    const bool pictures = what == Work::pictures;
+    state_->title = std::string(launcher::text(state_->language, pictures ? "enlarge_title" : "compile_title"));
+    state_->detail = std::string(launcher::text(state_->language, pictures ? "enlarge_detail" : "compile_detail"));
+    state_->last_draw = {};
+}
 void CompileScreen::update(size_t done, size_t total) {
 #ifdef _WIN32   // test runs never call show(): a compile that takes longer than 400 ms shows the screen all the same
     if (!state_->attempted && std::chrono::steady_clock::now() - state_->created > std::chrono::milliseconds(400)) show();

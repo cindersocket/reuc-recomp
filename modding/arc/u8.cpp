@@ -222,6 +222,16 @@ bool U8Archive::contains(std::string_view path) const {
     return walk(parts, found, folder, last, error) && last >= 0 && !nodes_[size_t(last)].dir;
 }
 
+std::span<const uint8_t> U8Archive::file(std::string_view path) const {
+    std::vector<std::string_view> parts;
+    std::string error;
+    size_t found;
+    uint32_t folder;
+    int last;
+    if (!split_path(path, parts, error) || !walk(parts, found, folder, last, error) || last < 0 || nodes_[size_t(last)].dir) return {};
+    return nodes_[size_t(last)].data;
+}
+
 std::vector<std::string> U8Archive::files() const {
     std::vector<std::string> out;
     std::vector<std::pair<uint32_t, std::string>> open;   // folder end, path prefix

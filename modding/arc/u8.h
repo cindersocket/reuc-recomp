@@ -25,6 +25,7 @@ public:
     bool add_or_replace(std::string_view path, std::vector<uint8_t> data, std::string& error);
     bool contains(std::string_view path) const;   // a file of that path exists
     std::vector<std::string> files() const;       // every file, in node order
+    std::span<const uint8_t> file(std::string_view path) const;   // its bytes, valid while the archive is unchanged; empty when there is no such file
 
 private:
     struct Node {

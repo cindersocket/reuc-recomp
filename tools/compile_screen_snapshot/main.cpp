@@ -24,6 +24,8 @@ int main(int argc, char** argv) {
     const auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(80)); };   // update() draws at most every 50 ms
     keep("starting"); screen.show();
     keep("waiting"); screen.wait_for_peer("Waiting for the other player");
+    keep("pictures"); screen.work(uc::CompileScreen::Work::pictures); wait(); screen.update(45, 120);
+    screen.work(uc::CompileScreen::Work::shaders);
     keep("compiling-1"); wait(); screen.update(37, 120);
     keep("compiling-2"); wait(); screen.update(96, 120);
     keep("compiling-3"); wait(); screen.update(120, 120);

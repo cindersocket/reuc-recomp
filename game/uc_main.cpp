@@ -1,6 +1,9 @@
 #include "clock.h"
 #include "client_update_lock.h"
 #include "cpu_topology.h"
+#ifdef UC_SHARP_ART
+#include "art_upscaler.h"
+#endif
 #include "compile_screen.h"
 #include "public_release.h"
 #include "dispatch.h"
@@ -631,6 +634,14 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         gx::set_reticle_style(reticle_style_of(options.reticle));
         renderer.set_effects(options.effects);
         renderer.set_dlss5(options.dlss5_enabled ? options.dlss5 : uc::Dlss5Settings{});
+#ifdef UC_SHARP_ART
+        if(compile_screen) {   // the first start: the game's own low-resolution logos and letters, enlarged once from the player's files
+            screen->work(uc::CompileScreen::Work::pictures);
+            try { uc::enlarge_disc_lettering(dvd.disc_root(),exe_dir()/"data"/"lettering",[&](size_t done,size_t total) { screen->update(done,total); }); }
+            catch(const std::exception& error) { std::fprintf(stderr,"[lettering] the originals stay: %s\n",error.what()); }
+            screen->work(uc::CompileScreen::Work::shaders);
+        }
+#endif
         if(compile_screen) {   // compile every known pipeline now, so no pipeline is built while the game runs
             auto next_report=std::chrono::steady_clock::time_point{};
             renderer.warm_pipelines([&](size_t done,size_t total) {
@@ -833,7 +844,12 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     if (!options.headless) {
         uc::gx_enable_async_textures();
         // Replacement textures (BC7 .dds named like the dumped PNGs) sit next to the exe; nothing happens without the folder.
-        if (const auto count = gx::texture_replacements().load_index(exe_dir() / "textures")) {
+        // A player's own file wins over the picture enlarged at the first start, and a mod's over both.
+        auto count = gx::texture_replacements().load_index(exe_dir() / "textures");
+#ifdef UC_SHARP_ART
+        count = gx::texture_replacements().load_index(exe_dir() / "data" / "lettering");   // returns what both hold
+#endif
+        if (count) {
             std::fprintf(stderr, "texture replacements: %zu files\n", count);
             uc::gx_set_texture_budget(size_t(2) << 30);
         }

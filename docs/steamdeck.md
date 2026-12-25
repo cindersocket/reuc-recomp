@@ -63,7 +63,7 @@ More details and the options of the script: [steamdeck-install.md](steamdeck-ins
 
 1. Start the game from Steam. `uc-launcher.sh` opens the **launcher**.
 2. On the **Game** tab pick the game: **Browse** a folder with the unpacked game (the one that contains `DATA`), or **Select a disc image**. A disc image is unpacked when you press **Singleplayer** (about a minute, 4 GB of free space), into the `game` folder next to the launcher. Only an NTSC-U image is accepted; the launcher checks the disc ID first and changes nothing on a wrong image. You can delete the image afterwards.
-3. Press **Singleplayer**. On the very first start the game compiles its shaders and pipelines before it shows the picture, with a progress screen. It takes longer than later starts. Do not close it.
+3. Press **Singleplayer**. On the very first start the game compiles its shaders and pipelines and sharpens its logos and letters before it shows the picture, with a progress screen. It takes longer than later starts. Do not close it.
 
 ## Game Mode and Desktop Mode
 
