@@ -1,6 +1,6 @@
 #pragma once
 #include "input_config.h"
-#include "light_gun.h"
+#include "gun_settings.h"
 namespace uc {
 // The "lightgun" object of config.json: {"reload":"magazine|button","offscreen":["off|shoot|aim", the second player's],"edge":"any|bottom","edge_size":1..20,"bindings":{action:[...]}}. No object gives the
 // defaults; a malformed one throws std::invalid_argument("config: lightgun: ..."). Unknown keys are refused.

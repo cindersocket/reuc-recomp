@@ -6,7 +6,7 @@
 #include <optional>
 #include <string_view>
 #include <unistd.h>
-namespace uc {
+namespace lightgun {
 namespace {
 namespace fs=std::filesystem;
 std::optional<unsigned> number(const fs::path& file,int base) {

@@ -22,7 +22,7 @@
 #include <set>
 #include <string>
 // Reports from the gun's controller collection, commands over the COM port of the same USB device. The mouse collection belongs to Windows: gun_mouse_win.h.
-namespace uc {
+namespace lightgun {
 namespace {
 constexpr auto kRescanEvery=std::chrono::seconds(1);
 constexpr auto kSettle=std::chrono::seconds(5),kCalibrating=std::chrono::seconds(60);   // how long a gun may still be a mouse

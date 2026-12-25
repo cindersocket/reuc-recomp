@@ -1,7 +1,7 @@
 #include "prompt_hooks.h"
 #include "prompt_bridge.h"
 #include "gun_glyphs.h"
-#include "light_gun.h"
+#include "gun_settings.h"
 #include "game_input.h"
 #include "test_state.h"
 #include <algorithm>

@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-namespace uc {
+namespace lightgun {
 // The RS3 guns as Linux's /sys shows them, readable by everyone and without opening a device. Only files are read here: a test gives it a tree of its own.
 struct GunNode {
     std::filesystem::path device;            // its directory in /sys/bus/usb/devices: the interfaces hang below it

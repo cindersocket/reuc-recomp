@@ -1,6 +1,7 @@
 #include "raw_input_backend.h"
 #include "raw_pointer_math.h"
 #include "gun_mouse_win.h"
+#include "gun_settings.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>

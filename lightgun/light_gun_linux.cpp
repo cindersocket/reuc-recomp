@@ -19,7 +19,7 @@
 #include <unistd.h>
 #include <utility>
 // Reports from /dev/hidraw*, commands over the gun's /dev/ttyACM*, the calibration's reads over /dev/bus/usb. scripts/linux/70-uc-lightgun.rules lets the player use all three.
-namespace uc {
+namespace lightgun {
 namespace {
 constexpr auto kRescanEvery=std::chrono::seconds(1);
 class LinuxGuns final : public GunTransport {

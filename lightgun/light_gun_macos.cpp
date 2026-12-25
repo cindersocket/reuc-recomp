@@ -14,7 +14,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
-namespace uc {
+namespace lightgun {
 namespace {
 template<class T> struct CF {   // a Core Foundation object this code owns
     T ref{};

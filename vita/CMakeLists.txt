@@ -32,7 +32,7 @@ if((UC_GENERATED_VITA AND NOT UC_VITA_CODE) OR (UC_VITA_CODE AND NOT UC_GENERATE
 endif()
 
 add_library(uc_vita_common INTERFACE)
-foreach(dir runtime runtime/hle common game renderer modding vita)   # by quote only: runtime/sched.h would shadow <sched.h>
+foreach(dir runtime runtime/hle common lightgun game renderer modding vita)   # by quote only: runtime/sched.h would shadow <sched.h>
   target_compile_options(uc_vita_common INTERFACE "-iquote${UC}/${dir}")
 endforeach()
 target_link_libraries(uc_vita_common INTERFACE nlohmann_json::nlohmann_json)

@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <vector>
-namespace uc {
+namespace lightgun {
 // Calibrating the RS3 light guns: the gun works its calibration out by itself and keeps it. It wants to be in mouse mode, to be shot at four targets of the whole monitor, and to be
 // told after each shot which one it was. Those bytes do not go over the serial port: the gun watches how often its USB name strings are read. No I/O and no clock here.
 enum class GunRead:uint8_t { shift,set };              // reading the maker's string shifts the gun's 8-bit register to the left, reading the product's string sets its lowest bit

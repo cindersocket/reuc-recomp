@@ -1,5 +1,6 @@
 #pragma once
 #include "input_probe.h"
+#include "gun_settings.h"
 #include "light_gun_rack.h"
 #include <memory>
 #include <span>

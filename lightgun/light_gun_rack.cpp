@@ -1,7 +1,7 @@
 #include "light_gun_rack.h"
 #include <algorithm>
 #include <utility>
-namespace uc {
+namespace lightgun {
 const GunRack::Gun* GunRack::player(unsigned number) const {
     const auto at=std::find_if(guns_.begin(),guns_.end(),[&](const Gun& g) { return g.number==number; });   // the first that came
     return at==guns_.end() ? nullptr : &*at;

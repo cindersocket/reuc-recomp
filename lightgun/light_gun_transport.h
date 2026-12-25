@@ -5,7 +5,7 @@
 #include <memory>
 #include <string_view>
 #include <vector>
-namespace uc {
+namespace lightgun {
 // The RS3 guns as devices of this system: their USB reports in, two-letter commands out over the serial port each gun has beside its HID interface. macOS has light_gun_macos.cpp;
 // tests bring their own.
 struct GunEvent {

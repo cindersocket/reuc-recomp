@@ -1,5 +1,5 @@
 #pragma once
-#include "light_gun.h"
+#include "gun_settings.h"
 #include "light_gun_input.h"
 #include <array>
 #include <chrono>

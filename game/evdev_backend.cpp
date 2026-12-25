@@ -1,6 +1,6 @@
 #include "evdev_backend.h"
 #include "evdev_scan.h"
-#include "light_gun.h"
+#include "gun_settings.h"
 #include "light_gun_sysfs.h"
 #include <cerrno>
 #include <chrono>

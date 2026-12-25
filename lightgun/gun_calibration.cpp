@@ -1,6 +1,6 @@
 #include "gun_calibration.h"
 #include <utility>
-namespace uc {
+namespace lightgun {
 std::vector<GunRead> gun_calibration_reads(uint8_t byte) {
     std::vector<GunRead> reads;
     for(int bit=7;bit>=0;--bit) {

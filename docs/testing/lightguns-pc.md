@@ -1,6 +1,6 @@
 # First test of the RS3 guns on Linux and Windows
 
-The device code for both systems (`game/light_gun_linux.cpp`, `game/light_gun_win.cpp`, `game/gun_mouse_win.h`) was written on a Mac. It compiles for both, the parts without devices have generated tests, and no real gun has been behind it yet. Go in this order; each step relies on the one before. The game writes what it does with the guns to its log, in lines that begin with `[lightgun]`.
+The device code for both systems (`lightgun/light_gun_linux.cpp`, `lightgun/light_gun_win.cpp`, `lightgun/gun_mouse_win.h`) was written on a Mac. It compiles for both, the parts without devices have generated tests, and no real gun has been behind it yet. Go in this order; each step relies on the one before. The game writes what it does with the guns to its log, in lines that begin with `[lightgun]`.
 
 Keep the maker's calibration program at hand, for the case that a calibration goes wrong.
 

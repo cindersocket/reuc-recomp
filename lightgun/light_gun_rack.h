@@ -2,8 +2,8 @@
 #include "gun_calibration.h"
 #include "light_gun.h"
 #include <string>
-namespace uc {
-// Which guns are plugged in, whose they are, and which commands they still need. No I/O and no clock of its own: the reader (game/light_gun_input.h) tells it what happened and sends
+namespace lightgun {
+// Which guns are plugged in, whose they are, and which commands they still need. No I/O and no clock of its own: the reader (light_guns.h) tells it what happened and sends
 // what tick() asks for. The commands are the maker's two-letter ones: ZJ controller mode, ZM mouse mode, ZA / ZB the gun's own off-screen reload on / off, ZS / ZX the computer / the gun
 // itself drives slide, rumble and lights; under ZS: Z1..Z5 one kick of the slide and that many lights, Z0 the slide locked back, Z6 the slide released with all five lights.
 enum class GunProblem:uint8_t { none,switch_failed,no_access,no_commands };   // switch_failed: it stays a mouse; no_access: the system does not let the game read it; no_commands: its serial port cannot be used
@@ -18,7 +18,7 @@ struct GunStatus {
     bool same_number=false;   // two guns set to the same player: the second is not used
     bool operator==(const GunStatus&) const=default;
 };
-// reads: calibration bytes go this way, not over the serial port (common/gun_calibration.h); text then only names them. at: when it was given. turn: the calibration waits for the answer to this one.
+// reads: calibration bytes go this way, not over the serial port (gun_calibration.h); text then only names them. at: when it was given. turn: the calibration waits for the answer to this one.
 struct GunCommand { uint64_t id=0; std::string text; unsigned player=0; std::vector<GunRead> reads{}; std::optional<unsigned> turn{}; uint64_t at=0; bool operator==(const GunCommand&) const=default; };
 // The weapon in a player's hands. known: the game has said so; reloading: the shots are on their way, the gun keeps showing what it shows.
 struct GunAmmo { bool known=false,reloading=false; uint32_t weapon=0,left=0,capacity=0; bool operator==(const GunAmmo&) const=default; };

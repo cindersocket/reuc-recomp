@@ -9,7 +9,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-namespace uc {
+namespace lightgun {
 // The gun's product number in a Windows device id or path ("...VID_0483&PID_5750..."), whatever its case.
 inline std::optional<uint16_t> gun_product_of(std::wstring_view text) {
     constexpr std::wstring_view kIs=L"VID_0483&PID_575";

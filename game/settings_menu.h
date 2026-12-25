@@ -4,6 +4,7 @@
 #include "backend_ui.h"
 #include "binding_editor.h"
 #include "display_choice.h"
+#include "gun_settings.h"
 #include "light_gun_rack.h"
 #include "gamepad_panel.h"
 #include "wiimote_panel.h"

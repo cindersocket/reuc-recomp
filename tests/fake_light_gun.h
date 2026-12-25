@@ -1,6 +1,7 @@
 #pragma once
 #include "check.h"
 #include "light_gun_transport.h"
+#include "gun_settings.h"
 #include "light_gun_rack.h"
 #include <algorithm>
 #include <chrono>
