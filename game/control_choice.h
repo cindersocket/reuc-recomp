@@ -25,13 +25,13 @@ inline uint16_t gun_reload_picture(const GunSettings& s,unsigned player) {
     }
     return s.reload[player]==GunReload::button ? kGunGlyphStrikeReload : kGunGlyphMagazineReload;
 }
-// Whose words the game's texts have when the first player holds a gun.
-inline DeviceText gun_text(const GunSettings& s) {
-    switch(s.offscreen[0]) {
+// Whose words the game's texts have when `player` holds a gun and reads them.
+inline DeviceText gun_text(const GunSettings& s,unsigned player=0) {
+    switch(s.offscreen[player]) {
     case GunOffscreen::shoot: return DeviceText::gun_shoot_off;
     case GunOffscreen::aim: return DeviceText::gun_aim_off;
     case GunOffscreen::off: break;
     }
-    return s.reload[0]==GunReload::button ? DeviceText::gun_slap : DeviceText::gun;
+    return s.reload[player]==GunReload::button ? DeviceText::gun_slap : DeviceText::gun;
 }
 }

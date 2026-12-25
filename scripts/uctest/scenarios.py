@@ -365,8 +365,8 @@ def lightgun_rs3(g, args):
 
 
 def lightgun_two(g, args):
-    """Two light guns and nothing else, from the title on: the first gun chooses in the menus with its trigger, the second joins with its front button, both choose a character and
-    confirm their equipment, and in the mission each gun aims, fires and reloads for its own player only."""
+    """Two light guns and nothing else, from the title on, as with the original's two controllers: both are there from the start and choose in the menus, each picks a character and
+    confirms the equipment, and in the mission each gun aims, fires and reloads for its own player only."""
     result = {"captures": []}
     shot = lambda: result["captures"].append(g.capture())
     with g.step("skip_movies"):
@@ -396,17 +396,15 @@ def lightgun_two(g, args):
                 pull(x, y, player)
         if screen_of(g.frame) != screen:
             shot(); g.fail(f"the guns do not get from {screen_of(g.frame)} to {screen}", screen)
-    def choose(target):
+    def choose(target, player):
         t = TARGETS[target]
-        until(t.next, [(t.x, t.y, 0)])
-    with g.step("first_gun_menus"):
-        choose("title_start"); choose("save_slot_1")
-    with g.step("second_gun_joins"):
+        until(t.next, [(t.x, t.y, player)])
+    with g.step("second_gun_menus"):
         g.gun(.5, .5, player=1); g.advance(40)   # plugged in and switched
-        g.gun_press("front", player=1); g.advance(40)
+        choose("title_start", 1); choose("save_slot_1", 1)
         shot()
-    with g.step("chapter"):
-        choose("scenario_train"); choose("chapter_1")
+    with g.step("first_gun_menus"):
+        choose("scenario_train", 0); choose("chapter_1", 0)
         g.advance(120)
     with g.step("both_characters"):
         until("loadout", [(-.3, -.1, 0), (.3, -.1, 1)]); shot()

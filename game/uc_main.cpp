@@ -777,6 +777,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     bool gun_last_used=false,shown_gun_last=false;   // the same for the light gun
     bool gun_plays=false;   // the first player's light gun is there and works: the mouse is ignored in the game, and the prompts are the gun's unless a gamepad or a Wii Remote is used
     std::array<uint64_t,uc::kGunPlayers> gun_activity{};
+    bool gun_sent_away=false;   // "Disconnect the second player" took the second gun out: it stays out until its front button or until it is plugged in again
     std::array<bool,2> page_guns{};uint64_t control_page_due=0;   // the game's controller page: who holds a gun there, when it is told next
     {
         std::array<std::string,size_t(uc::Action::count)> names;
@@ -785,11 +786,12 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         uc::prompt_hooks_set_labels(std::move(names),std::string(uc::launcher::text(launcher_language,"look_around")));
     }
     bool prompts_pad=false;   // the prompts are a gamepad's
+    const auto prompts_gun=[&] { return gun_last_used || (coop.second_is_gun() && !pad_last_used && !wii_last_used); };   // the texts are one for both players: a second gun alone is who reads them
     const auto refresh_prompt_device=[&] {   // the gamepad's (or the Wii Remote's) prompts: its table and the look of the connected pad or the chosen model
         const auto status=gamepad ? gamepad->status() : uc::PadStatus{};
         const auto& pad=options.gamepad;
         prompts_pad=false;
-        if(gun_last_used) {   // whatever control type is chosen: it says which of the other devices to show
+        if(prompts_gun()) {   // whatever control type is chosen: it says which of the other devices to show
             uc::PromptDevice gun; gun.lightgun=true;
             uc::prompt_hooks_set_gamepad(uc::gun_bindings(),gun);
             return;
@@ -1240,7 +1242,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         settings_menu->set_window_answer([&](bool keep) { if(!window_change) return; if(keep) window_change.reset(); else window_change->until={}; });   // no: the main loop takes it back at once
         settings_menu->set_second_command([&](uc::SettingsMenu::SecondCommand command) {   // local two-player play, from the menu's commit(): the answer to the new-device window and the disconnect button
             switch(command) {
-            case uc::SettingsMenu::SecondCommand::disconnect: coop.release_second(); break;
+            case uc::SettingsMenu::SecondCommand::disconnect: gun_sent_away=coop.second_is_gun(); coop.release_second(); break;
             case uc::SettingsMenu::SecondCommand::first: coop.answer_first(); break;
             case uc::SettingsMenu::SecondCommand::second: coop.answer_second(); break;
             case uc::SettingsMenu::SecondCommand::not_now: coop.cancel_pending(); break;
@@ -1615,6 +1617,11 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         else gun_last_used=false;
                     }
                     if(coop.second_is_gun() && !guns.players[1].present) coop.gun_left();
+                    // As with the original's second controller: while it is connected the game has a second pointer in its menus, either player can choose there, and who picks a character plays.
+                    if(!guns.players[1].present) gun_sent_away=false;
+                    if(guns.players[1].plays() && !gun_sent_away && !coop.status().joined && !coop.pending().asking && coop.gun_joins())
+                        std::fprintf(stderr,"[lightgun] the second player's gun is there: the game has a second pointer\n");
+                    if(coop.second_is_gun()) gun_sent_away=false;
                     light_guns->ammo(!network,{uc::game_input_ammo(0),uc::game_input_ammo(1)});
                     light_guns->update({play(input),coop.second_is_gun() ? play(input2) : uc::LightGunInput::Player{}},pad_allowed(),screen,options.light_gun,
                         [&] { return coop.gun_joins() ? play(input2) : uc::LightGunInput::Player{}; });
@@ -1625,7 +1632,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         const bool gun=!network && (n ? coop.second_is_gun() : gun_last_used);
                         uc::prompt_hooks_set_gun_hint(n,gun ? std::optional(uint8_t(uc::gun_reload_hint(options.light_gun,n,light_guns->magazine_out(n)))) : std::nullopt);
                     }
-                    if(gun_last_used!=shown_gun_last) { shown_gun_last=gun_last_used; refresh_prompt_device(); }
+                    if(prompts_gun()!=shown_gun_last) { shown_gun_last=prompts_gun(); refresh_prompt_device(); }
                 }
                 if(live_settings && SDL_GetTicks()>=control_page_due) {   // the game's own controller page, and whose words its texts have
                     control_page_due=SDL_GetTicks()+100;
@@ -1668,7 +1675,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         }
                         uc::prompt_hooks_set_control_page(n,page);
                     }
-                    uc::prompt_hooks_set_texts(english_only ? std::nullopt : std::optional(uc::gun_text(now.light_gun)));
+                    uc::prompt_hooks_set_texts(english_only ? std::nullopt : std::optional(uc::gun_text(now.light_gun,!gun_last_used || (uc::game_input_ammo(1).known && !uc::game_input_ammo(0).known))));
                 }
                 if(wiimote) {
                     if(wiimote->activity()!=wii_activity) {wii_activity=wiimote->activity();if(!coop.second_is_remote(0)) {wii_last_used=true;pad_last_used=gun_last_used=false;}}   // the prompts follow the first player's remote

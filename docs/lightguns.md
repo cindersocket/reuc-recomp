@@ -13,7 +13,7 @@ In light gun mode the cursor is hidden and stays inside the game window, the mou
 
 On macOS the game talks to these guns directly. Plug in one or two, start the game and play: it finds them, reads their player numbers and switches them to controller mode. A gun that was a mouse before becomes one again when you quit.
 
-- **Players.** The switches on the gun decide who it is: SW1 off = player 1, SW1 on = player 2 (SW2 off for both). Player 2 joins with the front button of the gun in a menu of the game. Guns set to player 3 or 4 are not used.
+- **Players.** The switches on the gun decide who it is: SW1 off = player 1, SW1 on = player 2 (SW2 off for both). With both guns connected both players have a cursor in the game's menus from the title screen on, and either can choose there. Whoever picks a character plays, so the second gun can also play alone (as the game's player 2, on the right side of the screen). *Disconnect the second player* in the menu takes the second gun out until its front button is pressed or it is plugged in again. Guns set to player 3 or 4 are not used.
 - **Permission.** The first time, macOS asks for **Input Monitoring**. Allow it (System Settings, Privacy & Security) and start the game again.
 - **Calibrate** the guns for your screen before you play.
 - **The mouse rests.** While player 1's gun is plugged in, the game ignores the mouse and shows the gun's controls. The in-game menu (**Tab**) still takes the mouse. Unplug the gun and the mouse aims again.
@@ -24,7 +24,7 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 | Magazine release, then a palm strike | Reload |
 | Little stick | Look around; press it for the next weapon |
 | Rear button on the side | Pick up; hold it and sweep the gun for the knife, hold it and pull the trigger for a grenade |
-| Front button on the side | Pause; player 2 joins with it |
+| Front button on the side | Pause |
 | Palm strike or a fast sweep | When the game asks you to shake |
 
 **Reload** is in the in-game menu (**Tab**), **Controllers**, **Light guns**:
