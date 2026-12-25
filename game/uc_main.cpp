@@ -30,7 +30,7 @@
 #include "coop_session.h"
 #include "light_gun_input.h"
 #include "light_gun_test.h"
-#include "gun_prompts.h"
+#include "control_choice.h"
 #include "display_choice.h"
 #ifdef _WIN32
 #include "raw_input_backend.h"
@@ -486,6 +486,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     std::fprintf(stderr, "[language] launcher=%s guest=%u message=%s font=%c pack=%s\n", launcher_language.c_str(), language.guest_index,
                  std::string(language.message).c_str(), language.font, language.installed ? "installed" : "incomplete, English instead");
     if (english_only) std::fprintf(stderr, "[language] network play, deterministic runs and demos use English only, whatever the launcher language is\n");
+    dvd.set_change("Data/message/mes_"+std::string(language.message)+".txtres",[code=std::string(language.message)](std::span<const uint8_t> file) { return uc::with_device_texts(file,code); });   // no word about the original console
     // Mods: their file overlays go into the disc tree now, before the game opens anything; the scripts start once the guest is about to run.
     uc::GameMods mods(exe_dir(), input_config.properties.contains("mods") ? input_config.properties["mods"] : nlohmann::ordered_json::object(), dvd,
                       std::string(reinterpret_cast<const char*>(hdr), 6), options.no_mods);
@@ -776,9 +777,18 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     bool gun_last_used=false,shown_gun_last=false;   // the same for the light gun
     bool gun_plays=false;   // the first player's light gun is there and works: the mouse is ignored in the game, and the prompts are the gun's unless a gamepad or a Wii Remote is used
     std::array<uint64_t,uc::kGunPlayers> gun_activity{};
+    std::array<bool,2> page_guns{};uint64_t control_page_due=0;   // the game's controller page: who holds a gun there, when it is told next
+    {
+        std::array<std::string,size_t(uc::Action::count)> names;
+        for(const auto& [action,key]:std::initializer_list<std::pair<uc::Action,const char*>>{{uc::Action::fire,"fire"},{uc::Action::interact,"interact"},{uc::Action::reload,"reload"},{uc::Action::weapon_next,"weapon_next"},
+            {uc::Action::knife,"knife"},{uc::Action::grenade,"grenade"},{uc::Action::pause,"pause"}}) names[size_t(action)]=uc::launcher::text(launcher_language,key);
+        uc::prompt_hooks_set_labels(std::move(names),std::string(uc::launcher::text(launcher_language,"look_around")));
+    }
+    bool prompts_pad=false;   // the prompts are a gamepad's
     const auto refresh_prompt_device=[&] {   // the gamepad's (or the Wii Remote's) prompts: its table and the look of the connected pad or the chosen model
         const auto status=gamepad ? gamepad->status() : uc::PadStatus{};
         const auto& pad=options.gamepad;
+        prompts_pad=false;
         if(gun_last_used) {   // whatever control type is chosen: it says which of the other devices to show
             uc::PromptDevice gun; gun.lightgun=true;
             uc::prompt_hooks_set_gamepad(uc::gun_bindings(),gun);
@@ -788,7 +798,9 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             uc::prompt_hooks_set_gamepad(options.wiimote.bindings,uc::PromptDevice{false,uc::PadFamily::generic,false,true});
             return;
         }
-        uc::prompt_hooks_set_gamepad(pad.bindings,uc::resolve_prompt_device(pad.type,pad.model,pad_last_used,status.connected,status.family,pad.gyro.mode!=uc::GyroMode::off,status.has_gyro));
+        const auto device=uc::resolve_prompt_device(pad.type,pad.model,pad_last_used,status.connected,status.family,pad.gyro.mode!=uc::GyroMode::off,status.has_gyro);
+        prompts_pad=device.gamepad;
+        uc::prompt_hooks_set_gamepad(pad.bindings,device);
     };
     refresh_prompt_device();
     uc::input_hle_set_probe(options.input_probe ? uc::input_probe_sample : nullptr);
@@ -1614,6 +1626,49 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                         uc::prompt_hooks_set_gun_hint(n,gun ? std::optional(uint8_t(uc::gun_reload_hint(options.light_gun,n,light_guns->magazine_out(n)))) : std::nullopt);
                     }
                     if(gun_last_used!=shown_gun_last) { shown_gun_last=gun_last_used; refresh_prompt_device(); }
+                }
+                if(live_settings && SDL_GetTicks()>=control_page_due) {   // the game's own controller page, and whose words its texts have
+                    control_page_due=SDL_GetTicks()+100;
+                    if(const auto picked=uc::prompt_hooks_take_choice()) {
+                        const auto [player,choice]=*picked;
+                        const bool gun=player ? page_guns[1] : page_guns[0];
+                        auto next=live_settings->options();
+                        if(gun) uc::choose_gun_reload(next.light_gun,player,choice);
+                        else if(player) {
+                            if(uc::shoot_and_action_swapped(next.player2.gamepad.bindings,uc::default_pad_bindings())!=(choice==1)) uc::swap_shoot_and_action(next.player2.gamepad.bindings);
+                        } else {
+                            next.reload_zone=choice==2 ? uc::ReloadZone::edge : uc::ReloadZone::off;
+                            if(prompts_pad) {
+                                if(uc::shoot_and_action_swapped(next.gamepad.bindings,uc::default_pad_bindings())!=(choice==1)) uc::swap_shoot_and_action(next.gamepad.bindings);
+                            } else {
+                                auto keys=live_settings->bindings();
+                                if(uc::shoot_and_action_swapped(keys,uc::default_bindings())!=(choice==1)) { uc::swap_shoot_and_action(keys); live_settings->apply(keys); }
+                            }
+                        }
+                        live_settings->apply(next);
+                        std::fprintf(stderr,"[controls] player %u chose %u on the game's page (%s)\n",player+1,choice,gun ? "light gun" : "other");
+                    }
+                    page_guns={gun_last_used,coop.status().joined ? coop.second_is_gun() : light_guns && light_guns->status().players[1].plays()};
+                    const auto now=live_settings->options();
+                    for(unsigned n=0;n<2;++n) {
+                        uc::ControlPage page;
+                        if(page_guns[n]) {
+                            page.device.lightgun=true; page.table=uc::gun_bindings();
+                            page.gun_reload=uc::gun_reload_picture(now.light_gun,n); page.choice=uc::gun_choice(now.light_gun,n);
+                        } else if(n || prompts_pad) {   // a second player without a gun: a gamepad, the usual one
+                            const auto& pad=n ? now.player2.gamepad : now.gamepad;
+                            const auto status=gamepad ? gamepad->status() : uc::PadStatus{};
+                            page.device=uc::resolve_prompt_device(uc::ControlType::gamepad,pad.model,true,true,status.family,false,false);
+                            page.table=pad.bindings; page.left_stick_looks=pad.camera_stick==uc::StickRole::left;
+                            page.choice=!n && now.reload_zone!=uc::ReloadZone::off ? 2 : uc::shoot_and_action_swapped(pad.bindings,uc::default_pad_bindings());
+                            page.offered[2]=n==0;
+                        } else {
+                            page.table=live_settings->bindings();
+                            page.choice=now.reload_zone!=uc::ReloadZone::off ? 2 : uc::shoot_and_action_swapped(page.table,uc::default_bindings());
+                        }
+                        uc::prompt_hooks_set_control_page(n,page);
+                    }
+                    uc::prompt_hooks_set_texts(english_only ? std::nullopt : std::optional(uc::gun_text(now.light_gun)));
                 }
                 if(wiimote) {
                     if(wiimote->activity()!=wii_activity) {wii_activity=wiimote->activity();if(!coop.second_is_remote(0)) {wii_last_used=true;pad_last_used=gun_last_used=false;}}   // the prompts follow the first player's remote

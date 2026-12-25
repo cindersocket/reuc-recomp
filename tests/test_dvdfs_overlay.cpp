@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <random>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -164,7 +165,36 @@ static void set_overlays_is_atomic() {
     CHECK(again > 0 && again != folder && !dvd.is_dir(again));
 }
 
+// Whatever sequence of mods the entry goes through, the game reads the port's version of the file it holds; the other files stay as they are.
+static void a_change_applies_to_every_overlay() {
+    std::mt19937 random(20261224);
+    const auto root = fresh("ov_disc_change");
+    auto dvd = disc(root);
+    std::vector<fs::path> mods;
+    std::vector<std::string> texts;
+    for (int i = 0; i < 4; ++i) {
+        mods.push_back(fresh(("ov_files_change" + std::to_string(i)).c_str()));
+        texts.push_back(std::string(1 + random() % 40, char('d' + i)));
+        put(mods.back() / "DATA" / "a.bin", texts.back());
+    }
+    dvd.set_change("DATA/a.bin", [](std::span<const uint8_t> b) { std::vector<uint8_t> out(b.rbegin(), b.rend()); out.push_back('!'); return out; });
+    const int a = dvd.entry_of("DATA/a.bin");
+    std::string held = "abc";
+    for (int step = 0; step < 200; ++step) {
+        const auto open = dvd.snapshot(a);
+        const std::string before(held.rbegin(), held.rend());
+        std::vector<fs::path> set;
+        held = "abc";
+        for (size_t i = 0; i < mods.size(); ++i) if (random() % 2) { set.push_back(mods[i]); held = texts[i]; }
+        if (set.empty() && random() % 2) dvd.clear_overlays(); else dvd.set_overlays(set);
+        CHECK(read_entry(dvd, a) == std::string(held.rbegin(), held.rend()) + "!");
+        CHECK(open && open->changed && std::string(open->changed->begin(), open->changed->end()) == before + "!");   // a file already open keeps its bytes
+        CHECK(read_entry(dvd, dvd.entry_of("DATA/keep.bin")) == "keep");
+    }
+}
+
 int main() {
+    a_change_applies_to_every_overlay();
     set_overlays_is_atomic();
     overlays_can_be_taken_back_and_reapplied(); overlays_change_while_the_game_reads();
     overlay_replaces_file(); overlay_adds_file_and_dirs(); overlay_order(); overlay_ignores_escapes();

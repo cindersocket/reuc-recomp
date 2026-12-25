@@ -100,6 +100,7 @@ int main() {
     CHECK(uc::glyph_actions(0x393,false)==std::vector<Action>{Action::weapon_next});
     CHECK(uc::glyph_actions(0x39E,true)==std::vector<Action>{Action::back});
     CHECK(uc::glyph_actions(0x39E,false)==std::vector<Action>{Action::pause});
-    for(uint16_t code:{0x396,0x398,0x41,0x3A9,0x2605})CHECK(uc::glyph_actions(code,false).empty());
+    CHECK(uc::glyph_actions(0x396,false)==std::vector<Action>{Action::reload});   // a code of the port's own texts
+    for(uint16_t code:{0x41,0x3A3,0x3A4,0x3A9,0x2605})CHECK(uc::glyph_actions(code,false).empty());   // letters and the pictures the game's texts keep
     return 0;
 }

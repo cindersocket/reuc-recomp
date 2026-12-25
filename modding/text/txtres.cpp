@@ -98,4 +98,45 @@ std::optional<TextPatch> patch_txtres(std::span<const uint8_t> file, const TextC
     return patch;
 }
 
+std::optional<std::vector<uint8_t>> add_txtres(std::span<const uint8_t> file, const TextChanges& added, const std::map<uint32_t, uint32_t>& like, std::string& error) {
+    Parsed parsed;
+    if (!parse(file, parsed, error, false)) return std::nullopt;
+    std::map<uint32_t, uint32_t> at;   // id -> record offset
+    for (size_t i = 0; i < parsed.records.size(); ++i) at[parsed.records[i].id] = parsed.offsets[i];
+    std::vector<uint8_t> result(file.begin(), file.end());
+    const auto fail = [&](uint32_t id, const char* why) { error = "record " + std::to_string(id) + why; return std::nullopt; };
+    const auto align = [&] { while (result.size() % 4) result.push_back(0); };
+    for (const auto& [id, lines] : added) {
+        if (at.contains(id)) return fail(id, " is already in the file");
+        if (lines.empty() || lines.size() > kMaxLinesPerRecord) return fail(id, ": the number of lines is not valid");
+        uint32_t voice = 0;
+        if (const auto model = like.find(id); model != like.end()) {
+            const auto found = at.find(model->second);
+            if (found == at.end()) continue;   // the file lacks the text this one stands in for: nobody will ask for it
+            voice = be32(file, found->second + 4);
+        }
+        const uint32_t text = uint32_t(result.size());
+        for (const auto& line : lines) {
+            if (line.find('\0') != std::string::npos) return fail(id, ": a line holds a NUL character");
+            result.insert(result.end(), line.begin(), line.end());
+            result.push_back(0);
+        }
+        align();
+        const uint32_t record = uint32_t(result.size());
+        result.resize(record + kRecordSize);
+        put_be32(result, record, id); put_be32(result, record + 4, voice); put_be32(result, record + 8, uint32_t(lines.size())); put_be32(result, record + 12, text);
+        at[id] = record;
+        if (result.size() > kMaxPatchedBytes) return fail(id, ": the file would be too large");
+    }
+    align();
+    const uint32_t table = uint32_t(result.size());
+    result.resize(table + 4 * at.size());
+    uint32_t next = table;
+    for (const auto& [id, record] : at) { put_be32(result, next, record); next += 4; }
+    if (result.size() > kMaxPatchedBytes) { error = "the text file would be too large"; return std::nullopt; }
+    put_be32(result, 8, uint32_t(at.size()));
+    put_be32(result, 12, table);
+    return result;
+}
+
 }  // namespace uc::mods

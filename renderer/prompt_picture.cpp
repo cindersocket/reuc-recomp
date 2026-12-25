@@ -22,7 +22,7 @@
 #endif
 namespace uc {
 namespace {
-struct Token {std::string label;std::optional<PhysicalInput> input;bool cap=false;bool both_directions=false;bool gyro=false;};   // gyro: the gamepad's motion icon (the gesture of a shake or swing)
+struct Token {std::string label;std::optional<PhysicalInput> input;bool cap=false;bool both_directions=false;bool gyro=false;bool column=false;};   // column: starts at the list's second column   // gyro: the gamepad's motion icon (the gesture of a shake or swing)
 bool pad_token(const Token& token) {return token.input && (token.input->kind==PhysicalKind::pad_button || token.input->kind==PhysicalKind::pad_axis || token.input->kind==PhysicalKind::wii_button || token.input->kind==PhysicalKind::gun_button);}
 bool gun_token(const Token& token) {return token.input && token.input->kind==PhysicalKind::gun_button;}
 std::string physical_name(PhysicalInput input) {
@@ -33,12 +33,26 @@ std::string physical_name(PhysicalInput input) {
         return "Мышь "+std::to_string(input.code);
     }
     if(input.kind==PhysicalKind::wheel)return input.code==1 ? "Колесо вверх" : "Колесо вниз";
+    if(input.code>=79 && input.code<=82)return std::array{"\u2192","\u2190","\u2193","\u2191"}[input.code-79];   // the arrow keys
     const char* name=SDL_GetScancodeName(SDL_Scancode(input.code));
     return name && *name ? name : "Клавиша "+std::to_string(input.code);
 }
 // Compact: inline text glyph cell; mouse/wheel are icon-only and alternatives share one row.
 std::vector<std::vector<Token>> tokens(const PromptDescription& description,bool compact) {
     std::vector<std::vector<Token>> rows;
+    if(!description.lines.empty()) {
+        for(const auto& line:description.lines) {
+            auto& row=rows.emplace_back();
+            if(line.device_picture) {
+                if(description.device.gamepad)row.push_back({"",{},true,false,true});
+                else row.push_back({"",description.device.lightgun ? PhysicalInput{PhysicalKind::gun_button,0} : PhysicalInput{PhysicalKind::mouse,0},true});
+            }
+            for(const auto& input:line.inputs)row.push_back({input.kind==PhysicalKind::key ? physical_name(input) : "",input,true});
+            if(line.sweep)row.push_back({"",{},true,false,true});
+            if(!line.label.empty()) {row.push_back({line.label,{},false});row.back().column=true;}
+        }
+        return rows;
+    }
     if(description.alternatives.empty())return {{{compact ? "—" : "Не назначено",{},false}}};
     // Only the first assigned input of an action is shown: no "or" rows, no alternative bindings. Mouse and wheel are an icon without a caption.
     for(const auto& alternative:description.alternatives) {
@@ -117,13 +131,23 @@ void picture(ImDrawList& list,const gx::PromptDraw& prompt,RenderExtent extent,c
         return label+(token.cap ? font_size*.8f : 0)+(has_icon(token) ? font_size : 0);
     };
     float used_width=0;
+    auto column=[&] {   // where a list's labels start: right of its widest picture
+        float result=0;
+        for(const auto& row:rows) {
+            float x=pad;for(const auto& token:row) {if(token.column)break;x+=token_width(token)+font_size*.25f;}
+            result=std::max(result,x);
+        }
+        return result+font_size*.35f;
+    };
     auto layout=[&](bool draw) {
         used_width=0;
+        const float second=column();
         float x=pad,y=pad;
         for(const auto& row:rows) {
             for(const auto& token:row) {
                 const float w=token_width(token),h=font_size*1.55f;
-                if(!prompt.compact && x>pad && x+w>width-pad) {x=pad;y+=h;}
+                if(token.column)x=second;
+                if(!prompt.compact && !token.column && x>pad && x+w>width-pad) {x=pad;y+=h;}
                 if(draw && gun_token(token)) draw_gun_glyph(list,{x,y+font_size*.1f},{w,font_size*1.35f},token.input->code,style);
                 else if(draw && pad_token(token)) draw_pad_glyph(list,{x,y+font_size*.2f},{w,font_size*1.2f},*token.input,family);
                 else if(draw && token.gyro) {
@@ -152,7 +176,7 @@ void picture(ImDrawList& list,const gx::PromptDraw& prompt,RenderExtent extent,c
         return y;
     };
     for(int attempt=0;attempt<8;++attempt) {
-        float widest=0;for(const auto& row:rows)for(const auto& token:row)widest=std::max(widest,token_width(token));
+        float widest=0;for(const auto& row:rows)for(const auto& token:row)widest=std::max(widest,token_width(token)+(token.column ? column() : 0));
         const float ratio=std::max(layout(false)/std::max(1.f,height-pad),widest/std::max(1.f,width-2*pad));
         if(ratio<=1)break;
         font_size/=ratio*1.02f;

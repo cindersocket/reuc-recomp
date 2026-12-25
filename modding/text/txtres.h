@@ -30,4 +30,8 @@ struct TextPatch {
 // give the same bytes. nullopt with `error` set when the file is damaged or would grow past 8 MB.
 std::optional<TextPatch> patch_txtres(std::span<const uint8_t> file, const TextChanges& changes, std::string& error);
 
+// The file with `added` as new records (their ids must not be in the file); like: new id -> an existing one whose voice it takes over. The records, their lines and a new
+// table go to the end of the file, nothing else moves. nullopt with `error` set as for patch_txtres.
+std::optional<std::vector<uint8_t>> add_txtres(std::span<const uint8_t> file, const TextChanges& added, const std::map<uint32_t, uint32_t>& like, std::string& error);
+
 }  // namespace uc::mods

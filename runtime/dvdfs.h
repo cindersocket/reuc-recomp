@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <span>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -14,9 +16,10 @@ namespace uc {
 class DvdFs {
 public:
     DvdFs() = default;
-    DvdFs(DvdFs&& other) noexcept : e_(std::move(other.e_)), index_(std::move(other.index_)), undo_(std::move(other.undo_)), hidden_(std::move(other.hidden_)), root_(std::move(other.root_)) {}   // (the lock stays behind)
+    DvdFs(DvdFs&& other) noexcept : e_(std::move(other.e_)), index_(std::move(other.index_)), undo_(std::move(other.undo_)), hidden_(std::move(other.hidden_)), root_(std::move(other.root_)), changed_path_(std::move(other.changed_path_)), change_(std::move(other.change_)) {}   // (the lock stays behind)
     DvdFs& operator=(DvdFs&& other) noexcept {
         e_ = std::move(other.e_); index_ = std::move(other.index_); undo_ = std::move(other.undo_); hidden_ = std::move(other.hidden_); root_ = std::move(other.root_);
+        changed_path_ = std::move(other.changed_path_); change_ = std::move(other.change_);
         return *this;
     }
     bool open_root(const std::filesystem::path& root);
@@ -31,23 +34,28 @@ public:
     void clear_overlays();
     // Replaces every overlay by these (mods in load order) in one step; returns files replaced + added. Scanning happens before the lock is taken.
     size_t set_overlays(const std::vector<std::filesystem::path>& files_roots);
+    // One file whose bytes the port changes when the game reads it (its texts): whatever file the entry holds, the disc's or a mod's, goes through `change`; only in memory.
+    using Change = std::function<std::vector<uint8_t>(std::span<const uint8_t>)>;
+    void set_change(std::string path, Change change);
     int entry_of(std::string path) const;                 // -1 if absent; 0 is the root directory
     bool is_dir(int e) const { std::shared_lock lock(m_); return valid(e) && e_[size_t(e)].dir; }
     uint32_t length(int e) const { std::shared_lock lock(m_); return valid(e) ? e_[size_t(e)].size : 0; }
     int64_t read(int entry, void* dst, uint32_t len, uint32_t offset) const;   // bytes read (short at EOF), -1 on a bad entry
     // What an entry holds at this moment. A game that opened a file keeps reading this version while a mod's overlay swaps the entry (a stream that is
     // playing must not change its bytes under the player); the backing file must stay on disk for as long as the handle is open.
-    struct Snapshot { int entry = -1; std::filesystem::path full; uint32_t size = 0; };
+    using Bytes = std::shared_ptr<const std::vector<uint8_t>>;
+    struct Snapshot { int entry = -1; std::filesystem::path full; uint32_t size = 0; Bytes changed = {}; };   // changed: the bytes themselves, for the file of set_change
     std::optional<Snapshot> snapshot(int entry) const;   // nullopt for a bad entry or a directory
     int64_t read(const Snapshot& file, void* dst, uint32_t len, uint32_t offset) const;   // like read(entry...) on the version the snapshot names
     size_t entry_count() const { std::shared_lock lock(m_); return e_.size(); }
     std::string path_of(int e) const { std::shared_lock lock(m_); return valid(e) ? e_[size_t(e)].rel : std::string(); }
 private:
-    struct Entry { std::string rel; std::filesystem::path full; bool dir; uint32_t size; bool hidden = false; };
+    struct Entry { std::string rel; std::filesystem::path full; bool dir; uint32_t size; bool hidden = false; Bytes changed = {}; };
     struct Found { std::string rel; std::filesystem::path full; uint32_t size; };
     static std::vector<Found> scan(const std::filesystem::path& files_root);
     size_t apply_locked(const std::filesystem::path& files_root, const std::vector<Found>& files);
     void clear_locked();
+    void change_locked();
     struct Undo { size_t slot; bool added; Entry original; };
     bool valid(int e) const { return e >= 0 && size_t(e) < e_.size() && !e_[size_t(e)].hidden; }   // caller holds the lock
     void walk(const std::filesystem::path& dir, const std::string& rel);
@@ -58,6 +66,8 @@ private:
     std::vector<Undo> undo_;             // what overlay() changed, in order
     std::map<std::string, size_t> hidden_;   // lower-case path -> slot of an added entry that was taken back
     std::filesystem::path root_;
+    std::string changed_path_;
+    Change change_;
 };
 
 struct DvdStats { uint64_t opens = 0, reads = 0, bytes = 0; };

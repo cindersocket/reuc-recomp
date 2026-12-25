@@ -273,12 +273,15 @@ void hle_GameActionMask(ppc::Ctx& c) {
     // update about the trigger are "was it pulled" (8006C46C) and, between two shots, "is it let go" (8006C614); r21 is the weapon object, r18 the pads' pressed bits.
     if(index==0 && (c.lr==0x8006C46C || c.lr==0x8006C614) && manual_reload[player].load(std::memory_order_relaxed) && actor && c.r[21]==actor+0x48 && int32_t(ppc::rd32(c,actor+0x48+0x48C))<=0) {
         if(c.lr==0x8006C614) { c.r[3]=0xFFFFFFFFu; return; }
-        const auto fire=(ppc::rd8(c,c.r[3]+0x54)&1) ? 0 : ppc::rd32(c,c.r[3]+4);
+        const auto fire=(ppc::rd8(c,c.r[3]+0x54)&1) ? 0 : 0x400u;
         if(c.r[18]&fire)invoke(c,0x8006CA1C,{ppc::rd32(c,c.r[21]+0x480),2,ppc::rd32(c,c.r[21]+0x494),0});   // the game's own dry click
         c.r[3]=0; return;
     }
     if(input && input->using_host_input() && c.r[3]==0x8044A808+player*0x68 && c.lr==0x801AB590) { c.r[3]=0; return; }
-    c.r[3]=(ppc::rd8(c,c.r[3]+0x54+index)&1) ? 0 : ppc::rd32(c,c.r[3]+4+index*4);
+    // The save may hold another control type (the page that sets it keeps the first one, prompt_hooks.cpp); the port presses the buttons of the first: its row of the table 80408DC8.
+    constexpr uint32_t kFirstType=0x80408DC8,kFire=0x400;
+    const bool row=ppc::rd32(c,kFirstType)==kFire;
+    c.r[3]=(ppc::rd8(c,c.r[3]+0x54+index)&1) ? 0 : ppc::rd32(c,row ? kFirstType+index*4 : c.r[3]+4+index*4);
 }
 void hle_GameWeaponUpdate(ppc::Ctx& c) {
     PadScope selected(owner(c.r[3],0x48));

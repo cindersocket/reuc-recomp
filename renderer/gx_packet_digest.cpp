@@ -60,7 +60,7 @@ void describe_packet(const FramePacket& packet, TextureNames& names, PacketVisit
     raw(F::source, packet.display_source);
     v.floats(F::aim, packet.aim_consumed.data(), 2);
     const auto prompt = [&](const PromptDraw& p) {
-        words(F::prompt, {uint32_t(p.description.action), uint32_t(p.description.alternatives.size()), uint32_t(p.compact)});
+        words(F::prompt, {uint32_t(p.description.action), uint32_t(p.description.alternatives.size()), uint32_t(p.compact), uint32_t(p.description.lines.size())});
         rows(F::prompt, p.efb_corners); rows(F::prompt, p.alpha); rows(F::prompt, p.clip); rows(F::prompt, p.tint);
     };
     for (const auto& p : packet.prompts) prompt(p);

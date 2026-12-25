@@ -14,7 +14,10 @@ struct PromptAlternative {std::vector<PromptChoice> choices;std::optional<Prompt
 // gamepad's motion (the Wii Remote always has its own).
 struct PromptDevice {bool gamepad=false;PadFamily family=PadFamily::generic;bool gyro=false;bool wiimote=false;bool lightgun=false;bool operator==(const PromptDevice&) const=default;};
 // gun_hint: a moving picture (GunReloadHint of renderer/gun_pictures.h) that goes below the game's own picture and leaves that in place; every other prompt replaces the picture.
-struct PromptDescription {Action action;std::vector<PromptAlternative> alternatives;PromptDevice device;std::optional<uint8_t> gun_hint={};};
+// One line of a list of controls: what to use, then what it does. device_picture: a picture of the device itself first; sweep: and move the device.
+struct PromptLine {std::vector<PhysicalInput> inputs;std::string label;bool device_picture=false,sweep=false;bool operator==(const PromptLine&) const=default;};
+// lines: when there are any, the picture is this list and nothing else counts but the device.
+struct PromptDescription {Action action;std::vector<PromptAlternative> alternatives;PromptDevice device;std::optional<uint8_t> gun_hint={};std::vector<PromptLine> lines={};};
 // `bindings` is the keyboard table for the keyboard device, the gamepad table for a gamepad device and the Wii Remote table for the remote; any other kind is refused (std::invalid_argument).
 PromptDescription describe_prompt(const Bindings&,Action,const PromptDevice& device={});
 // Inline text glyphs: first assignment of each action, first input of each choice.

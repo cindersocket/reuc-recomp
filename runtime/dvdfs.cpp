@@ -74,6 +74,26 @@ void DvdFs::clear_locked() {
 void DvdFs::clear_overlays() {
     std::unique_lock lock(m_);
     clear_locked();
+    change_locked();
+}
+
+void DvdFs::set_change(std::string path, Change change) {
+    std::unique_lock lock(m_);
+    changed_path_ = lower(std::move(path)); change_ = std::move(change);
+    change_locked();
+}
+
+// The entry of set_change after its file may have become another one; it keeps its bytes while the file is the same.
+void DvdFs::change_locked() {
+    const auto at = index_.find(changed_path_);
+    if (!change_ || at == index_.end()) return;
+    Entry& entry = e_[size_t(at->second)];
+    if (entry.dir || entry.hidden || entry.changed) return;
+    std::vector<uint8_t> bytes(entry.size);
+    std::ifstream file(entry.full, std::ios::binary);
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return;   // the game's own read will report it
+    entry.changed = std::make_shared<const std::vector<uint8_t>>(change_(bytes));
+    entry.size = uint32_t(entry.changed->size());
 }
 
 // The regular files below files_root (no symlinks or junctions): relative path (UTF-8, '/'), full path, size. Takes no lock: the scan can be slow.
@@ -105,7 +125,7 @@ size_t DvdFs::apply_locked(const fs::path& files_root, const std::vector<Found>&
             Entry& entry = e_[size_t(at->second)];
             if (entry.dir) continue;
             undo_.push_back({size_t(at->second), false, entry});
-            entry.full = full; entry.size = size; ++count;
+            entry.full = full; entry.size = size; entry.changed = {}; ++count;
             continue;
         }
         for (size_t slash = rel.find('/'); slash != std::string::npos; slash = rel.find('/', slash + 1)) {   // missing parent folders
@@ -123,7 +143,9 @@ size_t DvdFs::overlay(const fs::path& files_root) {
     const auto files = scan(files_root);
     std::unique_lock lock(m_);
     if (e_.empty()) return 0;
-    return apply_locked(files_root, files);
+    const size_t count = apply_locked(files_root, files);
+    change_locked();
+    return count;
 }
 
 size_t DvdFs::set_overlays(const std::vector<fs::path>& files_roots) {
@@ -134,6 +156,7 @@ size_t DvdFs::set_overlays(const std::vector<fs::path>& files_roots) {
     if (e_.empty()) return 0;
     size_t count = 0;
     for (size_t i = 0; i < files_roots.size(); ++i) count += apply_locked(files_roots[i], scanned[i]);
+    change_locked();
     return count;
 }
 
@@ -157,12 +180,13 @@ int DvdFs::entry_of(std::string path) const {
 std::optional<DvdFs::Snapshot> DvdFs::snapshot(int entry) const {
     std::shared_lock lock(m_);
     if (!valid(entry) || e_[size_t(entry)].dir) return std::nullopt;
-    return Snapshot{entry, e_[size_t(entry)].full, e_[size_t(entry)].size};
+    return Snapshot{entry, e_[size_t(entry)].full, e_[size_t(entry)].size, e_[size_t(entry)].changed};
 }
 
 int64_t DvdFs::read(const Snapshot& file, void* dst, uint32_t len, uint32_t offset) const {
     if (len == 0 || offset >= file.size) return 0;
     const uint32_t n = std::min<uint32_t>(len, file.size - offset);
+    if (file.changed) { std::copy_n(file.changed->data() + offset, n, static_cast<uint8_t*>(dst)); return n; }
     std::ifstream f(file.full, std::ios::binary);
     if (!f) return -1;
     f.seekg(offset);
@@ -176,6 +200,7 @@ int64_t DvdFs::read(int entry, void* dst, uint32_t len, uint32_t offset) const {
     const Entry& e = e_[size_t(entry)];
     if (len == 0 || offset >= e.size) return 0;
     uint32_t n = std::min<uint32_t>(len, e.size - offset);
+    if (e.changed) { std::copy_n(e.changed->data() + offset, n, static_cast<uint8_t*>(dst)); return n; }
     std::ifstream f(e.full, std::ios::binary);
     if (!f) return -1;
     f.seekg(offset);

@@ -84,7 +84,16 @@ std::vector<Action> glyph_actions(uint16_t code,bool menu) {
     case 0x394: return {Action::weapon_previous,Action::weapon_next}; // Control Pad up/down
     case 0x393: return {Action::weapon_next}; // Nunchuk C: "…or C to switch weapons" cycles forward.
     case 0x39E: return {menu ? Action::back : Action::pause}; // Minus: menu footer "Back : −"; gameplay pause binding.
-    default: return {}; // Z, stick: no port action emits them.
+    // Codes that only the port's own texts use (device_texts.h).
+    case 0x396: return {Action::reload};
+    case 0x397: return {Action::qte_shake};
+    case 0x398: return {Action::camera_right};   // the look control as a whole
+    case 0x399: return {Action::knife};
+    case 0x39A: return {Action::camera_up};
+    case 0x39C: return {Action::camera_down};
+    case 0x39D: return {Action::camera_left};
+    case 0x3A1: return {Action::camera_right};
+    default: return {};
     }
 }
 }

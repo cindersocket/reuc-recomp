@@ -32,6 +32,15 @@ On macOS the game talks to these guns directly. Plug in one or two, start the ga
 - For each player: **Drop the magazine, then slap it back in** (default), or **Just slap the magazine**.
 - Off the screen, for each player: **Shoot off the screen**, or **Point below the screen** (the gun does this one itself). Off by default. The magazine works as well.
 
+**The game's own pages.** The training pages and the options name the controls you have in your hand: gun, mouse and keyboard, or gamepad. **Options**, **Controller Setup**, **Key Configuration** lists every control of each player and has three buttons per player:
+
+| | A | B | the third button |
+|---|---|---|---|
+| Light gun | Magazine release and slap | Slap only | Shoot off the screen |
+| Mouse and keyboard, gamepad | Standard buttons | Fire and Interact swapped | Reload by shooting at the edge (player 1 only) |
+
+They change the same settings as the in-game menu. In a network game the texts name no device, only "the controller", because both players share them.
+
 An empty weapon does not reload by itself. The trigger clicks, the game's "reload" flashes beside the sight, and the hand below it shows the next move.
 
 **Slide and lights.** The five lights show how full the magazine is and the slide kicks with each shot. On empty the slide locks back until you have reloaded. To keep its magnet cool, the game never locks a gun's slide for more than 10 seconds in any 30. After that it closes, lights up and stays closed, even though the weapon is still empty. If the game crashes, a gun may stay under its control and stop kicking: start the game again and quit it normally. While the game runs, no other program can send commands to the guns, so calibrate before you start it.
