@@ -25,7 +25,7 @@ PromptDescription describe_prompt(const Bindings& bindings,Action action,const P
     }
     if((device.gamepad && device.gyro) || device.wiimote || device.lightgun) {   // the gamepad's (or the remote's) own gestures: the shake first (it is what the game asks for), the swing after the button
         if(action==Action::qte_shake)result.alternatives.insert(result.alternatives.begin(),{{},PromptGesture::shake});
-        else if(action==Action::knife && !interact.empty() && result.alternatives.end()==std::find_if(result.alternatives.begin(),result.alternatives.end(),[](const auto& a){return a.gesture.has_value();}))
+        else if(action==Action::knife && !interact.empty() && !(device.lightgun && !result.alternatives.empty()) && result.alternatives.end()==std::find_if(result.alternatives.begin(),result.alternatives.end(),[](const auto& a){return a.gesture.has_value();}))
             result.alternatives.push_back({{{interact,true}},PromptGesture::directional_motion});
     }
     return result;
@@ -62,7 +62,7 @@ std::string pad_glyph_label(PhysicalInput input,PadFamily family) {
         return input.code<kWiiButtonCount ? names[input.code] : "Button "+std::to_string(input.code);
     }
     if(input.kind==PhysicalKind::gun_button) {
-        static constexpr const char* names[kGunButtonCount]={"Trigger","Magazine release","Front button","Palm strike","Stick press","Rear button","Reload"};
+        static constexpr const char* names[kGunButtonCount]={"Trigger","Magazine release","Front button","Palm strike","Stick press","Rear button","Reload","Front and rear button"};
         return input.code<kGunButtonCount ? names[input.code] : "Button "+std::to_string(input.code);
     }
     const bool deck=family==PadFamily::steam_deck,xbox=family==PadFamily::xbox || deck,sony=family==PadFamily::playstation,nintendo=family==PadFamily::nintendo;

@@ -507,23 +507,36 @@ def lightgun_tutorial_skip(g, args):
 
 
 def lightgun_knife(g, args):
-    """Rear button and trigger throw a grenade; rear button and a sweep swing the knife once, at an arm's pace, for a slow aim never."""
+    """The guns' side buttons: a tap on the front one is one stroke of the knife, held or not, and a shot right after it stays a shot; the rear one throws a grenade; both pause and cost none."""
     reach_gameplay(g, args.chapter)
     g.set_speed(1); g.host_aim(0, 0); g.gun(.5, .5); g.advance(10)
     done = lambda name: sum(a["name"] == name and a["accepted"] for a in g.actions())
-    with g.step("grenade"):
-        g.gun(.5, .5, "rear"); g.advance(8); g.actions(); g.gun(.5, .5, "rear", "trigger"); g.advance(8); g.gun(.5, .5, "rear"); g.advance(20); g.gun(.5, .5)
-        if done("Grenade") != 1:
-            g.fail("rear button and trigger did not throw a grenade", "grenade")
     with g.step("knife"):
-        for span, seconds, wanted in ((.4, .15, 1), (.4, .3, 1), (.4, .45, 1), (.4, 1.5, 0)):
-            g.gun(.3, .5); g.advance(90); g.gun(.3, .5, "rear"); g.advance(10); g.actions()
-            start = time.monotonic()
-            while (part := (time.monotonic() - start) / seconds) < 1:
-                g.gun(.3 + span * part, .5, "rear"); time.sleep(.004)
-            g.gun(.3 + span, .5, "rear"); g.advance(10)
-            if (swings := done("Knife")) != wanted:
-                g.fail(f"{swings} swings for a sweep over {span} of the monitor in {seconds} s, not {wanted}", "knife")
+        for hold in (.05, .05, 1.2):
+            steps.wait_gameplay(g, stable_ticks=1); g.advance(60); g.actions()
+            g.gun(.5, .5, "front"); time.sleep(hold); g.gun(.5, .5); g.advance(30)
+            if (swings := done("Knife")) != 1:
+                g.fail(f"{swings} strokes for one press of {hold} s", "knife")
+    with g.step("shot_after_knife"):
+        g.advance(60); g.actions(); g.gun(.5, .5, "front"); g.advance(6); g.gun(.5, .5, "front", "trigger"); g.advance(8); g.gun(.5, .5); g.advance(20)
+        if done("Grenade"):
+            g.fail("the trigger with the front button held threw a grenade", "shot after the knife")
+    with g.step("pause"):
+        for first in ("front", "rear"):
+            g.advance(60); g.actions(); g.gun(.5, .5, first); time.sleep(.04); g.gun(.5, .5, "front", "rear"); time.sleep(.1); g.gun(.5, .5)
+            g.wait(lambda f: f["pause"] == 2, seconds=5, awaited="the pause")
+            if done("Grenade"):
+                g.fail("pausing threw a grenade", "pause")
+            for _ in range(8):   # the panel drops what is pressed while it opens
+                g.advance(40)
+                if g.frame["pause"] != 2:
+                    break
+                g.gun(.5, .5, *(("rear",) if first == "rear" else ("front", "rear"))); g.advance(12); g.gun(.5, .5)
+            g.wait(lambda f: f["pause"] != 2, seconds=5, awaited="the game after the pause"); steps.wait_gameplay(g, stable_ticks=5)
+    with g.step("grenade"):
+        g.advance(30); g.actions(); g.gun_press("rear", ticks=8); g.advance(40)
+        if done("Grenade") != 1:
+            g.fail("the rear button did not throw a grenade", "grenade")
     return {"capture": g.capture()}
 
 

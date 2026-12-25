@@ -52,7 +52,7 @@ std::vector<PromptLine> control_lines(const ControlPage& page) {
     if(page.gun_reload)lines.push_back({{{PhysicalKind::gun_button,*page.gun_reload}},labels[size_t(Action::reload)]});else add({Action::reload});
     add({Action::weapon_next});
     if(auto look=look_inputs(page.table,page.device,page.left_stick_looks);!look.empty())lines.push_back({std::move(look),look_label});
-    if(page.device.lightgun) {   // no controls of their own: the action button with a sweep, or with the trigger
+    if(page.device.lightgun && page.table[size_t(Action::knife)].empty() && page.table[size_t(Action::grenade)].empty()) {   // no controls of their own: the action button with a sweep, or with the trigger
         const auto& action=page.table[size_t(Action::interact)];const auto& fire=page.table[size_t(Action::fire)];
         if(!action.empty())lines.push_back({{action.front().input},labels[size_t(Action::knife)],false,true});
         if(!action.empty() && !fire.empty())lines.push_back({{action.front().input,fire.front().input},labels[size_t(Action::grenade)]});

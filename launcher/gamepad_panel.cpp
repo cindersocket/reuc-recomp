@@ -50,7 +50,7 @@ bool toggle(const char* label,bool& value,float unit) {   // the launcher's chec
     return changed;
 }
 std::string input_name(PhysicalInput input,PadFamily family,const PanelText& tr) {
-    static constexpr const char* gun[]={"gun_btn_trigger","gun_btn_release","gun_btn_front","gun_btn_strike","gun_btn_hat","gun_btn_rear","gun_btn_reload"};
+    static constexpr const char* gun[]={"gun_btn_trigger","gun_btn_release","gun_btn_front","gun_btn_strike","gun_btn_hat","gun_btn_rear","gun_btn_reload","gun_btn_both"};
     return input.kind==PhysicalKind::gun_button && input.code<std::size(gun) ? tr(gun[input.code]) : pad_glyph_label(input,family);
 }
 float glyph_aspect(PhysicalInput input) { return input.kind==PhysicalKind::gun_button ? gun_glyph_aspect(input.code) : pad_glyph_aspect(input); }

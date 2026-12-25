@@ -14,7 +14,8 @@ constexpr unsigned kGunPlayers=2;                                               
 std::optional<unsigned> gun_player(uint16_t vendor,uint16_t product);
 enum class GunMode:uint8_t { unknown,mouse,controller };
 // The controls as printed bits of report 3. strike: the palm strike that pushes the magazine in. front: the front button in front of the trigger guard, rear: the one behind it.
-enum class GunButton:uint8_t { trigger,mag_release,front,strike,stick,rear,count };
+// both: front and rear pressed together, which GunState makes of them.
+enum class GunButton:uint8_t { trigger,mag_release,front,strike,stick,rear,count,both=kGunBoth };
 struct GunReport {
     GunMode mode=GunMode::unknown;
     bool blank=false;                 // every value zero: the gun sends one after a mode command whatever its mode was, so it says nothing about the mode
@@ -50,8 +51,11 @@ struct GunOutput {
     bool operator==(const GunOutput&) const=default;
 };
 struct GunPlay { bool gameplay=false; GunOffscreen offscreen=GunOffscreen::off; GunReload reload=GunReload::magazine;
-    uint32_t fire=1u<<unsigned(GunButton::trigger),weapon=1u<<unsigned(GunButton::stick); };   // gameplay: the magazine and the off-screen reload exist only while the game is played
-GunPlay gun_play(const GunSettings&,unsigned player,bool gameplay);   // fire, weapon: the buttons (a bit per GunButton) that shoot and that change the weapon
+    uint32_t fire=1u<<unsigned(GunButton::trigger),weapon=1u<<unsigned(GunButton::stick);
+    bool both=false; };   // gameplay: the magazine and the off-screen reload exist only while the game is played
+GunPlay gun_play(const GunSettings&,unsigned player,bool gameplay);   // fire, weapon: the buttons (a bit per GunButton) that shoot and that change the weapon. both: front and rear
+// together do something of their own, so the rear button waits kGunBothWait for the front one
+constexpr uint64_t kGunBothWait=100000000ull;
 class GunState {
 public:
     void feed(const GunReport&,uint64_t now_ns,const GunPlay&,const GunSettings&,std::vector<GunOutput>& out);
@@ -67,6 +71,7 @@ private:
     bool held_=false,waiting_=false;   // held_: the sight stands still; waiting_: a position arrived meanwhile
     bool off_=false;                   // the gun points off the screen
     float x_=.5f,y_=.5f;
-    uint64_t hold_until_=0,strike_at_=0;
+    void sides(uint32_t pressed,uint32_t released,uint64_t now,bool both,std::vector<GunOutput>& out);   // the front and the rear button
+    uint64_t hold_until_=0,strike_at_=0,rear_at_=0;   // rear_at_: the rear button is down since then and the game does not know yet
 };
 }

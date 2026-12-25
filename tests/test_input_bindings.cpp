@@ -1,3 +1,4 @@
+#include <set>
 #include "check.h"
 #include "input_bindings.h"
 #include <cmath>
@@ -320,11 +321,29 @@ static void gun_sweeps_swing_once() {
     std::mt19937 random(20261225);
     const auto between=[&](double a,double b) { return std::uniform_real_distribution<double>(a,b)(random); };
     for(int round=0;round<3000;++round) {
-        auto r=game(); r.replace(merge_bindings(default_bindings(),default_pad_bindings(),{},default_gun_bindings()));
+        auto gun=default_gun_bindings();
+        // A button of its own to act: the sweep. The default's front button is the knife as well: neither the sweep nor the trigger makes anything more of it.
+        const bool own=round%7!=0; const uint16_t act=own ? 5 : 2;
+        if(own) { gun[size_t(Action::interact)]={{BindingKind::physical,{PhysicalKind::gun_button,5},{}}}; gun[size_t(Action::knife)].clear(); gun[size_t(Action::grenade)].clear(); }
+        auto r=game(); r.replace(merge_bindings(default_bindings(),default_pad_bindings(),{},gun));
         const bool held=round%5!=0,fast=round%2==0;
         const double speed=fast ? between(1,6) : between(0,.5),length=between(.25,.8),angle=between(0,6.283),report=between(.002,.016),counts=between(1000,4000);   // widths of the picture per second, widths
         const double dx=std::cos(angle),dy=std::sin(angle); uint64_t now=1000000000; std::vector<ActionEvent> swings;
-        if(held)r.button({PhysicalKind::gun_button,5},true);
+        if(held)r.button({PhysicalKind::gun_button,act},true);
+        if(!own) {
+            const auto tap=r.consume(); CHECK(downs(tap,Action::knife)==held && downs(tap,Action::interact)==held);
+            float last=0; std::set<float> tilts;
+            for(int i=0;i<40;++i) {   // across, from one side and then the other, no two alike
+                r.button({PhysicalKind::gun_button,act},false); r.consume(); r.button({PhysicalKind::gun_button,act},true); const auto f=r.consume();
+                for(size_t e=0;e<f.count;++e)if(f.events[e].action==Action::knife && f.events[e].down) {
+                    CHECK(std::abs(f.events[e].direction_x)>.93 && std::abs(std::hypot(f.events[e].direction_x,f.events[e].direction_y)-1)<1e-5 && f.events[e].direction_x*last<=0);
+                    last=f.events[e].direction_x; tilts.insert(f.events[e].direction_y);
+                }
+            }
+            CHECK(tilts.size()==40); if(!held)r.button({PhysicalKind::gun_button,act},false);
+            r.button({PhysicalKind::gun_button,0},true); const auto shot=r.consume(); CHECK(downs(shot,Action::fire)==1 && downs(shot,Action::grenade)==0);
+            r.button({PhysicalKind::gun_button,5},true); CHECK(downs(r.consume(),Action::grenade)==1);
+        }
         const auto collect=[&] { const auto f=r.consume(); for(size_t i=0;i<f.count;++i)if(f.events[i].action==Action::knife && f.events[i].down)swings.push_back(f.events[i]); };
         const auto step=[&](double along) { now+=uint64_t(report*1e9); r.gun_motion(float(along*dx+between(-.0015,.0015)),float(along*dy+between(-.0015,.0015)),now,float(counts)); if(random()%3==0)collect(); };
         for(int i=0;i<20;++i)step(0);
@@ -332,9 +351,9 @@ static void gun_sweeps_swing_once() {
         for(double done=0;done<way;done+=speed*report)step(speed*report);
         for(int i=0;i<20;++i)step(0);
         collect();
-        CHECK(swings.size()==(held && fast ? 1u : 0u));
+        CHECK(swings.size()==(own && held && fast ? 1u : 0u));
         if(!swings.empty())CHECK(swings[0].direction_x*dx+swings[0].direction_y*dy>.9);
-        if(held && fast) {   // back again without a pause: the second swing
+        if(own && held && fast) {   // back again without a pause: the second swing
             swings.clear(); for(double done=0;done<length;done+=speed*report)step(-speed*report);
             collect(); CHECK(swings.size()==1 && swings[0].direction_x*dx+swings[0].direction_y*dy<-.9);
         }

@@ -1,4 +1,6 @@
 #include "check.h"
+#include <random>
+#include <cmath>
 #include "game_input.h"
 #include "input_probe.h"
 #include "ppc_fixture.h"
@@ -9,6 +11,7 @@ static uint32_t actor_address=0x80010000;
 static unsigned reloads=0,grenades=0,knives=0;
 static uint32_t reserve=30,grenade_count=3;
 static uint32_t inventory_selector=0;
+static bool across=false;   // the guns' strokes
 static float knife_x=uc::kKnifeKeyDirectionX,knife_y=uc::kKnifeKeyDirectionY;
 static uc::NativeInput* redirect_input=nullptr;
 static void original_update(ppc::Ctx& c) {
@@ -28,7 +31,7 @@ static void grenade(ppc::Ctx& c) { ++grenades; --grenade_count; ppc::wrf32(c,c.r
 static void knife(ppc::Ctx& c) {
     ++knives; CHECK(c.r[3]==actor_address+0x4F8 && c.r[4]==0);
     CHECK(ppc::rd32(c,c.r[3]+4+0x70)==2);
-    CHECK(ppc::rdf32(c,c.r[3]+4+0xC)==knife_x && ppc::rdf32(c,c.r[3]+4+0x10)==knife_y);   // processed vector = stroke direction on screen
+    CHECK(across ? std::abs(ppc::rdf32(c,c.r[3]+4+0xC))>.93 : ppc::rdf32(c,c.r[3]+4+0xC)==knife_x && ppc::rdf32(c,c.r[3]+4+0x10)==knife_y);   // processed vector = stroke direction on screen
     ppc::wrf32(c,c.r[3]+0xF4,.25f);
 }
 static uint64_t bit(uc::Action a) { return uint64_t(1)<<unsigned(a); }
@@ -205,6 +208,31 @@ int main() {
     mapped=uc::game_input_sample(c,raw);
     CHECK(!(mapped.held&uc::kButtonB) && !(mapped.pressed&uc::kButtonB));
     owner_update(); CHECK(grenades==2 && grenade_count==2); // G and native chord spend one grenade.
+    {   // The guns' front button: the item under the player's sight or a drawn prompt gets it, else it is one stroke of the knife, however long it is held.
+        std::mt19937 random(31); const auto swings=knives; across=true;
+        input.focus(false); input.focus(true);
+        for(int round=0;round<400;++round) {
+            for(int i=0;i<12;++i)uc::game_input_sample(c,raw);
+            const unsigned kind=random()%4; const uc::Action prompt[]={uc::Action::interact};   // nothing, an item, another prompt, an item for the other player alone
+            constexpr uint32_t prompts=0x80700000;
+            const auto draw=[&](bool first,bool second) {   // the game's "Pick Up" of both players
+                ppc::wr8(c,prompts+20220,first); ppc::wr8(c,prompts+20220+7364,second);
+                for(unsigned n=0;n<2;++n) { c.lr=0x800F3490; c.r[30]=prompts; c.r[21]=n; c.r[3]=0x8044A808+n*0x68; c.r[4]=8; hle_GameActionMask(c); }
+            };
+            draw(false,false);
+            if(kind==1)draw(true,random()%2); if(kind==2)uc::game_input_note_qte_prompt(prompt); if(kind==3) { draw(false,true); if(random()%2)uc::game_input_note_qte_prompt(prompt); }
+            const bool late=random()%4==0; if(late)for(int i=0;i<12;++i)uc::game_input_sample(c,raw);
+            const bool takes=(kind==1 || kind==2) && !late; const auto before=knives;
+            ppc::wrf32(c,actor+0x4F8+0xF4,0);
+            input.host_button({uc::PhysicalKind::gun_button,2},true);
+            const auto pressed=uc::game_input_sample(c,raw); CHECK(bool(pressed.held&uc::kButtonA)==takes && bool(pressed.pressed&uc::kButtonA)==takes);
+            owner_update(); CHECK(knives==before+!takes);
+            for(unsigned n=random()%5;n--;) { ppc::wrf32(c,actor+0x4F8+0xF4,0); const auto held=uc::game_input_sample(c,raw); CHECK(bool(held.held&uc::kButtonA)==takes); owner_update(); CHECK(knives==before+!takes); }
+            input.host_button({uc::PhysicalKind::gun_button,2},false);
+            const auto released=uc::game_input_sample(c,raw); CHECK(!(released.held&uc::kButtonA) && bool(released.released&uc::kButtonA)==takes);
+        }
+        knives=swings; across=false;
+    }
     input.focus(false); input.focus(true);
     auto cleared=uc::default_bindings(); cleared[size_t(uc::Action::grenade)].clear(); cleared[size_t(uc::Action::knife)].clear(); input.bindings(cleared);
     input.host_button({uc::PhysicalKind::mouse,1},false); input.host_button({uc::PhysicalKind::mouse,3},false); input.host_button({uc::PhysicalKind::key,10},false);

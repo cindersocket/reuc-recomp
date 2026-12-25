@@ -29,8 +29,9 @@ This was built and played with two guns on a Mac. **The Linux and Windows parts 
 | Trigger | Fire, confirm |
 | Magazine release, then a palm strike | Reload |
 | Little stick | Look around; press it for the next weapon |
-| Rear button on the side | Pick up; hold it and sweep the gun for the knife, hold it and pull the trigger for a grenade |
-| Front button on the side | Pause |
+| Front button on the side | Picks up the item you point at, and answers the game's button prompts. Anywhere else it is the knife: one stroke for each press |
+| Rear button on the side | Grenade; back in the menus |
+| Front and rear button together | Pause, and on with the game |
 | Palm strike or a fast sweep | When the game asks you to shake |
 
 **Calibration.** On the title screen, hold a gun's front button until the bar in the lower right corner is full. Or press **Calibrate the light guns** in the in-game menu (**Tab**), **Light guns**. The guns of player 1 and player 2 take their turns; guns set to player 3 or 4 are left alone.
@@ -47,7 +48,7 @@ The game stands still meanwhile and no shot counts in it. The gun itself keeps t
 - For each player: **Drop the magazine, then slap it back in** (default), or **Just slap the magazine**.
 - Off the screen, for each player: **Shoot off the screen**, or **Point below the screen** (the gun does this one itself). Off by default. The magazine works as well.
 
-**Buttons.** The same page lists what each control does. Click an action and press a button on the gun, **+** adds a second one, **Clear all** removes them, and **Restore default bindings** brings the table above back. It applies at once, to both players' guns, and the prompts in the game follow. The stick always looks around, and the reload chosen above always works: a button for **Reload** is an extra. Joining as player 2 and calibrating stay on the front button.
+**Buttons.** The same page lists what each control does. Click an action and press a button on the gun, **+** adds a second one, **Clear all** removes them, and **Restore default bindings** brings the table above back. It applies at once, to both players' guns, and the prompts in the game follow. The stick always looks around, and the reload chosen above always works: a button for **Reload** is an extra. Joining as player 2 and calibrating stay on the front button. If you give **Interact** a button that is not the knife as well, holding that button brings back the original's gestures: sweep the gun for the knife, pull the trigger for a grenade.
 
 **The pistol.** With a gun in your hand, every pull of the trigger is a shot. The original makes the handguns wait about a quarter of a second between shots, which loses pulls. To keep the balance, the reload takes longer by the time your quick shots saved, so a magazine and its reload last about as long as before. Other weapons keep their own pace.
 

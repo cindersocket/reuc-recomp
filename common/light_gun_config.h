@@ -6,5 +6,6 @@ namespace uc {
 // defaults; a malformed one throws std::invalid_argument("config: lightgun: ..."). Unknown keys are refused.
 std::optional<std::string> validate_light_gun(const GunSettings&);
 GunSettings light_gun_from_config(const ConfigDocument&);
+const Bindings& first_gun_bindings();   // the default of the first versions: rear button to pick up, with a sweep the knife, with the trigger a grenade; front button to pause
 void store_light_gun(ConfigDocument&,const GunSettings&);
 }

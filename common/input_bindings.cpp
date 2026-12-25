@@ -132,18 +132,20 @@ Bindings default_wii_bindings() {
     return result;
 }
 const Bindings& default_gun_bindings() {
-    // GunButton codes: trigger 0, magazine release 1, front button 2, palm strike 3, stick press 4, rear button 5. The rear button is the remote's A: with a sweep of the gun it is the
-    // knife, with the trigger a grenade (the keyboard table's special entries, as for every device).
+    // GunButton codes: trigger 0, magazine release 1, front button 2, palm strike 3, stick press 4, rear button 5, front and rear together 7. The front button picks up what the player
+    // points at and is the knife everywhere else (game_input.cpp decides).
     static const Bindings table=[] {
         const auto gun=[](uint16_t code) { return Binding{BindingKind::physical,{PhysicalKind::gun_button,code},{}}; };
         Bindings t;
-        t[size_t(Action::interact)]={gun(5)};
+        t[size_t(Action::interact)]={gun(2)};
+        t[size_t(Action::knife)]={gun(2)};
+        t[size_t(Action::grenade)]={gun(5)};
         t[size_t(Action::fire)]={gun(0)};
         t[size_t(Action::weapon_next)]={gun(4)};
         t[size_t(Action::reload)]={gun(kGunReload)};
-        t[size_t(Action::pause)]={gun(2)};
+        t[size_t(Action::pause)]={gun(kGunBoth)};
         t[size_t(Action::confirm)]={gun(0)};
-        t[size_t(Action::back)]={gun(5)};
+        t[size_t(Action::back)]={gun(5),gun(kGunBoth)};   // both again: on with the game
         t[size_t(Action::qte_shake)]={gun(3)};
         return t;
     }();
@@ -184,6 +186,12 @@ bool BindingResolver::matches(const Binding& binding,PhysicalInput input) const 
 bool BindingResolver::special(Action action,BindingKind kind) const {
     return allowed(action) && std::any_of(bindings_[size_t(action)].begin(),bindings_[size_t(action)].end(),
         [kind](const auto& b){return b.kind==kind;});
+}
+bool BindingResolver::stance() const {
+    const auto& knife=bindings_[size_t(Action::knife)];
+    return (frame_.held&bit(Action::interact)) && std::any_of(bindings_[size_t(Action::interact)].begin(),bindings_[size_t(Action::interact)].end(),[&](const auto& b) {
+        return held(b.input) && matches(b,b.input) && std::none_of(knife.begin(),knife.end(),[&](const auto& k){return k.kind==BindingKind::physical && k.input==b.input;});
+    });
 }
 uint64_t BindingResolver::physical_actions() const {
     uint64_t result=0;
@@ -253,7 +261,7 @@ void BindingResolver::button(PhysicalInput input,bool down) {
     const bool was=held(input); if(was==down)return;
     down_[slot]=down;
     const auto next=physical_actions();
-    const bool chord=context_==InputContext::gameplay && (frame_.held&bit(Action::interact)) &&
+    const bool chord=context_==InputContext::gameplay && stance() &&
         (next&bit(Action::fire)) && !(raw_actions_&bit(Action::fire)) && special(Action::grenade,BindingKind::interact_fire);
     if(!(next&bit(Action::fire)))suppress_fire_=false;
     if(chord)suppress_fire_=true;
@@ -264,7 +272,15 @@ void BindingResolver::button(PhysicalInput input,bool down) {
     if(chord)pulse(Action::grenade);
     for(size_t a=0;a<bindings_.size();++a) if(changed&bit(Action(a))) {
         const bool pressed=(active&bit(Action(a)))!=0;
-        emit(Action(a),pressed,pressed && Action(a)==Action::knife ? kKnifeKeyDirectionX : 0.0f,pressed && Action(a)==Action::knife ? kKnifeKeyDirectionY : 0.0f);
+        float x=0,y=0;
+        if(pressed && Action(a)==Action::knife) {
+            x=kKnifeKeyDirectionX; y=kKnifeKeyDirectionY;
+            if(input.kind==PhysicalKind::gun_button) {
+                const uint32_t n=strokes_++; const float tilt=(float((n*2654435761u)>>16)/32767.5f-1)*kGunStrokeTilt;
+                x=n&1 ? -std::cos(tilt) : std::cos(tilt); y=std::sin(tilt);
+            }
+        }
+        emit(Action(a),pressed,x,y);
     }
 }
 bool BindingResolver::down(PhysicalInput input) const { return held(input); }
@@ -296,7 +312,7 @@ void BindingResolver::wheel(int steps) {
     for(int64_t i=0;i<count;++i) for(size_t a=0;a<bindings_.size();++a) if(allowed(Action(a)) &&
         std::any_of(bindings_[a].begin(),bindings_[a].end(),[&](const auto& b){return matches(b,input);})) {
         const auto action=Action(a);
-        if(action==Action::fire && (frame_.held&bit(Action::interact)) && special(Action::grenade,BindingKind::interact_fire))pulse(Action::grenade);
+        if(action==Action::fire && stance() && special(Action::grenade,BindingKind::interact_fire))pulse(Action::grenade);
         else if((action!=Action::fire && action!=Action::interact && action!=Action::knife) || !(frame_.held&bit(action)))
             pulse(action,action==Action::knife ? kKnifeKeyDirectionX : 0.0f,action==Action::knife ? kKnifeKeyDirectionY : 0.0f);
     }
@@ -328,7 +344,7 @@ void BindingResolver::qte_motion(float x,float y,uint64_t time) {
 void BindingResolver::motion(float x,float y,uint64_t timestamp_ns,bool swipe) {
     if(!std::isfinite(x) || !std::isfinite(y))throw std::invalid_argument("invalid mouse motion");
     if(x!=0 || y!=0)qte_motion(x,y,timestamp_ns);
-    if((x==0 && y==0) || (!swipe && !(frame_.held&bit(Action::interact))) || !special(Action::knife,BindingKind::interact_motion))return;
+    if((x==0 && y==0) || (!swipe && !stance()) || !special(Action::knife,BindingKind::interact_motion))return;
     const float needed_speed=swipe ? 1.5f*kKnifeSpeed : kKnifeSpeed;   // a finger's swing: 6000 px/s
     // Speed, not distance: motion inside a short window is summed and divided by the window's age. Slow drags and jitter never reach the speed.
     if(!timestamp_ns)return;   // no clock, no speed
@@ -353,7 +369,7 @@ void BindingResolver::motion(float x,float y,uint64_t timestamp_ns,bool swipe) {
 void BindingResolver::gun_motion(float x,float y,uint64_t time,float counts) {
     if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(counts))throw std::invalid_argument("invalid light gun motion");
     if(x!=0 || y!=0)qte_motion(x*counts,y*counts,time);
-    if(!time || !(frame_.held&bit(Action::interact)) || !special(Action::knife,BindingKind::interact_motion)) { sweep_={}; return; }
+    if(!time || !stance() || !special(Action::knife,BindingKind::interact_motion)) { sweep_={}; return; }
     auto& s=sweep_;
     if(s.last && time<s.last)s={};
     const double keep=s.last ? std::exp(-double(time-s.last)/1e9/kGunSweepSeconds) : 0;

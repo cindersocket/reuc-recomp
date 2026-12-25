@@ -13,6 +13,8 @@ constexpr float kKnifeKeyDirectionX=0.70710678f,kKnifeKeyDirectionY=-0.70710678f
 constexpr uint64_t kKnifeWindowNs=60000000ull,kKnifeReportNs=8000000ull;
 // A light gun is an arm's movement, not a flick of the wrist on a desk: its sweep counts in widths of the picture, whatever the monitor. The path of the last moments (it fades with
 // kGunSweepSeconds) must be kGunSweep long: about two thirds of a width per second, kept up for a fifth of a second. One sweep is one swing; turning back is the next.
+// Its knife button cuts across, from the left and from the right in turn, each stroke tilted a little differently (at most kGunStrokeTilt, radians).
+constexpr float kGunStrokeTilt=.35f;
 constexpr float kGunSweep=.08f,kGunSweepSeconds=.12f;
 // Mouse shake (motion QTE): a step is a reversal of at least kShakeStroke counts; the mouse must have moved kShakeMinPath counts within about kShakePathSeconds
 // (a slow wave is aiming) and may pause at most kShakeGapNs between reports.
@@ -23,11 +25,13 @@ enum class InputContext:uint8_t { inactive,menu,gameplay,qte };
 // pad_button code: SDL_GamepadButton (0..31), except the top two: the first / second touchpad of the pad (the Steam Deck's left and right trackpads) pressed past a soft threshold
 // (kPadTrackpadPress + the touchpad's index): firmer than a touch, lighter than the physical click, which is the pad's own SDL button. pad_axis code: SDL_GamepadAxis*2 + (positive direction ? 1 : 0), a stick direction or a trigger pulled past half (0..15).
 // wii_button code: a WiiButton of common/wiimote_protocol.h (0..kWiiButtonCount-1): the remote's buttons, then the nunchuk's Z and C.
-// gun_button code: a GunButton of common/light_gun.h (0..5), then kGunReload: the reload the gun's magazine or an off-screen shot asks for.
+// gun_button code: a GunButton of common/light_gun.h (0..5), then kGunReload: the reload the gun's magazine or an off-screen shot asks for, then kGunBoth: the front
+// and the rear button pressed together.
 enum class PhysicalKind:uint8_t { key,mouse,wheel,pad_button,pad_axis,wii_button,gun_button };
 constexpr unsigned kWiiButtonCount=13;
 constexpr uint16_t kGunReload=6;
-constexpr unsigned kGunButtonCount=7;
+constexpr uint16_t kGunBoth=7;
+constexpr unsigned kGunButtonCount=8;
 constexpr uint16_t kPadTrackpadPress=30;   // pad_button 30 and 31: a soft press on touchpad 0 and 1
 // Touchpad pressure (0..1) that presses, and below which the press ends (a hysteresis, so a steady finger does not flutter). Measured on a Steam Deck: a resting finger reads up to about .07,
 // a medium press .1 to .25, a firm one .8 to 1 (the reading saturates), so the soft press sits just above a touch.
@@ -82,6 +86,7 @@ private:
     bool held(PhysicalInput) const;
     bool matches(const Binding&,PhysicalInput) const;
     bool special(Action,BindingKind) const;
+    bool stance() const;   // Interact is held to go on with a sweep or the trigger; a button that is the knife as well does not count
     uint64_t physical_actions() const;
     void cancel();
     void finish_motion();
@@ -90,7 +95,8 @@ private:
     Bindings bindings_=default_bindings();
     InputContext context_=InputContext::inactive;
     bool focused_=false,suppress_fire_=false,qte_window_=false;
-    std::bitset<836> down_,blocked_;   // one slot per physical button: keys 0..511, mouse 512..767, gamepad buttons 768..799, gamepad axes 800..815, Wii Remote buttons 816..828, light gun 829..835
+    std::bitset<837> down_,blocked_;   // one slot per physical button: keys 0..511, mouse 512..767, gamepad buttons 768..799, gamepad axes 800..815, Wii Remote buttons 816..828, light gun 829..836
+    uint32_t strokes_=0;   // of the knife by a gun's button
     uint64_t raw_actions_=0,canceled_releases_=0;
     ActionFrame frame_;
     std::optional<size_t> motion_event_;

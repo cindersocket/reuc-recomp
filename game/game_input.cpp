@@ -21,6 +21,9 @@ struct PadState {
     uint64_t generation=0,qte_token=0,native_holds=0;
     uint32_t actor=0;
     std::deque<uc::ActionEvent> requests;
+    // One button for Interact and the knife (the light guns' front button): while the game asks for Interact it is that, else the knife.
+    unsigned wanted=0;                // samples for which the game's last question "does this player take the item?" counts
+    bool shared=false,takes=false;    // that button is down; it went to Interact
     float saved=0;   // every_pull_fires: seconds that fast shots are ahead of the original game's pace
 };
 // Guest baton owns both states. Scoped selection also preserves nested guest calls.
@@ -46,7 +49,7 @@ unsigned owner(uint32_t object,uint32_t offset) {
 bool trace_actions=false;
 unsigned trace_records=0;
 unsigned request_records=0,wrapper_records=0,gate_records=0;
-unsigned tutorial_records=0;
+unsigned tutorial_records=0,item_records=0;
 uint32_t traced_tutorial=0;
 bool weapon(uc::Action action) { return action==uc::Action::weapon_previous || action==uc::Action::weapon_next; }
 bool semantic(uc::Action action) { return weapon(action) || action==uc::Action::reload || action==uc::Action::grenade || action==uc::Action::knife || action==uc::Action::qte_shake; }
@@ -54,7 +57,9 @@ uint64_t bit(uc::Action action) { return uint64_t(1)<<unsigned(action); }
 // Auto QTE (option auto_qte). The input is a function of the game state alone (the prompts the guest drew, the QTE window, a step counter), never of what a player pressed, so every PC of a
 // network game computes the same input and a late or missing packet of the other player changes nothing. `seen` / `shown`: the QTE prompts drawn since / before the last first-player sample
 // (a bit per Action); `beat` counts those samples. This state is part of the checkpoint; the switch is a setting.
-struct AutoQteState { uint32_t seen=0,shown=0,beat=0; };
+// `prompted`: samples for which a drawn Interact prompt still counts, for the button that is Interact and the knife.
+struct AutoQteState { uint32_t seen=0,shown=0,beat=0,prompted=0; };
+constexpr unsigned kWanted=8;   // the guest asks and draws once per step, the pads can be read more often
 std::atomic<bool> auto_qte_on{false};
 std::atomic<bool> tutorial_shown{false},tutorial_closing{false};
 unsigned tutorial_beat=0;
@@ -133,7 +138,6 @@ GunAmmo game_input_ammo(unsigned index,bool in_hand) {
 void game_input_set_auto_qte(bool on) { auto_qte_on=on; }
 bool game_input_auto_qte() { return auto_qte_on; }
 void game_input_note_qte_prompt(std::span<const Action> actions) {
-    if(!auto_qte_on)return;
     for(const auto action:actions)auto_qte_state.seen|=prompt_bit(action);
 }
 InputContext game_input_context(const InputProbeSnapshot& state,unsigned index) {
@@ -194,12 +198,32 @@ InputSample game_input_buttons(InputContext context,const ActionFrame& frame) {
     }
     return result;
 }
+// Interact and the knife pressed in the same moment are one button with both meanings. An item prompt is the player's own; any other prompt ("Move") is everybody's.
+static void share_button(InputContext context,ActionFrame& frame) {
+    constexpr uint64_t interact=uint64_t(1)<<unsigned(Action::interact),knife=uint64_t(1)<<unsigned(Action::knife),both=interact|knife;
+    auto& pad=active_pad;
+    if(context!=InputContext::gameplay) { pad.shared=false; return; }
+    if((frame.pressed&both)==both) {
+        pad.shared=true; pad.takes=pad.wanted || (auto_qte_state.prompted && !other_pad.wanted);
+    }
+    if(!pad.shared)return;
+    const uint64_t drop=pad.takes ? knife : interact;
+    pad.shared=(frame.held&both)!=0;
+    frame.pressed&=~drop; frame.held&=~(drop|knife);   // one stroke for a press, however long it is held
+    if(drop==interact)frame.released&=~interact;
+    size_t kept=0; for(size_t i=0;i<frame.count;++i)if(!(drop>>unsigned(frame.events[i].action)&1))frame.events[kept++]=frame.events[i];
+    frame.count=kept;
+}
 static InputSample game_input_sample_unfiltered(const ppc::Ctx& c,const InputSample& raw) {
     if(!input)return raw;
     const auto state=input_probe_snapshot(c,player==0 && test_state_enabled());
     const auto context=game_input_context(state,player);
     const bool auto_qte=auto_qte_on;
-    if(auto_qte && player==0) { auto_qte_state.shown=auto_qte_state.seen; auto_qte_state.seen=0; ++auto_qte_state.beat; }
+    if(player==0) {
+        auto_qte_state.shown=auto_qte_state.seen; auto_qte_state.seen=0; if(auto_qte)++auto_qte_state.beat;
+        if(auto_qte_state.shown&prompt_bit(Action::interact))auto_qte_state.prompted=kWanted; else if(auto_qte_state.prompted)--auto_qte_state.prompted;
+        for(auto* pad:{&active_pad,&other_pad})if(pad->wanted)--pad->wanted;
+    }
     if(player==0) {
         title_shown.store(state.ui_valid && int32_t(state.ui_states[0])>=0,std::memory_order_relaxed);   // the slot counts the front end's screens: 2 at first, 4, 6, 8... after each round of the demo film
         const bool page=tutorial_page(state); tutorial_shown.store(page,std::memory_order_relaxed); if(!page) tutorial_closing=false;
@@ -224,7 +248,8 @@ static InputSample game_input_sample_unfiltered(const ppc::Ctx& c,const InputSam
     const bool qte_window=context==InputContext::qte && (state.players[player].flags_798&2);
     input->qte_window(qte_window);
     if(!input->using_host_input()) { requests.clear(); native_holds=0; current_context=context; actor=state.players[player].address; return raw; }
-    const auto frame=input->consume_actions();
+    auto frame=input->consume_actions();
+    share_button(context,frame);
     if(current_context!=context || generation!=frame.generation || actor!=state.players[player].address)requests.clear();
     current_context=context; generation=frame.generation; actor=state.players[player].address; native_holds=frame.held;
     if(!qte_window)std::erase_if(requests,[](auto request){return request.action==Action::qte_shake;});
@@ -279,6 +304,10 @@ void game_input_shutdown() { input_hle_set_map(nullptr); active_pad={};other_pad
 }
 void hle_GameActionMask(ppc::Ctx& c) {
     PadScope selected(c.r[3]==0x8044A870 ? 1u : 0u);
+    if(c.lr==0x800F3490 && c.r[21]<2 && ppc::rd8(c,c.r[30]+20220+c.r[21]*7364)) {   // 800F323C draws "Pick Up" for each player whose sight is on an item: this flag
+        if(trace_actions && !active_pad.wanted && item_records++<256)std::fprintf(stderr,"[native-item] player %u can take one\n",player);
+        active_pad.wanted=kWanted;
+    }
     auto index=int32_t(c.r[4]); if(index<0 || index>=20)index=0;
     gx::Memory memory{{reinterpret_cast<const std::byte*>(c.mem + 0),24u<<20},{reinterpret_cast<const std::byte*>(c.mem+0x10000000),64u<<20},{}};
     memory.read(c.r[3],0x68);

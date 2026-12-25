@@ -195,6 +195,7 @@ float gun_glyph_aspect(uint16_t code) {
     case kGunGlyphAimReload: return 1.68f;
     case kGunGlyphHatLook: case kGunGlyphHatUp: case kGunGlyphHatDown: case kGunGlyphHatLeft: case kGunGlyphHatRight: return 2.34f;
     case 3: return 1.27f;
+    case kGunBoth: return 1.5f;
     default: return code<kGunReload ? 1.5f : 1.f;
     }
 }
@@ -232,7 +233,7 @@ void draw_gun_glyph(ImDrawList& list,ImVec2 position,ImVec2 size,uint16_t code,P
         hat(list,f.shifted(1.81f,.5f,.91f),0,0,l,lit,false);
         break;
     }
-    default: gun(list,f.shifted((1.5f-kGunWidth*.94f)/2,.01f,.94f),l,1u<<code);break;
+    default: gun(list,f.shifted((1.5f-kGunWidth*.94f)/2,.01f,.94f),l,code==kGunBoth ? 1u<<2|1u<<5 : 1u<<code);break;
     }
 }
 void draw_gun_motion_icon(ImDrawList& list,ImVec2 position,ImVec2 size,PromptStyle style) {

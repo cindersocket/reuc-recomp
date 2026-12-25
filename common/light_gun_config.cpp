@@ -12,6 +12,16 @@ template<size_t N> size_t choice(const Json& value,const char* const (&names)[N]
     invalid(std::string("invalid ")+key);
 }
 }
+const Bindings& first_gun_bindings() {
+    static const Bindings table=[] {
+        const auto gun=[](GunButton b) { return Binding{BindingKind::physical,{PhysicalKind::gun_button,uint16_t(b)},{}}; };
+        Bindings t=default_gun_bindings();
+        t[size_t(Action::interact)]={gun(GunButton::rear)}; t[size_t(Action::back)]={gun(GunButton::rear)};
+        t[size_t(Action::knife)].clear(); t[size_t(Action::grenade)].clear(); t[size_t(Action::pause)]={gun(GunButton::front)};
+        return t;
+    }();
+    return table;
+}
 std::optional<std::string> validate_light_gun(const GunSettings& s) {
     for(const auto r:s.reload) if(r>GunReload::button) return "invalid reload";
     for(const auto o:s.offscreen) if(o>GunOffscreen::aim) return "invalid offscreen";
@@ -39,6 +49,7 @@ GunSettings light_gun_from_config(const ConfigDocument& document) {
         } else if(i.key()=="bindings") {
             try { s.bindings=bindings_from_json(value,s.bindings); } catch(const Json::exception& error) { invalid(error.what()); }
             if(auto error=validate_gun_bindings(s.bindings)) invalid(*error);
+            if(s.bindings==first_gun_bindings()) s.bindings=default_gun_bindings();   // saved by an older version, never changed by the player
             keep_gun_reload(s.bindings);
         } else if(i.key()=="offscreen") {
             if(!value.is_array() || value.size()!=s.offscreen.size()) invalid("offscreen must list both players");

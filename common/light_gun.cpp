@@ -36,7 +36,11 @@ GunPlay gun_play(const GunSettings& s,unsigned player,bool gameplay) {
         for(const auto& b:s.bindings[size_t(action)]) if(b.input.kind==PhysicalKind::gun_button && b.input.code<unsigned(GunButton::count)) mask|=1u<<b.input.code;
         return mask;
     };
-    return {gameplay,s.offscreen[player],s.reload[player],buttons(Action::fire),buttons(Action::weapon_next)|buttons(Action::weapon_previous)};
+    GunPlay play{gameplay,s.offscreen[player],s.reload[player],buttons(Action::fire),buttons(Action::weapon_next)|buttons(Action::weapon_previous)};
+    const Binding both{BindingKind::physical,{PhysicalKind::gun_button,kGunBoth},{}};
+    play.both=!((play.fire|play.weapon)&(bit(GunButton::front)|bit(GunButton::rear))) &&   // a shot never waits
+        std::any_of(s.bindings.begin(),s.bindings.end(),[&](const auto& entries) { return std::find(entries.begin(),entries.end(),both)!=entries.end(); });
+    return play;
 }
 bool gun_off_screen(float x,float y,const GunSettings& s) {
     const float edge=s.edge_size/100.f;
@@ -46,6 +50,19 @@ void GunState::reload(std::vector<GunOutput>& out) { magazine_out_=false; out.pu
 void GunState::send(GunButton b,bool down,std::vector<GunOutput>& out) {
     if(bool(sent_&bit(b))==down) return;
     sent_^=bit(b); out.push_back({GunOutput::Kind::button,b,down});
+}
+void GunState::sides(uint32_t pressed,uint32_t released,uint64_t now,bool both,std::vector<GunOutput>& out) {
+    constexpr uint32_t front=bit(GunButton::front),rear=bit(GunButton::rear);
+    if((released&rear) && rear_at_) { send(GunButton::rear,true,out); rear_at_=0; }   // a tap shorter than the wait
+    if(released&(front|rear)) send(GunButton::both,false,out);
+    if(released&front) send(GunButton::front,false,out);
+    if(released&rear) send(GunButton::rear,false,out);
+    if(both && (pressed&(front|rear)) && (raw_&front) && (raw_&rear) && !(sent_&rear)) {
+        rear_at_=0; send(GunButton::front,false,out); send(GunButton::both,true,out);
+        return;
+    }
+    if(pressed&front) send(GunButton::front,true,out);
+    if(pressed&rear) { if(both) rear_at_=now; else send(GunButton::rear,true,out); }
 }
 void GunState::feed(const GunReport& r,uint64_t now,const GunPlay& play,const GunSettings& s,std::vector<GunOutput>& out) {
     if(r.mode!=GunMode::controller) return;
@@ -73,14 +90,17 @@ void GunState::feed(const GunReport& r,uint64_t now,const GunPlay& play,const Gu
     if((down&play.fire) && off_ && play.gameplay && play.offscreen==GunOffscreen::shoot) { reload(out); down&=~play.fire; }   // the game never sees that shot
     for(unsigned b=0;b<unsigned(GunButton::count);++b) {
         const auto button=GunButton(b);
+        if(button==GunButton::front || button==GunButton::rear) continue;
         if(released&bit(button)) send(button,false,out);
         if(down&bit(button)) send(button,true,out);
     }
+    sides(down,released,now,play.both,out);
     if(r.stick!=stick_) { stick_=r.stick; out.push_back({GunOutput::Kind::stick,{},false,float(stick_[0]),float(stick_[1])}); }
 }
 void GunState::tick(uint64_t now,const GunPlay& play,const GunSettings& s,std::vector<GunOutput>& out) {
     if(!play.gameplay || play.reload!=GunReload::magazine) magazine_out_=false;
     if(!play.gameplay) hold_until_=0;
+    if(rear_at_ && now>=rear_at_+kGunBothWait) { rear_at_=0; send(GunButton::rear,true,out); }
     if(held_ && now>=hold_until_) {
         held_=false; out.push_back({GunOutput::Kind::lift});
         if(waiting_) out.push_back({GunOutput::Kind::aim,{},false,x_,y_});
@@ -89,6 +109,7 @@ void GunState::tick(uint64_t now,const GunPlay& play,const GunSettings& s,std::v
 }
 void GunState::reset(std::vector<GunOutput>& out) {
     for(unsigned b=0;b<unsigned(GunButton::count);++b) send(GunButton(b),false,out);
+    send(GunButton::both,false,out);
     if(stick_[0] || stick_[1]) out.push_back({GunOutput::Kind::stick});
     out.push_back({GunOutput::Kind::lift});
     *this=GunState{};

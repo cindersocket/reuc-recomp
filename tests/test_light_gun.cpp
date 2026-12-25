@@ -37,7 +37,7 @@ void magazine(unsigned seed) {
         const unsigned x=r()%1024,y=r()%5 ? r()%1024 : 1022;
         const auto report=parse_gun_report(controller(x,y,raw,r()%9)); CHECK(report);
         const unsigned pressed=raw&~before;
-        if(r()%50==0) { play.fire=1u<<(r()%2 ? 0 : 2); play.weapon=1u<<(r()%2 ? 4 : 5); }   // assigned anew
+        if(r()%50==0) { play.fire=1u<<(r()%2 ? 0 : 2); play.weapon=1u<<(r()%2 ? 4 : 5); play.both=r()%2 && !((play.fire|play.weapon)&0x24); }   // assigned anew
         const bool off=(x==0 && y==0) || gun_off_screen(std::min(1.f,x/1023.f),std::min(1.f,y/1023.f),s);
         bool blow=pressed&8; if(blow && last_blow && now-last_blow<600*ms) blow=false; if(blow) last_blow=now;
         if(!in_play || play.reload!=GunReload::magazine) out_of_gun=false;
@@ -63,12 +63,41 @@ void magazine(unsigned seed) {
             if(o.kind==GunOutput::Kind::aim) CHECK(o.x>=0 && o.x<=1 && o.y>=0 && o.y<=1);
         }
         CHECK(seen==expected); CHECK(fired==shot); CHECK(gun.magazine_out()==out_of_gun);
-        for(const unsigned b:held) CHECK(raw&(1u<<b));                     // nothing stays held that the player let go
+        for(const unsigned b:held) CHECK(b==kGunBoth ? (raw&0x24)==0x24 : (raw&(1u<<b))!=0);                     // nothing stays held that the player let go
         reloads+=seen;
     }
     out.clear(); gun.reset(out);
     for(const auto& o:out) if(o.kind==GunOutput::Kind::button) { CHECK(!o.down); held.erase(unsigned(o.button)); }
     CHECK(held.empty()); CHECK(reloads>0);
+}
+// The front and the rear button at random, alone, overlapping and together: every press becomes exactly one of front, rear or both, the rear one never later than the wait, and what is
+// pressed together never throws the rear button's grenade.
+void sides() {
+    std::mt19937 r(29); unsigned pairs=0;
+    for(int round=0;round<300;++round) {
+        GunState gun; GunSettings s; std::vector<GunOutput> out; GunPlay play=gun_play(s,0,r()%2); CHECK(play.both);
+        std::array<unsigned,3> wanted{},got{}; unsigned raw=0; uint64_t now=ms,rear_at=0; bool rear_open=false,rear_known=false; std::set<unsigned> held;
+        const auto take=[&] {
+            for(const auto& o:out) if(o.kind==GunOutput::Kind::button) {
+                const unsigned b=unsigned(o.button); CHECK(held.contains(b)!=o.down); if(o.down) held.insert(b); else held.erase(b);
+                if(o.down) ++got[b==2 ? 0 : b==5 ? 1 : 2];
+            }
+            out.clear();
+        };
+        for(int step=0;step<400;++step) {
+            for(unsigned wait=r()%3 ? r()%40 : r()%400;wait--;) { now+=ms; gun.tick(now,play,s,out); take(); if(rear_open && now-rear_at>=kGunBothWait) { rear_open=false; rear_known=true; ++wanted[1]; } CHECK(got==wanted); }
+            const unsigned before=raw; raw^=r()%6==0 ? 0x24u : r()%2 ? 4u : 0x20u; const unsigned pressed=raw&~before;
+            if((before&~raw&0x20) && rear_open) { rear_open=false; ++wanted[1]; }
+            if(!(raw&0x20)) rear_known=false;
+            if(pressed && raw==0x24 && !rear_known) { ++wanted[2]; ++pairs; rear_open=false; }
+            else { if(pressed&4) ++wanted[0]; if(pressed&0x20) { rear_open=true; rear_at=now; } }
+            gun.feed(*parse_gun_report(controller(500,500,raw)),now,play,s,out); take(); CHECK(got==wanted);
+            for(const unsigned b:held) CHECK(b==kGunBoth ? raw==0x24 : (raw&(1u<<b))!=0);
+        }
+        gun.reset(out); take(); CHECK(held.empty());
+    }
+    CHECK(pairs>1000);
+    GunSettings shot; shot.bindings[size_t(Action::fire)]={{BindingKind::physical,{PhysicalKind::gun_button,5},{}}}; CHECK(!gun_play(shot,0,true).both);   // a shot does not wait
 }
 void parser() {
     std::mt19937 r(7);
@@ -218,7 +247,8 @@ void config() {
             for(unsigned b=0;b<6;++b) if(buttons&(1u<<b)) entries.push_back({BindingKind::physical,{PhysicalKind::gun_button,uint16_t(b)},{}});
         }
         keep_gun_reload(s.bindings);
-        ConfigDocument d; CHECK(light_gun_from_config(d)==GunSettings{}); store_light_gun(d,s); CHECK(light_gun_from_config(d)==s);
+        ConfigDocument d; CHECK(light_gun_from_config(d)==GunSettings{}); if(i==0) { auto old=s; old.bindings=first_gun_bindings(); store_light_gun(d,old); old.bindings=default_gun_bindings(); CHECK(light_gun_from_config(d)==old); }   // the first versions' default becomes today's
+        store_light_gun(d,s); CHECK(light_gun_from_config(d)==s);
         auto& object=d.properties["lightgun"]; const char* keys[]={"reload","offscreen","edge","edge_size","recoil","bindings","new"}; object[keys[r()%7]]=nlohmann::ordered_json::parse(i%2 ? "\"?\"" : "99");
         bool refused=false; try { light_gun_from_config(d); } catch(const std::invalid_argument&) { refused=true; } CHECK(refused);
     }
@@ -456,6 +486,6 @@ int main() {
 #endif
     std::thread waits[]={std::thread(devices),std::thread(calibration_live),std::thread(hard_ends)};   // these run in real time, each with guns of its own
     for(unsigned seed=1;seed<=300;++seed) magazine(seed);
-    parser(); screens(); config(); ammo(); calibration();
+    parser(); sides(); screens(); config(); ammo(); calibration();
     for(auto& wait:waits) wait.join();
 }
