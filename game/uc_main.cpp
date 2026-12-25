@@ -30,9 +30,9 @@
 #include "wiimote_input.h"
 #include "coop_session.h"
 #include "gun_session.h"
-#include "light_gun_test.h"
 #include "tutorial_skip.h"
 #include "tutorial_skip_screen.h"
+#include "light_gun_test.h"
 #include "control_choice.h"
 #include "display_choice.h"
 #ifdef _WIN32
@@ -1189,6 +1189,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         targets.gamepad=[&](const uc::GamepadSettings& settings) { options.gamepad=settings; input.pad_settings(settings); refresh_prompt_device(); };
         targets.wiimote=[&](const uc::WiimoteSettings& settings) { options.wiimote=settings; input.wiimote_settings(settings); input2.wiimote_settings(settings); refresh_prompt_device(); };
         targets.fov=[&](uint32_t percent) { options.fov=percent; if(!options.netplay && !fov_fixed) uc::set_view_fov(percent); };   // a network game keeps the host's value agreed at the start
+        targets.skip_tutorials=[&](bool on) { options.skip_tutorials=on; if(!options.netplay) uc::test_state_set_skip_tutorials(on); };   // both PCs of a network game keep what they started with
         targets.auto_qte=[&](bool on) { options.auto_qte=on; if(!options.netplay) uc::game_input_set_auto_qte(on); };   // a network game keeps the host's value agreed at the start
         targets.light_gun=[&](const uc::GunSettings& settings) { options.light_gun=settings; input.gun_bindings(settings.bindings); input2.gun_bindings(settings.bindings); refresh_prompt_device(); };   // the main loop hands the rest to the guns
         if(!controlled) targets.window=change_window=[&](uc::WindowMode mode,const std::string& key) {
@@ -1198,7 +1199,6 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
             const int at=uc::choose_display(displays_now,key);
             options.window_mode=mode; options.display=key;
             if(at<0) return;
-        targets.skip_tutorials=[&](bool on) { options.skip_tutorials=on; if(!options.netplay) uc::test_state_set_skip_tutorials(on); };   // both PCs of a network game keep what they started with
             const auto& to=displays_now[size_t(at)];
             const auto* desktop=SDL_GetDesktopDisplayMode(to.id);
             const uint32_t width=desktop ? uint32_t(desktop->w) : uint32_t(to.w),height=desktop ? uint32_t(desktop->h) : uint32_t(to.h);
@@ -1272,6 +1272,7 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
     }
     // The light guns' calibration (common/gun_calibration.h): the game stands still and gets no input meanwhile.
     uc::GunCalibrationScreen calibration_screen(menu_language);
+    uc::TutorialSkip tutorial_skip; uc::TutorialSkipScreen tutorial_screen(menu_language);   // the offer on a tutorial page to see no more of them
     // Menu / pause state → renderer, mouse, game input, audio. Called after every host key and after a renderer restart.
     const auto apply_host_keys=[&] {
         if (options.headless) return;
@@ -1281,7 +1282,6 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
         renderer.set_menu(guns.calibrating() || (guns.overlay() && !host_keys.menu_open) ? std::function<void()>([&] { calibration_screen.build(); }) : tutorial_skip.offered() && !host_keys.menu_open ? std::function<void()>([&] { tutorial_screen.build(); }) : !host_keys.menu_open ? std::function<void()>() : deck_menu ? std::function<void()>([&] { deck_menu->build(); }) : std::function<void()>([&] { settings_menu->build(); }),
                           [&] { if (deck_menu) deck_menu->setup(); else settings_menu->setup(); });
         if (!host_keys.menu_open && settings_menu) settings_menu->menu_closed();   // a binding capture waiting for a pad press must not outlive the menu
-    uc::TutorialSkip tutorial_skip; uc::TutorialSkipScreen tutorial_screen(menu_language);   // the offer on a tutorial page to see no more of them
         if (!host_keys.menu_open && deck_menu) deck_menu->menu_closed();
         const bool halted=host_keys.paused || (guns.calibrating() && !network) || (deck_menu && host_keys.menu_open && !network);   // the Deck menu pauses the game (network play cannot pause)
         uc::game_pacing_set_paused(halted);
@@ -1639,15 +1639,6 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     }
                     if(prompts_gun()!=shown_gun_last) { shown_gun_last=prompts_gun(); refresh_prompt_device(); }
                 }
-                if(live_settings && SDL_GetTicks()>=control_page_due) {   // the game's own controller page, and whose words its texts have
-                    control_page_due=SDL_GetTicks()+100;
-                    if(const auto picked=uc::prompt_hooks_take_choice()) {
-                        const auto [player,choice]=*picked;
-                        const bool gun=player ? page_guns[1] : page_guns[0];
-                        auto next=live_settings->options();
-                        if(gun) uc::choose_gun_reload(next.light_gun,player,choice);
-                        else if(player) {
-                            if(uc::shoot_and_action_swapped(next.player2.gamepad.bindings,uc::default_pad_bindings())!=(choice==1)) uc::swap_shoot_and_action(next.player2.gamepad.bindings);
                 if(live_settings && !network && !deterministic && options.demo_play.empty()) {
                     const bool offer=uc::game_input_tutorial() && !options.skip_tutorials && pad_allowed(),before=tutorial_skip.offered();
                     uc::TutorialSkip::Input in;
@@ -1671,6 +1662,15 @@ static int real_main(int argc, char** argv,uc::Options& startup_options) {
                     }
                     if(tutorial_skip.offered()!=before) apply_host_keys();
                 }
+                if(live_settings && SDL_GetTicks()>=control_page_due) {   // the game's own controller page, and whose words its texts have
+                    control_page_due=SDL_GetTicks()+100;
+                    if(const auto picked=uc::prompt_hooks_take_choice()) {
+                        const auto [player,choice]=*picked;
+                        const bool gun=player ? page_guns[1] : page_guns[0];
+                        auto next=live_settings->options();
+                        if(gun) uc::choose_gun_reload(next.light_gun,player,choice);
+                        else if(player) {
+                            if(uc::shoot_and_action_swapped(next.player2.gamepad.bindings,uc::default_pad_bindings())!=(choice==1)) uc::swap_shoot_and_action(next.player2.gamepad.bindings);
                         } else {
                             next.reload_zone=choice==2 ? uc::ReloadZone::edge : uc::ReloadZone::off;
                             if(prompts_pad) {
