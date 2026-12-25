@@ -16,5 +16,6 @@ Keep the maker's calibration program at hand, for the case that a calibration go
    - Windows: gun 2 alone, player 1 with a mouse: that mouse may rest for up to five seconds after gun 2 is plugged in, not longer.
 7. **Aim** on the second monitor, with 125% or 150% display scaling, and on Linux under Wayland: the sight has to follow the gun into all four corners.
 8. **No double.** In the menu the guns must not show up as gamepads, and joining as player 2 must not ask about a new mouse.
+9. **Gun 2 alone.** Player 1 with a keyboard and mouse, gun 2 as player 2: the pictures of the buttons must be the gun's. On Linux they used to stay the gamepad's.
 
 What is known to be missing: the Steam Deck's own menu (Game Mode) starts no guns, and the rule file may have to be installed again after a SteamOS update.

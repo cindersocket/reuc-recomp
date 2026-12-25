@@ -2,7 +2,7 @@
 
 **English** · [Русский](local-coop.ru.md)
 
-Two people can play the game together on one computer: Windows, and Linux with the desktop menu. It does not work on the Steam Deck (its own menu and Game Mode are unchanged) or during online play (see [Multiplayer](../README.md#multiplayer-online-co-op) for that).
+Two people can play the game together on one computer: Windows, macOS, and Linux with the desktop menu. On macOS all mice together are one device; gamepads and RS3 Reaper light guns are told apart there too. It does not work on the Steam Deck (its own menu and Game Mode are unchanged) or during online play (see [Multiplayer](../README.md#multiplayer-online-co-op) for that).
 
 You need two devices that can play: a keyboard and mouse is one, and every gamepad, mouse, light gun and Wii Remote is another. Any mix works, including two of the same kind.
 
@@ -65,6 +65,7 @@ The game reads every mouse and gun as a device of its own, so two of them do not
   - add your user to the `input` group: `sudo usermod -aG input $USER`, then log in again; or
   - add a udev rule that gives your user access to those devices.
   Without access the game plays as before, and the menu says why the second mouse or gun is not seen.
+- **Two RS3 Reaper guns** are two players without a question: the switches on each gun say whose it is, and the second one joins by itself in the menus. See [Light guns and the Wii Remote](lightguns.md).
 - A light gun keeps its exact aim: its position goes through the same code as a single player's gun, from the middle of the screen to the edge. Read [Light guns and the Wii Remote](lightguns.md) for the gun settings (Sinden, GUN4IR and others).
 - With two identical mice on Linux the game cannot always tell which one is Player 1's. If the wrong one asks, answer **Player 1 uses it**.
 
