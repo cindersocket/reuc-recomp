@@ -37,6 +37,11 @@ static void original_update(ppc::Ctx& c) {
     c.r[1]=ppc::rd32(c,c.r[1]);
     c.r[3]=1;
 }
+static uint32_t started_row;
+static void original_start(ppc::Ctx& c) {   // the wrapper has lowered the stwu
+    CHECK(c.r[1]==0x817D0000-16 && ppc::rd32(c,c.r[1])==0x817D0000 && c.lr==0x80100000);
+    started_row=ppc::rd32(c,c.r[3]+0x34); c.r[1]=ppc::rd32(c,c.r[1]); c.r[3]=1;
+}
 static double seen_fov, seen_aspect;
 static unsigned perspective_calls;
 static void perspective_body(ppc::Ctx& c) {   // the original C_MTXPerspective body from 80265468: the wrapper has lowered the stwu
@@ -54,9 +59,14 @@ static void light_body(ppc::Ctx& c) {   // the original C_MTXLightPerspective bo
 }
 int main() {
     Fix fixture; auto& c=fixture.c;
-    const uc::FnEntry entries[]={{0x801426D8,movie_update},{0x80245860,original_update},{0x80265468,perspective_body},{0x8026516C,light_body}};
-    uc::dispatch_init(entries,4,0x801426D8,0x80265470);
+    const uc::FnEntry entries[]={{0x801426D8,movie_update},{0x80245860,original_update},{0x80245C38,original_start},{0x80265468,perspective_body},{0x8026516C,light_body}};
+    uc::dispatch_init(entries,5,0x801426D8,0x80265470);
     c.r[1]=0x817D0000; c.lr=0x80100000;
+    for(const uint32_t object:{0x804D1E6Cu,0x80003000u}) for(uint32_t row=0;row<6;++row) {   // no controller warnings; later rows and other objects as they are
+        ppc::wr32(c,object+0x34,row); c.r[3]=object; hle_IntroLogoStart(c);
+        CHECK(c.r[1]==0x817D0000 && started_row==(object==0x804D1E6Cu && row<2 ? 2u : row));
+        ppc::wr32(c,object+0x34,0);
+    }
     ppc::wr8(c,0x804D1E70,1); ppc::wr8(c,0x804D1E71,1);
     ppc::wr8(c,0x804D1E94,0); ppc::wr32(c,0x804D1EA4,3); ppc::wr32(c,0x804D1EA8,0x80002000);
     ppc::wrf32(c,0x80002000+2*52+48,12.f);

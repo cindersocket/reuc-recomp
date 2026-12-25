@@ -192,6 +192,8 @@ GXLoadNrmMtxImm
 
 # RBUE08 startup logo update; original body continues at80245860 (game/intro.cpp).
 @8024585C IntroLogoUpdate
+# Its start: the original console's two controller warnings are left out; original body continues at80245C38 (game/intro.cpp).
+@80245C34 IntroLogoStart
 @801426D4 MovieUpdate
 # Native ultrawide: C_MTXPerspective with a wider aspect on a wider output; the original body continues at 80265468 (game/intro.cpp).
 @80265464 MTXPerspective

@@ -14,6 +14,17 @@ constexpr uint32_t kStartupLogos=0x804D1E6C;
 }
 namespace uc { void intro_init(bool skip) { skip_intro=skip; } }
 
+// The first two rows of logo.csv, in every region's part of it, are warnings about the original console's controllers (the wrist strap, the Zapper). The game's start keeps
+// row 2 when the object already has it, so the sequence begins with what comes after them.
+void hle_IntroLogoStart(ppc::Ctx& c) {
+    constexpr uint32_t kRow=0x34,kFirstLogo=2;
+    if(c.r[3]==kStartupLogos && ppc::rd32(c,c.r[3]+kRow)<kFirstLogo) ppc::wr32(c,c.r[3]+kRow,kFirstLogo);
+    const auto stack=c.r[1];   // the stwu of 80245C34; 80245C38 continues the original compiled body
+    ppc::wr32(c,stack-16,stack);
+    c.r[1]=stack-16;
+    uc::call_indirect(c,0x80245C38);
+}
+
 void hle_IntroLogoUpdate(ppc::Ctx& c) {
     const auto object=c.r[3];
     if (skip_intro && object==kStartupLogos && ppc::rd8(c,object+4) && ppc::rd8(c,object+5) && !ppc::rd8(c,object+0x28)) {
