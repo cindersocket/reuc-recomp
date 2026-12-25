@@ -86,7 +86,7 @@ bool trace_owners=false;
 std::set<std::string> owners_seen,decisions_seen;
 uint32_t invalid_owners=0;
 std::set<uint32_t> glyphs_seen;
-uint32_t rejected_prompts=0;
+uint32_t rejected_prompts=0,hidden_prompts=0;
 // Tutorial pages pause gameplay but describe gameplay controls, so their prompts follow the gameplay bindings.
 InputContext prompt_context(const ppc::Ctx& c) {
     const auto state=input_probe_snapshot(c,false);
@@ -100,7 +100,7 @@ gx::Memory memory(const ppc::Ctx& c) {
 void prompt_hooks_init(const Bindings& bindings,bool trace) {
     if(auto error=validate_bindings(bindings))throw std::invalid_argument(*error);
     registry={};assignments=bindings;pad_assignments=default_pad_bindings();device={};initialized=true;
-    trace_owners=trace;owners_seen.clear();decisions_seen.clear();invalid_owners=0;glyphs_seen.clear();rejected_prompts=0;
+    trace_owners=trace;owners_seen.clear();decisions_seen.clear();invalid_owners=0;glyphs_seen.clear();rejected_prompts=hidden_prompts=0;
 }
 void prompt_hooks_set_bindings(const Bindings& bindings) {
     if(auto error=validate_bindings(bindings))throw std::invalid_argument(*error);
@@ -241,6 +241,7 @@ PromptScope::PromptScope(ppc::Ctx& c,uint32_t entry):c_(c),entry_(entry),excepti
         game_input_note_qte_prompt(qte_actions);   // auto QTE answers what is drawn; the guest draws on every step, replays included
         if(tutorial_page(input_probe_snapshot(c,false))) {   // the page lies over the scene and its prompts, the port's picture would lie over the page's words: neither is drawn
             description_=PromptDescription{qte_actions[0],{},device};description_->hidden=true;checkpoint_=gx_prompt_checkpoint();
+            if(trace_owners && hidden_prompts++<64)std::fprintf(stderr,"[prompt-hidden] action %d under a tutorial page\n",int(qte_actions[0]));
             return;
         }
         const auto found=registry.actions(memory(c),c.r[28],prompt_context(c));
