@@ -6,6 +6,7 @@
 //   the library itself   makes, moves or drops bodies (physics_wait_entry in game/entry_probe.h; two of its functions are replaced and ask by uc::physics_ready)
 // UC_PHYSICS_SPLIT: 0 off, 1 the worker, but the game waits at once, 2 beside the game (console default). UC_PHYSICS_HOLD=1 (test): the worker starts only when somebody waits.
 // UC_PHYSICS_CORE=<0..3>: its core on the console, 2 if not set. UC_PHYSICS_TIME=1: a line every 600 steps.
+#if !defined(UC_TRACE_MEM)   // one thread there, as the models and the views
 #include "../physics_hook.h"
 #include <chrono>
 namespace physics_split {
@@ -79,3 +80,9 @@ void physics_setup() {   // from the frame: the console sets its options in main
         return true;
     }(); (void)once;
 }
+#else
+void physics_wait(Ctx&) {}
+void physics_finish() {}
+bool physics_thread(const Ctx&) { return false; }
+void physics_setup() {}
+#endif

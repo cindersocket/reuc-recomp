@@ -449,3 +449,31 @@ Checks: all 2,924 pictures are the same with everything on, off, and with every 
 ### Profile-guided build of the live game
 
 `scripts/vita/pgo.sh` with the present options: fight 55.0 to 53.1 ms, 68.3 to 66.8 and 71.3 to 69.3 (two runs each, order a b b a, before the shorter waits). That is about 3%, less than the 5 to 6% of the older builds. Several threads count without locks, so the compiler refused the counts as inconsistent; `-fprofile-correction` lets it smooth them.
+
+The same with the present program, profile made anew, two runs each, frame / main thread in ms (Vita TV, 500 MHz):
+
+| | fight | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| normal build | 50.4, 50.0 / 40.1, 39.9 | 65.9, 62.9 / 51.6, 49.5 | 61.9, 61.8 / 51.4, 51.3 |
+| profile-guided | 48.8, 48.5 / 38.2, 38.0 | 61.4, 61.1 / 47.3, 47.6 | 60.7, 60.7 / 50.7, 50.2 |
+
+It makes every thread shorter, the reader too. The profile fits only the local sources and is not in the repository.
+
+### The reader is the limit again: three things that gain nothing now
+
+Work taken from the game's thread no longer shortens the frame. The logic must not begin before the reader has read the main scene of the picture before (a guest thread, number 8, waits for draw-done), and what the logic saves turns into that wait.
+
+- **The hit meshes of the actors beside the game** (`runtime/hle/hit_mesh_split.h`, `UC_HIT_MESHES=2`, off by default). 800A41C4 moves about 85 meshes a frame to the pose of their model. Memory traces of two scenes: until 8003A900 nothing changes what it reads, and only the hit test 8003E534 of the next step reads the result. On core 2, in the profile-guided build, order off on on off, frame / main thread in ms:
+
+| | fight | 2400 to 2820 | 3720 to 4080 |
+|---|---|---|---|
+| off | 48.4, 48.6 / 38.2, 38.2 | 61.5, 61.5 / 47.8, 47.8 | 60.5, 60.4 / 50.7, 50.4 |
+| on | 48.8, 49.2 / 37.2, 37.1 | 61.6, 61.8 / 46.5, 46.3 | 60.1, 60.3 / 48.8, 48.3 |
+
+  In the normal build it is the same: 1.0 to 1.8 ms less for the thread, the frame unchanged, thread 8 holds the turn 1.4 to 1.8 ms longer. Worth another try when the reader is shorter. Check: all 2,924 pictures are the same, free and held back until somebody waits (`UC_HIT_MESHES_HOLD=1`), and at retrace 3960 all memory outside the workers' own.
+- **An earlier signal** (`UC_GX_STREAM_AHEAD=1`). There is one draw-done a picture now, so it does let the logic begin earlier, and with a reader slowed down by 0.3 and 2 ms a job all pictures stay the same. But the frame is longer: 52.4, 65.6 and 63.2 ms instead of 50.5, 62.8 and 61.8. The game's thread and the sound thread are each 1 to 3 ms slower when more runs at the same time.
+- **The rigid bodies' step before the views on core 2** (higher priority): 0.0 to 0.3 ms, not kept.
+
+So the cores hold each other up, and only less work helps: in the reader first (30 ms a picture in the fight), then everywhere.
+
+**What a better translator can still win.** In the late scene translated code is 46% of the game's thread, spread over more than 300 functions; native parts are 35%, waits and system calls 15%. Of the instructions of the 60 hottest translated functions, weighted by their time, 9% load or store the guest's registers and 7% swap bytes. That is about 2 to 4 ms if all of it went away.

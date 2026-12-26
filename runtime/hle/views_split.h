@@ -426,7 +426,9 @@ bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set 
     call(c, 0x8003D1AC, 0x8003F800, world);
     views_wait(c, 0);
     call(c, 0x8003A864, 0x8003F808, view);
+    hit_mesh_window(c, true);
     call(c, 0x8003D250, 0x8003F810, world);
+    hit_mesh_window(c, false);
     call(c, 0x8003A900, 0x8003F818, view);
     call(c, 0x8003D2F4, 0x8003F820, world);
     call(c, 0x8003A6AC, 0x8003F828, view);
@@ -434,7 +436,13 @@ bool vita_frame(Ctx& c) {   // 8003F674; its caller, the loop 8003F600, has set 
     hle_GameLoop(c);
     return true;
 }
-#else   // the desktop's own graphics front end: the views stay on the game's thread
+#else   // the desktop's own graphics front end, and the memory tracer: the views stay on the game's thread
 bool views_thread(const Ctx&) { return false; }
 void views_finish() {}
+void views_stop() {}
+bool views_draw_done(Ctx&) { return false; }
+bool views_copy(Ctx&) { return false; }
+bool views_no_draw_done(Ctx&) { return false; }
+bool views_timing() { return false; }
+void views_fence(double) {}
 #endif

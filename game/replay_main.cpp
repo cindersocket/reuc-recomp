@@ -45,6 +45,7 @@ extern const uint32_t uc_text_begin, uc_text_end;
 #ifdef UC_VITA_CODE
 void views_finish();   // runtime/hle/views_split.h
 void physics_finish();   // runtime/hle/physics_split.h
+void hit_mesh_finish();   // runtime/hle/hit_mesh_split.h
 #endif
 namespace {
 namespace fs = std::filesystem;
@@ -169,7 +170,7 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
             }
             if (options.digest) {
 #if defined(UC_VITA_CODE) && !defined(UC_TRACE_MEM)
-                views_finish(); physics_finish();
+                hit_mesh_finish(); views_finish(); physics_finish();
 #endif
                 ax_join_mixer(sched.irq_ctx());   // a sound frame that is still being mixed belongs to this moment
                 const std::string line = memory_line(guest_mem_base(), retraces, [&] { auto dead = sched.dead_stacks(); dead.push_back({kModelScratch, kWorkersEnd});
