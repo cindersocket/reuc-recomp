@@ -278,16 +278,27 @@ template<bool unit> SDK_INLINE void concat_matrix(const Matrix34& a, const Matri
 bool matrix_array(ppc::Ctx& c) {
     const uint32_t n = c.r[6], left = c.r[3], src = c.r[4], dst = c.r[5];
     // The first product is primed before the loop. Only n-2 back edges poll.
-    if (n < 2 || n > 40 || (c.poll_count & 2047) + (n - 2) >= 2048 || c.gqr[0]) return false;
+    if (n < 2 || n > 256 || (c.poll_count & 2047) + (n - 2) >= 2048 || c.gqr[0]) return false;
     const uint32_t size = 48*n, sp = c.r[1]-96, constant = c.r[13]-29160;
     const auto ram = [](uint32_t p, uint32_t len) {
         return p-0x80000000u <= 0x01800000u-len || p-0x90000000u <= 0x04000000u-len;
     };
     const auto cache = [](uint32_t p, uint32_t len) { return p-0xE0000000u <= 0x4000u-len; };
-    if (!ram(sp,96) || !ram(left,48) || !ram(constant,8) || !cache(dst,size)
+    if (!ram(sp,96) || !ram(left,48) || !ram(constant,8)
         || (!ram(src,size) && !cache(src,size)) || (src < dst+size && dst < src+size)) return false;
 
     const auto aliases_frame = [sp](uint32_t p, uint32_t len) { return sp < p+len && p < sp+96; };
+    if (cache(dst,size)) {
+        if (n > 40) return false;
+    } else {
+#ifdef UC_VITA_CODE
+        // The model workers bypass the Wii's locked cache: their camera pass writes whole palettes to memory, sometimes over 100 matrices at once. UC_VITA_VIEW_ARRAY=0 turns it off.
+        static const bool off = [] { const char* s = std::getenv("UC_VITA_VIEW_ARRAY"); return s && s[0] == '0'; }();
+        if (off || c.lr != 0x80379858u || !ram(dst,size) || aliases_frame(dst,size) || (dst < left+48 && left < dst+size) || (dst < constant+8 && constant < dst+size) || uc::rollback_memory_base) return false;
+#else
+        return false;
+#endif
+    }
     if (aliases_frame(left,48) || aliases_frame(src,size) || aliases_frame(constant,8)) return false;
     const Matrix34 a(ppc::hp(c,left));
     const PS k = ld(c,constant);

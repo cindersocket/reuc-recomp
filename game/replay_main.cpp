@@ -220,7 +220,12 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
             }
         }
     });
-    std::thread coordinator([&] { sched.run(main_thread); stop = true; });
+    std::atomic<bool> coordinator_done{false};
+    std::thread coordinator([&] {
+        sched.run(main_thread);
+        stop = true;
+        coordinator_done.store(true, std::memory_order_release);
+    });
     uint64_t seen = 0;
     auto progress = Clock::now();
     int result = 0;
@@ -235,7 +240,23 @@ int replay_run(const ReplayOptions& options, const std::function<void(const Repl
     }
     const auto step = [&](const char* name) { if (options.on_end_step) options.on_end_step(name); };
     step("scheduler"); sched.shutdown(); packets.cancel();
-    step("guest threads"); coordinator.join();
+    step("guest threads");
+    // The benchmark stop flag can precede scheduler exit. Retry from outside
+    // the coordinator, which can itself be asleep on the completion signal.
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        const auto until = Clock::now() + std::chrono::milliseconds(250u << attempt);
+        while (!coordinator_done.load(std::memory_order_acquire) && Clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (coordinator_done.load(std::memory_order_acquire)) break;
+        std::fprintf(stderr, "[end] scheduler wake retry %u\n", attempt+1);
+        std::fflush(stderr);
+        sched.shutdown();
+    }
+    if (!coordinator_done.load(std::memory_order_acquire)) {
+        std::fprintf(stderr, "[end] coordinator still pending after retries\n");
+        std::fflush(stderr);
+    }
+    coordinator.join();
     step("packet sink"); done = true; sink.join();
     step("graphics"); gx_hle_shutdown();
     step("audio"); audio_hle_shutdown();

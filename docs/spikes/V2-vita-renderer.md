@@ -421,13 +421,30 @@ The two runs with everything drawn differ by 2 ms from 2400 to 2820; in an earli
 
 Checks: with `UC_GX_CLIP=2` all 2,924 pictures are the same and no decision was wrong. A generated test plays random lists with and without leaving out.
 
-**Open:** three of the console runs of this day ended the replay and then hung while the guest threads were stopped, two of them in a program without this change. A lost wake-up is likely, not proven.
+Three of the console runs of this day ended the replay and then hung while the guest threads were stopped, two of them in a program without this change. A lost wake-up is likely, not proven. The replay now wakes the scheduler again if it does not end in time (`[end] scheduler wake retry`); none of the eight runs since has hung.
 
 **Rejected: 8003A900 beside 8003A6AC.** They share only a few words, but most of both is model groups that the helpers share already, and waiting for them.
 
 ### Lists that are new in every picture
 
-10 to 17 display lists, about 120 KB, are written again for every picture (effects, the screen display). The reader recorded each of them for a replay that never came. Now a list whose content was another one three times in a row is only read. It is recorded again once it is called with nothing written since. The 2,924 pictures are the same, and a generated test rewrites lists at random. **Not timed on the console yet.**
+10 to 17 display lists, about 120 KB, are written again for every picture (effects, the screen display). The reader recorded each of them for a replay that never came. Now a list whose content was another one three times in a row is only read. It is recorded again once it is called with nothing written since. The 2,924 pictures are the same, and a generated test rewrites lists at random. On the console the frame is as long as before: fight 51.1 to 51.4 ms, 63.5 to 64.0 and 63.5 to 63.8 (two runs).
+
+### Scripts of the actors, matrices of the camera, meshes outside the picture when they are read anew
+
+- **Scripts.** 80077408 reads the actors' scripts as text, word by word, in every step. `tools/vita_actor_token.py` reads operators, commands, numbers and quoted words directly, looks a command up eight at a time and leaves everything unusual to the translated code (`UC_VITA_SCRIPT_SCAN`, `UC_VITA_SCRIPT_CHAR`, `UC_VITA_TOKEN`, `UC_VITA_INTEGER`, `UC_VITA_LITERALS`; 0 turns one off).
+- **Matrices.** The native product of a matrix with an array only knew the Wii's locked cache as its target. The model helpers write to memory, so theirs took the slow way (`UC_VITA_VIEW_ARRAY`). The normal matrices are copied at once if no joint asks for something else (`tools/vita_camera_rows.py`, `UC_VITA_CAMERA_ROWS`).
+- **Meshes outside the picture** were left out only when their list was replayed; now also when it is read anew.
+
+In one program, off on on off, without the last point: fight 50.8 to 49.5 ms, 2400 to 2820 63.3 to 61.9, late 64.4 to 61.3; the game's thread 1.7, 2.1 and 3.5 ms less. In the present program, all three, against the state before (two runs each), frame / main thread in ms:
+
+| | fight | 2400 to 2820 | late |
+|---|---|---|---|
+| before | 51.4, 51.1 / 41.4, 41.3 | 63.5, 64.0 / 51.5, 51.3 | 63.8, 63.5 / 53.8, 53.8 |
+| now | 50.4, 50.0 / 40.1, 39.9 | 65.9, 62.9 / 51.6, 49.5 | 61.9, 61.8 / 51.4, 51.3 |
+
+The 65.9 has one half second of 86 ms at 2700. Such stalls were seen before in single runs; the cause is not known.
+
+Checks: all 2,924 pictures are the same with everything on, off, and with every word and letter compared with the translated code (300,000 words, 900,000 letters), and the same as those of the program of 2026-12-23. The generated test of the clipping now also rewrites lists.
 
 ### Profile-guided build of the live game
 

@@ -1,9 +1,11 @@
 # UC_VITA_COLLISION: two translated files get a native collision pre-check (tools/vita_hit_filter.py) and a bound on the occupied triangle slots (tools/vita_slot_limit.py).
+# Two more read the words of the actors' scripts (tools/vita_actor_token.py: UC_VITA_SCRIPT_SCAN, UC_VITA_SCRIPT_CHAR, UC_VITA_TOKEN, UC_VITA_INTEGER, UC_VITA_LITERALS) and copy a
+# model's matrices at once (tools/vita_camera_rows.py: UC_VITA_CAMERA_ROWS); 0 turns one off.
 # The scripts know the code they replace by its hash and stop at another translation. The environment (bench.txt on the console) switches them: UC_VITA_HIT_FILTER and
 # UC_VITA_SLOT_LIMIT, 0 off, 1 on, 2 run both ways and compare. Included after game_sources.cmake.
 if(UC_VITA_COLLISION)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  foreach(pair "game_001|vita_hit_filter" "game_003|vita_slot_limit")
+  foreach(pair "game_001|vita_hit_filter" "game_003|vita_slot_limit" "game_009|vita_actor_token" "game_094|vita_camera_rows")
     string(REPLACE "|" ";" pair ${pair})
     list(GET pair 0 file)
     list(GET pair 1 tool)
@@ -22,6 +24,9 @@ if(UC_VITA_COLLISION)
       foreach(shard 027 031 036 038)
         list(APPEND inputs ${UC_GENERATED_INCLUDE_DIR}/game_${shard}.cpp)
       endforeach()
+    endif()
+    if(file STREQUAL "game_009")
+      list(APPEND inputs ${CMAKE_SOURCE_DIR}/tools/vita_script_character.py ${CMAKE_SOURCE_DIR}/tools/vita_script_scan.py ${CMAKE_SOURCE_DIR}/runtime/hle/leaf_gen.cpp)
     endif()
     add_custom_command(OUTPUT ${to} COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/collision COMMAND ${CMAKE_COMMAND} -E rm -f ${to}
       COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/${tool}.py ${extra} ${from} ${to} DEPENDS ${from} ${inputs} VERBATIM)

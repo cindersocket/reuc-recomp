@@ -396,6 +396,7 @@ size_t CommandProcessor::run(std::span<const std::byte> bytes, size_t at, List* 
         kept->end = p; kept->key = layout_key(op & 7, format); kept->mesh = mesh; kept->box.build(mesh->vertices); kept->stamp = stamp; kept->sources.clear();
         for (const auto& s : sources) if (s.size) kept->sources.push_back(s);
     }
+    if (!mesh->indices.empty() && kept && outside(*kept)) return p;   // also when it is read anew: the source of a list may change every picture and stay beside the picture
     if (!mesh->indices.empty()) draw(kTopology[kind(op)], op & 7, std::move(mesh));
     return p;
 }

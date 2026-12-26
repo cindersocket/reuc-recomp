@@ -139,7 +139,9 @@ void outside_the_picture() {
         pictures.push_back(std::move(s));
     }
     Collect all, some; uint64_t outside = 0;
-    for (const auto& [mode, to] : {std::pair{"0", &all}, {"1", &some}}) { setenv("UC_GX_CLIP", mode, 1); gx::CommandProcessor p(memory(), *to); for (const auto& s : pictures) p.run(s.bytes); outside = p.stats.outside; }
+    for (const auto& [mode, to] : {std::pair{"0", &all}, {"1", &some}}) { setenv("UC_GX_CLIP", mode, 1); gx::CommandProcessor p(memory(), *to); std::mt19937 again(5);
+        for (const auto& s : pictures) { if (again() % 3 == 0) gx::note_device_write(0x20000 + again() % 16 * 0x400, 81); p.run(s.bytes); }   // a list that was written has to be read anew, also one beside the picture
+        outside = p.stats.outside; }
     unsetenv("UC_GX_CLIP");
     CHECK(all.draws.size() == 400 * 16 && some.draws.size() + outside == all.draws.size() && outside > 1000 && some.draws.size() > 1000);
     const auto equal = [](const gx::DrawPacket& a, const gx::DrawPacket& b) {
