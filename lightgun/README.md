@@ -25,7 +25,7 @@ A game that reads the position only when a shot falls, as arcade boards do, keep
 | `light_gun_rack.*` | which guns are there, whose they are, which commands they need; the time limit of the slide lock |
 | `gun_calibration.*` | the calibration |
 | `light_guns.*` | the threads around it, and the interface to the game |
-| `light_gun_transport.h` | a system's devices: `light_gun_macos.cpp`, `light_gun_linux.cpp`, `light_gun_win.cpp`. A new system needs this one class |
+| `light_gun_transport.h` | a system's devices: `light_gun_macos.cpp`, `light_gun_linux.cpp`, `light_gun_win.cpp`, `light_gun_vita.cpp` (with the driver in `vita/`, not run with a gun yet). A new system needs this one class |
 
 The first three have no input or output and no clock. `tests/test_light_gun.cpp` runs them and the threads against simulated guns.
 
